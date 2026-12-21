@@ -134,6 +134,13 @@
 # a tone, a line of text), nothing of a game's.
 !/modding/examples/api-tour/make_assets.py
 !/modding/examples/api-tour/assets/**
+# Code mods in C and other languages (docs/modding/other-languages.md): the
+# header tools/modding_c_header.py writes from the SDK's sys.rs, and the C
+# example (built with clang by its build.ps1 into its ignored out/).
+!/tools/modding_c_header.py
+!/modding/c/kh2mod.h
+!/modding/examples/c-hello/hello.c
+!/modding/examples/c-hello/build.ps1
 # The compatibility samples (docs/modding/compatibility.md): synthetic mods
 # written here, no game data; the modules come from make_wasm.py.
 !/modding/samples/make_wasm.py

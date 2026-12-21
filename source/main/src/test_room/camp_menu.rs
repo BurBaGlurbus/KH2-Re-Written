@@ -452,6 +452,30 @@ pub fn field_running(
                 && game_over.is_none_or(|g| g.field_runs()))
 }
 
+/// An unattended run's own camp presses in place of `AUTOPLAY_CAMP`
+/// (`KH2RW_TOUR_CAMP_KEYS`: `tick:bits` pairs, the bits in hex, split by
+/// commas), for a run that checks one screen of the camp.
+fn camp_keys() -> Option<&'static [(u64, u64)]> {
+    static KEYS: std::sync::OnceLock<Option<Vec<(u64, u64)>>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        let text = std::env::var("KH2RW_TOUR_CAMP_KEYS").ok()?;
+        text.split(',')
+            .map(|pair| {
+                let (at, bits) = pair.split_once(':')?;
+                Some((
+                    at.trim().parse().ok()?,
+                    u64::from_str_radix(bits.trim(), 16).ok()?,
+                ))
+            })
+            .collect()
+    })
+    .as_deref()
+}
+
+/// The first id of the code mods' entries on the camp's top level (host
+/// API 1.20), over the callers' own.
+const MOD_ENTRY: u8 = pause_menu::CALLER_ENTRY + 0x20;
+
 /// `camp_tick`'s system parameters.
 #[derive(SystemParam)]
 pub struct CampTickParams<'w, 's> {
@@ -634,7 +658,8 @@ pub fn camp_tick(params: CampTickParams) {
         } else if super::room_input::autoplay_quiet() {
             0
         } else {
-            AUTOPLAY_CAMP
+            camp_keys()
+                .unwrap_or(AUTOPLAY_CAMP)
                 .iter()
                 .filter(|(at, _)| *at == tick)
                 .fold(0, |acc, &(_, b)| {
@@ -723,6 +748,12 @@ pub fn camp_tick(params: CampTickParams) {
     ) {
         return;
     }
+    // A code mod's page goes with the camp, and the mods hear of a page
+    // opened or closed (host API 1.20).
+    if c.open.is_none() {
+        game.mod_ui.camp.close();
+    }
+    game.mod_ui.camp.tell();
     let mut sounds = Vec::new();
     let layout = &c.source.menu.layout;
     // Built now while the camp or journal is open (their frames change what
@@ -742,7 +773,19 @@ pub fn camp_tick(params: CampTickParams) {
             .collect();
         let time = game.save.play_frames(tick);
         let t0 = std::time::Instant::now();
-        sounds = menu.frame(layout, c.pad.pressed, c.pad.repeat, time);
+        // A code mod's page is open over the camp (host API 1.20): the
+        // presses are the mod's, and the camp waits as it is.
+        let (pressed, repeat) = if game.mod_ui.camp.open().is_some() {
+            (0, 0)
+        } else {
+            (c.pad.pressed, c.pad.repeat)
+        };
+        sounds = menu.frame(layout, pressed, repeat, time);
+        if let Some(id) = menu.mod_pick.take() {
+            game.mod_ui
+                .camp
+                .pick(usize::from(id.saturating_sub(MOD_ENTRY)));
+        }
         if let Some(equipment) = menu.data.items.equipment.first()
             && equipment.weapon != game.sora_record.equipment.weapon
             && let Some(drive) = game.drive.as_mut()
@@ -1187,6 +1230,14 @@ pub fn camp_tick(params: CampTickParams) {
         } else if data.party_notice.is_some() {
             (Camp::open_party_notice(layout, data, c.memory), Vec::new())
         } else {
+            // The code mods' own entries (host API 1.20) after the camp's.
+            for (i, (label, help)) in game.mod_ui.camp.opening().into_iter().enumerate() {
+                data.entries.push(pause_menu::Entry {
+                    id: MOD_ENTRY + i as u8,
+                    label: pause_menu::encode_text(&label),
+                    help: pause_menu::encode_text(&help),
+                });
+            }
             Camp::open(layout, data, c.memory)
         };
         c.open = Some(menu);

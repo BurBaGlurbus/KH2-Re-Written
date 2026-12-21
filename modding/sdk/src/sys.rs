@@ -777,4 +777,20 @@ unsafe extern "C" {
     pub fn video_state(id: i32, out: *mut i32) -> i32;
     /// 1.19
     pub safe fn video_close(id: i32) -> i32;
+    /// 1.20
+    pub fn action_state(out: *mut u32) -> i32;
+    /// 1.20
+    pub fn action_sticks(out: *mut f32) -> i32;
+    /// 1.20
+    pub fn binding_inputs(handle: i32, out: *mut i32) -> i32;
+    /// 1.20
+    pub fn clock_now(out: *mut u8) -> i32;
+    /// 1.20
+    pub fn camp_entry(label: *const u8, label_len: i32, help: *const u8, help_len: i32) -> i32;
+    /// 1.20
+    pub safe fn camp_page_state() -> i32;
+    /// 1.20
+    pub safe fn camp_page_close() -> i32;
+    /// 1.20
+    pub safe fn other_body(slot: i32, shown: i32) -> i32;
 }

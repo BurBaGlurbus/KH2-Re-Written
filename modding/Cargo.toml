@@ -4,6 +4,8 @@
 [workspace]
 # Add your own mods here, e.g. "mods/my-mod" (copied from template/code-mod).
 members = ["sdk", "template/code-mod", "examples/*"]
+# The C example is built with clang, not cargo (its build.ps1).
+exclude = ["examples/c-hello"]
 resolver = "3"
 
 # Small, fast modules: a mod is loaded by the game at every start.

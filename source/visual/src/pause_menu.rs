@@ -723,6 +723,10 @@ pub struct Camp {
     /// leaves under the curtain and the journal runs next (FUN_1402e4930 /
     /// FUN_14031ad20).
     pub journal: Option<u8>,
+    /// [Rewrite] An entry from `CALLER_ENTRY` up was decided with no
+    /// caller's pages there: a code mod's entry (host API 1.20). The camp
+    /// stays as it is; the game takes this and opens the mod's page.
+    pub mod_pick: Option<u8>,
     // Top level.
     top: MenuList,
     frame_sprite: Option<Id>,
@@ -818,6 +822,7 @@ impl Camp {
             exit: false,
             closed: false,
             journal: None,
+            mod_pick: None,
             top: MenuList::default(),
             frame_sprite: None,
             prompt: None,

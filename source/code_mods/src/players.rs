@@ -84,6 +84,9 @@ struct State {
     faces: [Option<std::sync::Arc<Vec<u8>>>; SLOTS],
     /// The pose each other player is drawn in (`other_pose`).
     poses: [Option<Pose>; SLOTS],
+    /// Host API 1.20 (`other_body`): the players whose body the game does
+    /// not draw (a mod draws them).
+    unseen: [bool; SLOTS],
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -98,6 +101,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     seat: None,
     faces: [const { None }; SLOTS],
     poses: [const { None }; SLOTS],
+    unseen: [false; SLOTS],
 });
 
 /// The mod that last changed what is shown here or the duel (its
@@ -262,6 +266,20 @@ pub fn pose(slot: u8) -> Option<Pose> {
     with(|s| s.poses.get(usize::from(slot)).cloned().flatten()).flatten()
 }
 
+/// Host API 1.20: whether the game draws another player's body and
+/// Keyblade (a mod that hides them draws him itself).
+pub fn set_body_hidden(slot: u8, hidden: bool) {
+    with(|s| {
+        if let Some(u) = s.unseen.get_mut(usize::from(slot)) {
+            *u = hidden;
+        }
+    });
+}
+
+pub fn body_hidden(slot: u8) -> bool {
+    with(|s| s.unseen.get(usize::from(slot)).copied()).flatten() == Some(true)
+}
+
 /// The mods stopped (or were reloaded).
 pub fn reset() {
     touch(0);
@@ -276,5 +294,6 @@ pub fn reset() {
         s.enemies_ask = Some(EnemiesAsk::Hide);
         s.seat = None;
         s.poses = [const { None }; SLOTS];
+        s.unseen = [false; SLOTS];
     });
 }

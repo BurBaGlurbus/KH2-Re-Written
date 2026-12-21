@@ -421,6 +421,7 @@ pub struct ModHooks {
     voices: Option<Arc<f::SoraVoices>>,
     keys: u128,
     pad: u32,
+    actions: u32,
     /// The area the collision was made for (None: not made yet; the test
     /// room's own arena has no area).
     area: Option<Option<(u8, u8)>>,
@@ -717,6 +718,61 @@ pub struct Devices<'w, 's> {
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
     rumble: MessageWriter<'w, bevy::input::gamepad::GamepadRumbleRequest>,
+    /// The player's bindings and the pads as the game's own input reads
+    /// them (`action_state`, host API 1.20).
+    controls: Option<Res<'w, visual::input::Controls>>,
+    named_pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
+}
+
+/// The game's own actions held now and the sticks (`action_state`,
+/// `action_sticks`, host API 1.20): the pad the game makes of the
+/// player's devices through their bindings, so a key, a mouse button and
+/// a pad button that mean Jump all read as Jump.
+fn read_actions(d: &Devices) -> (u32, [f32; 4]) {
+    use f::action as a;
+    use visual::controller::{self, button as b};
+    let Some(controls) = d.controls.as_deref() else {
+        return (0, [0.; 4]);
+    };
+    let (data, _, _) = visual::input::read_devices(&d.keys, &d.mouse, 0., &d.named_pads, controls);
+    let table = [
+        (controller::DECIDE_BUTTON, a::CONFIRM),
+        (controller::BACK_BUTTON, a::CANCEL),
+        (b::SQUARE, a::GUARD),
+        (b::TRIANGLE, a::REACTION),
+        (b::R1, a::LOCK_ON),
+        (b::L1, a::SHORTCUTS),
+        (b::L2, a::L2),
+        (b::R2, a::R2),
+        (b::UP, a::UP),
+        (b::DOWN, a::DOWN),
+        (b::LEFT, a::LEFT),
+        (b::RIGHT, a::RIGHT),
+        (b::START, a::PAUSE),
+        (b::SELECT, a::VIEW),
+        (b::L3, a::L3),
+        (b::R3, a::R3),
+    ];
+    let held = table
+        .iter()
+        .filter(|(button, _)| data.buttons & button != 0)
+        .fold(0, |m, (_, bit)| m | bit);
+    // (The pad's y grows down; forward and up are positive for the mods.)
+    let (l, r) = (
+        controller::analog(data.left),
+        controller::analog(data.right),
+    );
+    (held, [l[0], -l[1], r[0], -r[1]])
+}
+
+/// The wall clock for the mods (`clock_now`, host API 1.20). The PC's
+/// offset from UTC is read again every ten seconds (a clock change, a
+/// summer time's start).
+fn clock(tick: u64) -> f::Clock {
+    if tick.is_multiple_of(600) {
+        code::say_local_offset();
+    }
+    f::Clock::now()
 }
 
 fn key_codes() -> [(KeyCode, u8); 90] {
@@ -1003,6 +1059,14 @@ pub fn tick(
     pad.pressed = pad.down & !h.pad;
     pad.released = h.pad & !pad.down;
     h.pad = pad.down;
+    let (held, sticks) = read_actions(&devices);
+    let actions = f::Actions {
+        held,
+        pressed: held & !h.actions,
+        released: h.actions & !held,
+        sticks,
+    };
+    h.actions = held;
     // A mod's key option in the camp menu waiting for a press.
     crate::mods::code::feed_key_capture(keys.pressed, pad.pressed);
     // The field's state.
@@ -1427,6 +1491,9 @@ pub fn tick(
         look: game.mod_ui.room.look(),
         language,
         volumes,
+        actions,
+        clock: clock(game.tick),
+        camp_page: game.mod_ui.camp.open(),
         playing: code::playing(),
         effects: game.mod_ui.fx.view(),
         videos: crate::mods::video::tick(),
@@ -1656,6 +1723,7 @@ pub fn tick(
     game.mod_ui.room.end(running);
     // Effects, a shake and map marks; videos (host API 1.19).
     game.mod_ui.fx.end();
+    game.mod_ui.camp.end(&h.dropped);
     if !h.dropped.is_empty() {
         super::mod_fx::stop(&mut game, Some(&h.dropped));
         crate::mods::video::drop_mods(Some(&h.dropped));
@@ -2035,6 +2103,7 @@ pub struct OutsideMods {
     tick: u64,
     keys: u128,
     pad: u32,
+    actions: u32,
     mouse: [f32; 2],
     wheel: f32,
     pointer: Option<[f32; 2]>,
@@ -2175,12 +2244,22 @@ pub fn outside_tick(
     pad.pressed = pad.down & !st.pad;
     pad.released = st.pad & !pad.down;
     st.pad = pad.down;
+    let (held, sticks) = read_actions(&devices);
+    let actions = f::Actions {
+        held,
+        pressed: held & !st.actions,
+        released: st.actions & !held,
+        sticks,
+    };
+    st.actions = held;
     st.tick += 1;
     let widen = frame.map_or(1., |f| f.widen.max(1.));
     let (language, volumes) = code::player_settings();
     let snapshot = Arc::new(Snapshot {
         language,
         volumes,
+        actions,
+        clock: clock(st.tick),
         playing: code::playing(),
         videos: crate::mods::video::tick(),
         tick: st.tick,

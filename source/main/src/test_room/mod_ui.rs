@@ -82,6 +82,88 @@ pub struct ModUi {
     pub room: super::mod_room::ModRoom,
     /// The mods' effects, shakes and map marks (host API 1.19).
     pub fx: super::mod_fx::ModFx,
+    /// The mods' entries in the camp menu and the page open (host API
+    /// 1.20).
+    pub camp: ModCamp,
+}
+
+/// Host API 1.20 (`camp_entry`, `camp_page_state`, `camp_page_close`):
+/// the mods' entries on the camp menu's top level, and the mod whose page
+/// is open over it. While a page is open the camp gets no presses: the
+/// mod draws its page on the top layer and reads the actions itself.
+#[derive(Default)]
+pub struct ModCamp {
+    /// This tick's entries while the mods run; `entries` the last whole
+    /// tick's: each its mod, label and help line.
+    next: Vec<(usize, String, String)>,
+    entries: Vec<(usize, String, String)>,
+    /// The mods of the entries the open camp shows, in their order.
+    shown: Vec<usize>,
+    open: Option<usize>,
+    /// Opened (true) or closed since the mods were last told.
+    told: Vec<(usize, bool)>,
+}
+
+/// The most mods' entries the camp menu shows.
+pub const CAMP_ENTRIES: usize = 4;
+
+impl ModCamp {
+    fn take(&mut self, slot: usize, r: &mut f::Requests) {
+        if let Some((label, help)) = &r.camp_entry {
+            self.next.push((slot, label.clone(), help.clone()));
+        }
+        if std::mem::take(&mut r.camp_close) && self.open == Some(slot) {
+            self.close();
+        }
+    }
+
+    /// The mods' tick is over; `dropped` are the mods that stopped.
+    pub fn end(&mut self, dropped: &[usize]) {
+        self.entries = std::mem::take(&mut self.next);
+        if self.open.is_some_and(|s| dropped.contains(&s)) {
+            self.close();
+        }
+    }
+
+    /// The entries for a camp that opens now (label and help, in the
+    /// mods' order); what it shows is remembered for `pick`.
+    pub fn opening(&mut self) -> Vec<(String, String)> {
+        self.shown.clear();
+        let mut out = Vec::new();
+        for (slot, label, help) in self.entries.iter().take(CAMP_ENTRIES) {
+            self.shown.push(*slot);
+            out.push((label.clone(), help.clone()));
+        }
+        out
+    }
+
+    /// The player decided the entry at `index` of `opening`'s list.
+    pub fn pick(&mut self, index: usize) {
+        if let Some(&slot) = self.shown.get(index) {
+            self.open = Some(slot);
+            self.told.push((slot, true));
+        }
+    }
+
+    /// The open page is over (the mod closed it, the mod stopped, or the
+    /// camp went away).
+    pub fn close(&mut self) {
+        if let Some(slot) = self.open.take() {
+            self.told.push((slot, false));
+        }
+    }
+
+    /// The mod whose page is open.
+    pub fn open(&self) -> Option<usize> {
+        self.open
+    }
+
+    /// What the mods are to be told (not under the mods' runtime).
+    pub fn tell(&mut self) {
+        for (slot, opened) in self.told.drain(..) {
+            code::tell(slot, event::CAMP_PAGE, i32::from(opened), 0, 0);
+        }
+    }
 }
 
 impl ModUi {
@@ -107,6 +189,7 @@ impl ModUi {
         self.progress.take(slot, r);
         self.room.take(slot, r);
         self.fx.take(slot, r);
+        self.camp.take(slot, r);
         if let Some(t) = r.talk.take() {
             self.talk_asks.push((slot, t));
         }

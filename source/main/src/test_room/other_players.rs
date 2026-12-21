@@ -1149,6 +1149,7 @@ pub fn present(
             &mut Transform,
             Option<&OtherSkin>,
             Option<&mut visual::skin::SkinPose>,
+            &mut Visibility,
         ),
         Without<OtherHand>,
     >,
@@ -1198,7 +1199,7 @@ pub fn present(
         let skin = roots
             .iter()
             .find(|(root, ..)| root.0 == rival.slot)
-            .and_then(|(_, _, s, _)| s.copied());
+            .and_then(|(_, _, s, ..)| s.copied());
         let Some(skin) = skin else { continue };
         let p = &rival.fighter.player;
         let o = &rival.own;
@@ -1312,7 +1313,7 @@ pub fn present(
                     )
                 })
                 .collect();
-            for (root, _, _, pose) in &mut roots {
+            for (root, _, _, pose, _) in &mut roots {
                 if root.0 == rival.slot
                     && let Some(mut pose) = pose
                     && pose.matrices.len() == bones.len()
@@ -1375,10 +1376,21 @@ pub fn present(
                 }
             }
         }
-        for (root, mut transform, ..) in &mut roots {
+        // [Rewrite] A mod draws this player itself (`other_body`, host API
+        // 1.20): his body and Keyblade are not drawn; he is here as before.
+        let unseen = players::body_hidden(rival.slot);
+        for (root, mut transform, _, _, mut visibility) in &mut roots {
             if root.0 == rival.slot {
                 transform.translation = Vec3::from_array(p.position);
                 transform.rotation = Quat::from_rotation_y(p.yaw);
+                let want = if unseen {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+                if *visibility != want {
+                    *visibility = want;
+                }
             }
         }
         let centre = rival::rival_centre(rival);

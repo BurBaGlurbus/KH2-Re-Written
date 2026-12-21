@@ -169,6 +169,10 @@ struct Shows {
     game_video: Option<video::Video>,
     beep: Option<sound::Voice>,
     layers: bool,
+    /// Host API 1.20: how many ticks the tour's camp page has been open,
+    /// and whether the game said it opened.
+    page_ticks: u32,
+    page_heard: bool,
 }
 
 /// When the 1.19 checks begin, in field ticks.
@@ -457,6 +461,16 @@ const NAMES: &[&str] = &[
     "enemy_act",
     "enemy_motion",
     "event 45 exit shut",
+    // Host API 1.20.
+    "action_state",
+    "action_sticks",
+    "binding_inputs",
+    "clock_now",
+    "camp_entry",
+    "camp_page_state",
+    "camp_page_close",
+    "event 46 camp page",
+    "other_body",
 ];
 
 impl Tour {
@@ -2133,6 +2147,143 @@ impl Tour {
         );
     }
 
+    /// Host API 1.20, on any screen: the clock, the tour's own binding as
+    /// the player has it, and its entry in the camp menu.
+    fn start_1_20(&mut self) {
+        use kh2mod::Error::{Argument, Unavailable};
+        use kh2mod::input::Bound;
+        let now = clock::now();
+        let utc = now.utc();
+        // (2023-11-14 22:13:20 UTC was a Tuesday.)
+        let known = clock::date_time(1_700_000_000);
+        let known_ok = (known.year, known.month, known.day) == (2023, 11, 14)
+            && (known.hour, known.minute, known.second, known.weekday) == (22, 13, 20, 2);
+        self.judge(
+            "clock_now",
+            utc.year >= 2025 && known_ok && now.offset_minutes.is_none_or(|m| m.abs() <= 16 * 60),
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02} UTC, local {:?} min ahead",
+                utc.year, utc.month, utc.day, utc.hour, utc.minute, now.offset_minutes
+            ),
+        );
+        let inputs = self.toggle.inputs();
+        let mut far = [7i32; 2];
+        // SAFETY: two writable numbers.
+        let none = unsafe { kh2mod::sys::binding_inputs(99, far.as_mut_ptr()) };
+        self.judge(
+            "binding_inputs",
+            matches!(inputs[0], Bound::Key(_) | Bound::Pad(_)) && none == -1,
+            format!("{inputs:?} (F8 unless the player changed it), binding 99 {none}"),
+        );
+        let long = hud::camp::entry("A long label!", "");
+        let made = hud::camp::entry("API Tour", "The tour's own page, from host API 1.20.");
+        self.judge(
+            "camp_entry",
+            long == Err(Argument) && made.is_ok(),
+            format!("made {made:?}, 13 characters {long:?}"),
+        );
+        // No other player is in the tour's game: the answers alone.
+        let body = [players::body(1, false), players::body(1, true)];
+        let far = players::body(0, false);
+        self.judge(
+            "other_body",
+            body.iter().all(Result::is_ok) && far == Err(Argument),
+            format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
+        );
+        let closed = hud::camp::close();
+        self.judge(
+            "camp_page_state",
+            !hud::camp::page_open() && closed == Err(Unavailable),
+            format!("shut at the start, closing it {closed:?}"),
+        );
+    }
+
+    /// Host API 1.20's event: the tour's camp page opened, then closed.
+    fn hear_1_20(&mut self, e: &Event) {
+        let Event::CampPage { open } = *e else { return };
+        if open {
+            self.shows.page_heard = true;
+            self.note("event 46 camp page", Verdict::Seen, "opened".into());
+        } else {
+            self.judge(
+                "event 46 camp page",
+                self.shows.page_heard && !hud::camp::page_open(),
+                format!("opened {}, then closed", self.shows.page_heard),
+            );
+        }
+    }
+
+    /// Host API 1.20, every tick: the game's actions, and the tour's camp
+    /// page while the player has it open (Cancel, or a second and a half
+    /// in a run nobody plays, closes it).
+    fn every_tick_1_20(&mut self) {
+        let a = input::actions();
+        let (walk, look) = input::action_sticks();
+        if !self.done("action_state") {
+            self.judge(
+                "action_state",
+                a.pressed & !a.held == 0 && a.released & a.held == 0 && a.held >> 16 == 0,
+                format!(
+                    "held {:#x} pressed {:#x} released {:#x}",
+                    a.held, a.pressed, a.released
+                ),
+            );
+            let in_range = walk.iter().chain(&look).all(|v| (-1. ..=1.).contains(v));
+            self.judge(
+                "action_sticks",
+                in_range,
+                format!("move {walk:?} camera {look:?}"),
+            );
+        }
+        if a.pressed != 0 {
+            self.note(
+                "action_state",
+                Verdict::Seen,
+                format!("pressed {:#x} (held {:#x})", a.pressed, a.held),
+            );
+        }
+        if !hud::camp::page_open() {
+            self.shows.page_ticks = 0;
+            return;
+        }
+        self.shows.page_ticks += 1;
+        if self.shows.page_ticks == 1 {
+            self.judge(
+                "camp_page_state",
+                true,
+                "open: the player chose the entry".into(),
+            );
+        }
+        let _ = hud::layer(hud::Layer::Top);
+        hud::rect(340., 180., 600., 360., Color(12, 20, 60, 235));
+        hud::rect(340., 180., 600., 4., Color(120, 170, 255, 255));
+        hud::text(372., 204., 30., Color::WHITE, "API Tour");
+        hud::text(
+            372.,
+            260.,
+            18.,
+            Color::WHITE,
+            "A page of the mod's own, behind its entry in the camp menu.",
+        );
+        hud::text(
+            372.,
+            292.,
+            18.,
+            Color::WHITE,
+            &format!("Open for {} ticks. Move {walk:?}.", self.shows.page_ticks),
+        );
+        hud::text(372., 492., 18., Color::WHITE, "Cancel: back to the menu");
+        let _ = hud::layer(hud::Layer::Over);
+        if a.pressed(action::CANCEL) || self.shows.page_ticks >= 90 {
+            let closed = hud::camp::close();
+            self.judge(
+                "camp_page_close",
+                closed.is_ok(),
+                format!("{closed:?} after {} ticks", self.shows.page_ticks),
+            );
+        }
+    }
+
     /// Host API 1.19, every tick: the player's language and volumes once
     /// the game has them, the video in its corner, and a box under the
     /// game's gauge with a word over everything.
@@ -3362,6 +3513,7 @@ impl Tour {
             self.hear_1_15(&e);
             self.hear_1_16(&e);
             self.hear_1_17(&e);
+            self.hear_1_20(&e);
             if let Event::ExitShut { world, area } = e {
                 self.room.shut_heard = true;
                 self.note(
@@ -3795,8 +3947,7 @@ impl Tour {
 
 impl Mod for Tour {
     fn init() -> Result<Self, String> {
-        let toggle = Binding::new("Show or hide the API tour", Some(Key::F8), None)
-            .ok_or("no binding left")?;
+        let toggle = Binding::new("Hide the tour", Some(Key::F8), None).ok_or("no binding left")?;
         let mut tour = Tour {
             toggle,
             shown: true,
@@ -3834,6 +3985,7 @@ impl Mod for Tour {
         };
         tour.at_start();
         tour.start_1_19();
+        tour.start_1_20();
         Ok(tour)
     }
 
@@ -3841,6 +3993,7 @@ impl Mod for Tour {
         self.hear();
         self.every_tick();
         self.every_tick_1_19();
+        self.every_tick_1_20();
         let now = Field::now();
         if now.event() {
             self.note(

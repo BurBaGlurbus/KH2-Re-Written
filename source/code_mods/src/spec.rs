@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 19);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 20);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -198,7 +198,9 @@ impl Group {
                 "take over Sora's control, move and pose him, have him use commands, change his speed and abilities, slow the field, open talk windows and shops, and add rows to the command menu"
             }
             Group::Camera => "move and shake the camera",
-            Group::Hud => "draw on the screen, play video on it and hide the game's HUD",
+            Group::Hud => {
+                "draw on the screen, play video on it, hide the game's HUD and add a page of its own to the camp menu"
+            }
             Group::Sound => "play its own sounds",
             Group::World => {
                 "read the room's walls and floors, its people, chests and prizes, its mission and the shops' goods"

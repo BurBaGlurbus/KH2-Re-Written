@@ -21,9 +21,12 @@ mod v1_15;
 mod v1_16;
 #[cfg(feature = "runtime")]
 mod v1_17;
+#[cfg(feature = "runtime")]
 mod v1_18;
 #[cfg(feature = "runtime")]
 mod v1_19;
+#[cfg(feature = "runtime")]
+mod v1_20;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
 pub use v1_17_limits::*;
@@ -31,6 +34,15 @@ pub use v1_18_limits::*;
 #[cfg(feature = "runtime")]
 pub(crate) use v1_19::{State19, begin_1_19};
 pub use v1_19_limits::*;
+pub use v1_20_limits::*;
+
+/// Host API 1.20's limits.
+mod v1_20_limits {
+    /// The most characters of a camp entry's label and of its help line
+    /// (what the camp menu's row and its one help line hold).
+    pub const CAMP_LABEL: usize = 12;
+    pub const CAMP_HELP: usize = 48;
+}
 
 /// Host API 1.19's limits.
 mod v1_19_limits {
@@ -506,6 +518,14 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("video_texture", Group::Hud),
     ("video_state", Group::Hud),
     ("video_close", Group::Hud),
+    ("action_state", Group::Input),
+    ("action_sticks", Group::Input),
+    ("binding_inputs", Group::Input),
+    ("clock_now", Group::Core),
+    ("camp_entry", Group::Hud),
+    ("camp_page_state", Group::Hud),
+    ("camp_page_close", Group::Hud),
+    ("other_body", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -961,6 +981,14 @@ pub const ADDED: &[(&str, u32)] = &[
     ("video_texture", 19),
     ("video_state", 19),
     ("video_close", 19),
+    ("action_state", 20),
+    ("action_sticks", 20),
+    ("binding_inputs", 20),
+    ("clock_now", 20),
+    ("camp_entry", 20),
+    ("camp_page_state", 20),
+    ("camp_page_close", 20),
+    ("other_body", 20),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -1220,6 +1248,29 @@ fn f32_at(b: &[u8], i: usize) -> f32 {
     f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
 
+/// A binding's two inputs as the player has them (host API 1.20): each
+/// 0 for none, a key's code (1 to 93) or `settings::PAD` + a pad button.
+#[cfg(feature = "runtime")]
+fn bind_inputs(h: &Host, handle: usize) -> Option<[i32; 2]> {
+    let (_, key, button) = h.bindings.get(handle)?;
+    let coded = [
+        key.or(button.map(|b| crate::settings::PAD + b))
+            .unwrap_or(0),
+        match (key, button) {
+            (Some(_), Some(b)) => crate::settings::PAD + b,
+            _ => 0,
+        },
+    ];
+    let &(page, row) = h.bind_rows.get(handle)?;
+    let Ok(v) = h.settings.lock() else {
+        return Some(coded);
+    };
+    Some([
+        v.value(page, row).unwrap_or(coded[0]),
+        v.value(page, row + 1).unwrap_or(coded[1]),
+    ])
+}
+
 fn flag(b: bool) -> i32 {
     b as i32
 }
@@ -1380,21 +1431,41 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             }
             let key = Some(key).filter(|k| (1..frame::KEYS.len() as i32).contains(k));
             let button = Some(button).filter(|b| (0..frame::BUTTONS.len() as i32).contains(b));
-            h.bindings
-                .push((name.chars().take(40).collect(), key, button));
+            let name: String = name.chars().take(40).collect();
+            // Host API 1.20: the player can change both in the camp menu
+            // (two rows on a "Controls" page), and what was chosen there
+            // is what the binding reads.
+            let first = key
+                .or(button.map(|b| crate::settings::PAD + b))
+                .unwrap_or(0);
+            let second = match (key, button) {
+                (Some(_), Some(b)) => crate::settings::PAD + b,
+                _ => 0,
+            };
+            let rows = match h.settings.lock() {
+                Ok(mut v) => v.add_bind(&name, first, second),
+                Err(_) => (usize::MAX, 0),
+            };
+            h.bind_rows.push(rows);
+            h.bindings.push((name, key, button));
             Ok(h.bindings.len() as i32 - 1)
         },
     )?;
     let binding = |c: &C<'_>, h: i32| -> (bool, bool) {
         let host = c.data();
-        let Some((_, key, button)) = usize::try_from(h).ok().and_then(|h| host.bindings.get(h))
-        else {
+        let Some(inputs) = usize::try_from(h).ok().and_then(|h| bind_inputs(host, h)) else {
             return (false, false);
         };
         let s = &host.snapshot;
-        let k = key.map_or((false, false, false), |k| s.key(k));
-        let b = button.map_or((false, false, false), |b| s.button(b));
-        (k.0 || b.0, k.1 || b.1)
+        let read = |v: i32| match v {
+            1..=93 => s.key(v),
+            _ if (crate::settings::PAD..crate::settings::PAD + 16).contains(&v) => {
+                s.button(v - crate::settings::PAD)
+            }
+            _ => (false, false, false),
+        };
+        let (a, b) = (read(inputs[0]), read(inputs[1]));
+        (a.0 || b.0, a.1 || b.1)
     };
     linker.func_wrap(m, "binding_down", move |c: C<'_>, h: i32| {
         flag(binding(&c, h).0)
@@ -2656,6 +2727,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     v1_17::link(linker, m)?;
     v1_18::link(linker, m)?;
     v1_19::link(linker, m)?;
+    v1_20::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

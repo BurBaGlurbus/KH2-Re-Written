@@ -43,6 +43,10 @@ pub enum Kind {
 
 /// A pad button's value in a `Kind::Key` option: `PAD` + its number.
 pub const PAD: i32 = 100;
+/// The id of the page the game makes for a mod's named actions (`bind`,
+/// host API 1.20); a mod's own page cannot have it (`~` is not a letter
+/// an id takes). Further pages add a number.
+pub const BIND_PAGE: &str = "~controls";
 
 /// The API's key codes' names (code 1 first), as a key option shows them
 /// and `mod.json` writes its default.
@@ -504,6 +508,99 @@ impl Values {
         }
         v.file = Some(file);
         v
+    }
+
+    /// Host API 1.20: two key rows for one of the mod's named actions
+    /// (`bind`) on a "Controls" page the game makes for it, so the player
+    /// can change them in the camp menu: the action's first input under its
+    /// name and its second on a row named "or" below it, each a key, a
+    /// mouse button or a pad button (`first` and
+    /// `second` are what the mod asked for; what the file keeps for the
+    /// rows wins). Returns the page and the first row's place.
+    pub fn add_bind(&mut self, name: &str, first: i32, second: i32) -> (usize, usize) {
+        let page = match self
+            .pages
+            .iter()
+            .position(|p| p.id.starts_with(BIND_PAGE) && p.options.len() + 2 <= OPTIONS)
+        {
+            Some(p) => p,
+            None => {
+                let n = self
+                    .pages
+                    .iter()
+                    .filter(|p| p.id.starts_with(BIND_PAGE))
+                    .count();
+                let (id, title) = if n == 0 {
+                    (BIND_PAGE.to_owned(), "Controls".to_owned())
+                } else {
+                    (
+                        format!("{BIND_PAGE}{}", n + 1),
+                        format!("Controls {}", n + 1),
+                    )
+                };
+                self.pages.push(Page {
+                    id,
+                    title,
+                    help: "Pick an action and press a key. Escape keeps it.".to_owned(),
+                    options: Vec::new(),
+                });
+                self.values.push(Vec::new());
+                self.pages.len() - 1
+            }
+        };
+        // The rows' ids come from the name, so a mod that adds or reorders
+        // its actions keeps what the player chose for each.
+        let slug: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .take(ID_LEN)
+            .collect();
+        let taken = |id: &str| {
+            self.pages
+                .iter()
+                .filter(|p| p.id.starts_with(BIND_PAGE))
+                .any(|p| p.options.iter().any(|o| o.id == id))
+        };
+        let mut id = slug.clone();
+        let mut n = 2;
+        while taken(&format!("{id}.a")) {
+            id = format!("{slug}{n}");
+            n += 1;
+        }
+        let title = if name.is_empty() { "Action" } else { name };
+        let rows = [
+            (format!("{id}.a"), title.to_owned(), first),
+            (format!("{id}.b"), "or".to_owned(), second),
+        ];
+        let at = self.pages[page].options.len();
+        let kept = self
+            .file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        for (id, title, default) in rows {
+            let default = Kind::Key.clamp(default);
+            let addr = format!("{}.{id}", self.pages[page].id);
+            let value = kept
+                .as_ref()
+                .and_then(|k| whole(k.get(&addr)))
+                .filter(|v| Kind::Key.holds(*v))
+                .unwrap_or(default);
+            self.pages[page].options.push(Setting {
+                id,
+                title,
+                kind: Kind::Key,
+                default,
+            });
+            self.values[page].push(value);
+        }
+        (page, at)
     }
 
     pub fn file(&self) -> Option<&Path> {

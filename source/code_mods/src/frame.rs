@@ -568,6 +568,10 @@ pub mod event {
     /// (`exit_block`): a = the world it leads to, b = the area. Told once a
     /// second while he stays.
     pub const EXIT_SHUT: u32 = 45;
+    /// Host API 1.20: the player chose the mod's entry in the camp menu
+    /// and its page is open (a = 1), or the page was closed (a = 0). Told
+    /// to that mod only.
+    pub const CAMP_PAGE: u32 = 46;
 
     /// The menus of a `MENU` event.
     pub mod menu {
@@ -737,6 +741,92 @@ pub struct Snapshot {
     /// The clips of the mods' own glTF models, by the model's key: each
     /// clip's length in ticks.
     pub clips: Arc<HashMap<String, Vec<u32>>>,
+    /// Host API 1.20: the game's own actions as the player's devices and
+    /// bindings give them (`action`), the wall clock, and the mod whose
+    /// camp page is open.
+    pub actions: Actions,
+    pub clock: Clock,
+    pub camp_page: Option<usize>,
+}
+
+/// Host API 1.20 (`action_state`, `action_sticks`): the game's own
+/// actions, whichever device and bindings the player uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Actions {
+    pub held: u32,
+    pub pressed: u32,
+    pub released: u32,
+    /// Move x, move y, camera x, camera y: right and forward or up are
+    /// positive, each -1 to 1 past the game's dead zone.
+    pub sticks: [f32; 4],
+}
+
+/// The bits of `Actions`.
+pub mod action {
+    /// The decide button: Attack in the field, Confirm in a menu.
+    pub const CONFIRM: u32 = 1;
+    /// The back button: Jump in the field, Cancel in a menu.
+    pub const CANCEL: u32 = 2;
+    /// Square's: Guard and the other Square abilities.
+    pub const GUARD: u32 = 4;
+    /// Triangle's: the reaction command.
+    pub const REACTION: u32 = 8;
+    /// R1's.
+    pub const LOCK_ON: u32 = 0x10;
+    /// L1's: the shortcut menu.
+    pub const SHORTCUTS: u32 = 0x20;
+    pub const L2: u32 = 0x40;
+    pub const R2: u32 = 0x80;
+    /// The command menu's cursor (the D-pad).
+    pub const UP: u32 = 0x100;
+    pub const DOWN: u32 = 0x200;
+    pub const LEFT: u32 = 0x400;
+    pub const RIGHT: u32 = 0x800;
+    /// Start's: the camp menu.
+    pub const PAUSE: u32 = 0x1000;
+    /// Select's: the first-person view.
+    pub const VIEW: u32 = 0x2000;
+    pub const L3: u32 = 0x4000;
+    pub const R3: u32 = 0x8000;
+    pub const ALL: u32 = 0xffff;
+}
+
+/// Host API 1.20 (`clock_now`): the wall clock at the tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// Milliseconds since 1970-01-01 00:00 UTC.
+    pub unix_ms: i64,
+    /// The player's local time is this many minutes ahead of UTC (None
+    /// where the game cannot tell).
+    pub offset_minutes: Option<i32>,
+}
+
+/// How far the player's local time is ahead of UTC as the game last said
+/// (`set_local_offset`); `i32::MIN` while it has not.
+static LOCAL_OFFSET: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
+
+/// The game says how many minutes the player's local time is ahead of UTC
+/// (None where it cannot tell). Said before the mods start, so a mod's
+/// `kh2_init` reads the local time too.
+pub fn set_local_offset(minutes: Option<i32>) {
+    LOCAL_OFFSET.store(
+        minutes.unwrap_or(i32::MIN),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+impl Clock {
+    /// The system's clock now, with the offset the game last said.
+    pub fn now() -> Clock {
+        let unix_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis().min(i64::MAX as u128) as i64);
+        let offset = LOCAL_OFFSET.load(std::sync::atomic::Ordering::Relaxed);
+        Clock {
+            unix_ms,
+            offset_minutes: (offset != i32::MIN).then_some(offset),
+        }
+    }
 }
 
 /// Host API 1.17 (`mission_state`, `mission_name`): the mission the room
@@ -1960,6 +2050,10 @@ pub struct Requests {
     pub hud_screens: u32,
     pub markers: Vec<Marker>,
     pub shadows: bool,
+    /// Host API 1.20. Held: the mod's entry in the camp menu (its label
+    /// and its help line). One tick: its open camp page is closed.
+    pub camp_entry: Option<(String, String)>,
+    pub camp_close: bool,
 }
 
 impl Requests {
@@ -2051,6 +2145,7 @@ impl Requests {
         self.effect_ops.clear();
         self.videos.clear();
         self.shake = None;
+        self.camp_close = false;
     }
 
     /// The room was left: what a mod asked of that room is over (host API

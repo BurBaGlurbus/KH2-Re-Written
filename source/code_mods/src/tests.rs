@@ -3707,3 +3707,150 @@ fn the_asks_of_1_16_reach_the_game() {
     assert!(r.speed.is_none() && r.deck_attack.is_none());
     assert_eq!(r.deck_rows[0].len(), 2, "rows hold until changed");
 }
+
+/// Host API 1.20: the game's actions and sticks, the clock, a binding's
+/// two rows on the "Controls" page (what the player set there is what
+/// the binding reads), and the camp entry, page and its close.
+#[test]
+fn the_asks_of_1_20_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "action_state" (func $actions (param i32) (result i32)))
+      (import "kh2" "action_sticks" (func $sticks (param i32) (result i32)))
+      (import "kh2" "clock_now" (func $clock (param i32) (result i32)))
+      (import "kh2" "bind" (func $bind (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "binding_inputs" (func $inputs (param i32 i32) (result i32)))
+      (import "kh2" "binding_down" (func $down (param i32) (result i32)))
+      (import "kh2" "camp_entry" (func $entry (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "camp_page_state" (func $page (result i32)))
+      (import "kh2" "camp_page_close" (func $close (result i32)))
+      (import "kh2" "other_body" (func $body (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 16) "Ride")
+      (data (i32.const 32) "Arena")
+      (data (i32.const 48) "Fight again.")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          (call $is (call $actions (i32.const 300)) (i32.const 1))
+          (call $is (i32.load (i32.const 300)) (i32.const 3))
+          (call $is (i32.load (i32.const 304)) (i32.const 2))
+          (call $is (i32.load (i32.const 308)) (i32.const 4))
+          (call $is (call $sticks (i32.const 320)) (i32.const 1))
+          (if (f32.ne (f32.load (i32.const 324)) (f32.const 1)) (then unreachable))
+          ;; The clock: its offset is known, 90 minutes.
+          (call $is (call $clock (i32.const 340)) (i32.const 1))
+          (if (i64.ne (i64.load (i32.const 340)) (i64.const 1700000000123)) (then unreachable))
+          (call $is (i32.load (i32.const 348)) (i32.const 90))
+          ;; Ride on J (key 10) and pad button 3: two rows, as coded.
+          (call $is (call $bind (i32.const 16) (i32.const 4) (i32.const 10) (i32.const 3))
+                    (i32.const 0))
+          (call $is (call $inputs (i32.const 0) (i32.const 360)) (i32.const 1))
+          (call $is (i32.load (i32.const 360)) (i32.const 10))
+          (call $is (i32.load (i32.const 364)) (i32.const 103))
+          (call $is (call $inputs (i32.const 1) (i32.const 360)) (i32.const -1))
+          (call $is (call $entry (i32.const 32) (i32.const 5) (i32.const 48) (i32.const 12))
+                    (i32.const 0))
+          (call $is (call $page) (i32.const 0))
+          (call $is (call $close) (i32.const -2))
+          (call $is (call $body (i32.const 0) (i32.const 0)) (i32.const -1))
+          (call $is (call $body (i32.const 2) (i32.const 0)) (i32.const 0))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; The player set the first row to K (key 11), which is held.
+          (call $is (call $inputs (i32.const 0) (i32.const 360)) (i32.const 1))
+          (call $is (i32.load (i32.const 360)) (i32.const 11))
+          (call $is (call $down (i32.const 0)) (i32.const 1))
+          (call $is (call $page) (i32.const 1))
+          (call $is (call $close) (i32.const 0))))))"#;
+    let groups = [Group::Input, Group::Hud, Group::Players];
+    let mut rt = Runtime::start(vec![start("asks120", wat, spec(&groups, 18, 18))]);
+    started(&mut rt);
+    let snapshot = |tick: u64, keys: u128, camp_page: Option<usize>| {
+        Arc::new(Snapshot {
+            tick,
+            screen: frame::screen::FIELD,
+            keys: frame::Keys {
+                down: keys,
+                ..Default::default()
+            },
+            actions: frame::Actions {
+                held: frame::action::CONFIRM | frame::action::CANCEL,
+                pressed: frame::action::CANCEL,
+                released: frame::action::GUARD,
+                sticks: [0., 1., 0., 0.],
+            },
+            clock: frame::Clock {
+                unix_ms: 1_700_000_000_123,
+                offset_minutes: Some(90),
+            },
+            camp_page,
+            ..Default::default()
+        })
+    };
+    let running = |rt: &Runtime| {
+        assert!(
+            matches!(rt.slots[0].status, Status::Running { .. }),
+            "{:?}",
+            rt.slots[0].status
+        );
+    };
+    rt.tick(&snapshot(1, 0, None));
+    running(&rt);
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(
+            r.camp_entry,
+            Some(("Arena".to_owned(), "Fight again.".to_owned()))
+        );
+        assert!(!r.camp_close);
+    }
+    // The page the game made for the binding, and the player's change.
+    {
+        let mut v = rt.slots[0].settings.lock().expect("the mod's settings");
+        let page = v.pages.len() - 1;
+        assert_eq!(v.pages[page].id, crate::settings::BIND_PAGE);
+        assert_eq!(v.pages[page].title, "Controls");
+        let titles: Vec<_> = v.pages[page].options.iter().map(|o| &*o.title).collect();
+        assert_eq!(titles, ["Ride", "or"]);
+        assert_eq!(v.get("~controls.ride.a"), Some(10));
+        assert!(v.set(page, 0, 11));
+    }
+    rt.tick(&snapshot(2, 1 << 11, Some(0)));
+    running(&rt);
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(r.camp_close);
+    assert!(r.camp_entry.is_some(), "the entry holds");
+    assert!(players::body_hidden(2) && !players::body_hidden(1));
+    players::set_body_hidden(2, false);
+}
+
+/// The C header (modding/c/kh2mod.h, written by tools/modding_c_header.py
+/// from the SDK's sys.rs) declares the host's functions, each once, and
+/// says the host's API version: run the script again when this fails.
+#[test]
+fn c_header_matches_host_api() {
+    let header = include_str!("../../../modding/c/kh2mod.h");
+    let mut declared: Vec<&str> = header
+        .split("import_name(\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    declared.sort_unstable();
+    let mut host: Vec<&str> = FUNCTIONS.iter().map(|(n, _)| *n).collect();
+    host.sort_unstable();
+    assert_eq!(
+        declared, host,
+        "modding/c/kh2mod.h and api::FUNCTIONS (run tools/modding_c_header.py)"
+    );
+    assert_eq!(
+        header.matches("import_module(\"kh2\")").count(),
+        host.len(),
+        "every declaration of modding/c/kh2mod.h imports from \"kh2\""
+    );
+    for line in [
+        format!("#define KH2_API_MAJOR {}", HOST_API.major),
+        format!("#define KH2_API_MINOR {}", HOST_API.minor),
+    ] {
+        assert!(header.contains(&line), "modding/c/kh2mod.h has `{line}`");
+    }
+}

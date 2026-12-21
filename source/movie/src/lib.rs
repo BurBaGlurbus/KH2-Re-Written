@@ -134,9 +134,9 @@ pub struct Movie {
     pub format: Format,
     /// The clock when there is no sound: seconds of wall time.
     started: std::time::Instant,
-    /// When the sound was first seen played out with pictures still to
-    /// show: they go by wall time from here.
-    sound_over: std::sync::Mutex<Option<std::time::Instant>>,
+    /// The seconds the clock has gone by wall time, with no sound to go
+    /// by, and when the stretch it is in began (None: the sound leads).
+    sound_over: std::sync::Mutex<(f64, Option<std::time::Instant>)>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -157,32 +157,44 @@ impl Movie {
             shared,
             format,
             started: std::time::Instant::now(),
-            sound_over: std::sync::Mutex::new(None),
+            sound_over: std::sync::Mutex::new((0., None)),
             thread: Some(thread),
         })
     }
 
     /// Seconds into the movie: the sound played so far, or wall time for a
     /// movie with no sound. A movie whose sound is shorter than its
-    /// pictures goes on by wall time once the sound is played out (the
-    /// sound's clock stands still from there, and the pictures left would
-    /// never come due).
+    /// pictures goes on by wall time while there is no sound to go by:
+    /// the sound is played out and either the file is at its end or the
+    /// decoder waits with a full queue of pictures (it reads no further
+    /// until one is shown, so no sound can come). The sound's clock stands
+    /// still there, and the pictures left would never come due.
     pub fn clock(&self) -> f64 {
         if self.shared.has_sound.load(Ordering::Relaxed) {
             let played = self.shared.played.load(Ordering::Relaxed) as f64 / f64::from(RATE);
-            let sound_done = self.shared.sound_ended.load(Ordering::Relaxed)
-                && self.shared.sound.lock().map_or(true, |s| s.is_empty());
-            if !sound_done {
-                return played;
-            }
             let Ok(mut over) = self.sound_over.lock() else {
                 return played;
             };
-            played
-                + over
-                    .get_or_insert_with(std::time::Instant::now)
-                    .elapsed()
-                    .as_secs_f64()
+            let no_sound = self.shared.sound.lock().map_or(true, |s| s.is_empty())
+                && (self.shared.sound_ended.load(Ordering::Relaxed)
+                    || self
+                        .shared
+                        .pictures
+                        .lock()
+                        .map_or(true, |p| p.queue.len() >= FRAMES_AHEAD));
+            match (no_sound, over.1) {
+                (true, Some(since)) => played + over.0 + since.elapsed().as_secs_f64(),
+                (true, None) => {
+                    over.1 = Some(std::time::Instant::now());
+                    played + over.0
+                }
+                (false, Some(since)) => {
+                    over.0 += since.elapsed().as_secs_f64();
+                    over.1 = None;
+                    played + over.0
+                }
+                (false, None) => played + over.0,
+            }
         } else {
             self.started.elapsed().as_secs_f64()
         }

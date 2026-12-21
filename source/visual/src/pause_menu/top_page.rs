@@ -328,8 +328,9 @@ impl Camp {
             Pick::Row(i) if self.data.entries[i].id >= CALLER_ENTRY => {
                 // The caller's choice goes back to it; the camp stays.
                 let id = self.data.entries[i].id;
-                if let Some(d) = self.data.duel.as_mut() {
-                    d.picked = Some(id);
+                match self.data.duel.as_mut() {
+                    Some(d) => d.picked = Some(id),
+                    None => self.mod_pick = Some(id),
                 }
             }
             Pick::Row(i) => {

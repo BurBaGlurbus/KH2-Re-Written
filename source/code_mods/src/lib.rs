@@ -119,6 +119,9 @@ pub struct Host {
     needs: Vec<(Need, Option<PathBuf>)>,
     open_needs: HashMap<PathBuf, std::fs::File>,
     bindings: Vec<(String, Option<i32>, Option<i32>)>,
+    /// Host API 1.20: each binding's two rows on the mod's "Controls"
+    /// settings page (the page and the first row).
+    bind_rows: Vec<(usize, usize)>,
     textures: HashMap<u32, (u32, u32)>,
     next_texture: u32,
     /// The mod's meshes (`mesh_create`) and how many vertices each has.
@@ -554,6 +557,7 @@ fn prepare(
         needs,
         open_needs: HashMap::new(),
         bindings: Vec::new(),
+        bind_rows: Vec::new(),
         textures: HashMap::new(),
         next_texture: 1,
         meshes: HashMap::new(),

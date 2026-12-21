@@ -1,0 +1,11 @@
+{
+  "name": "C Hello",
+  "author": "KH2 Re:Written examples",
+  "version": "1.0",
+  "description": "A code mod written in C: it logs a line at start and draws one line of text.",
+  "code": "mod.wasm",
+  "api": 1,
+  "license": "Apache-2.0",
+  "source": "modding/examples/c-hello in the Kingdom Hearts II Re:Written repository",
+  "permissions": ["hud"]
+}

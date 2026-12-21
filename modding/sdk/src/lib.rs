@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 19;
+pub const API_MINOR: u32 = 20;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.19";
+pub const API: &str = "1.20";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -559,6 +559,12 @@ pub mod events {
             world: u8,
             area: u8,
         },
+        /// The player chose this mod's entry in the camp menu and its page
+        /// is open (`true`), or the page was closed ([`crate::hud::camp`],
+        /// host API 1.20).
+        CampPage {
+            open: bool,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -849,6 +855,7 @@ pub mod events {
                 world: a as u8,
                 area: bb as u8,
             },
+            46 => Event::CampPage { open: a != 0 },
             _ => Event::Other {
                 kind,
                 a,
@@ -1144,6 +1151,201 @@ pub mod input {
         }
         pub fn pressed(self) -> bool {
             crate::sys::binding_pressed(self.0) != 0
+        }
+        /// The action's two inputs as the player has them now (host API
+        /// 1.20): the game puts every binding on a "Controls" page of the
+        /// mod's settings in the camp menu (its name, of which about 14
+        /// characters fit, and a row "or" under it), where the player can
+        /// change both, and keeps what was chosen. Use it to show the right key
+        /// in a prompt.
+        pub fn inputs(self) -> [Bound; 2] {
+            let mut v = [0i32; 2];
+            // SAFETY: two writable numbers.
+            unsafe { crate::sys::binding_inputs(self.0, v.as_mut_ptr()) };
+            v.map(|v| match v {
+                1..=93 => Bound::Key(v as u8),
+                100..=115 => Bound::Pad((v - 100) as u8),
+                _ => Bound::None,
+            })
+        }
+    }
+
+    /// One input of a [`Binding`]: a key or mouse button by the API's key
+    /// number (a [`Key`] as a number), or a pad button by its number (a
+    /// [`Button`] as a number).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Bound {
+        None,
+        Key(u8),
+        Pad(u8),
+    }
+
+    /// The game's own actions (host API 1.20): what the player pressed as
+    /// the game itself reads it, through their bindings, on a keyboard,
+    /// a mouse or any pad. Read these instead of keys when the mod means
+    /// "the player pressed Jump".
+    ///
+    /// The game has one button for Attack and Confirm and one for Jump
+    /// and Cancel, so they are one bit each under two names.
+    pub mod action {
+        /// The decide button: Attack in the field, Confirm in a menu.
+        pub const CONFIRM: u32 = 1;
+        pub const ATTACK: u32 = CONFIRM;
+        /// The back button: Jump in the field, Cancel in a menu.
+        pub const CANCEL: u32 = 2;
+        pub const JUMP: u32 = CANCEL;
+        /// Square's: Guard and the other Square abilities.
+        pub const GUARD: u32 = 4;
+        /// Triangle's: the reaction command.
+        pub const REACTION: u32 = 8;
+        /// R1's.
+        pub const LOCK_ON: u32 = 0x10;
+        /// L1's: the shortcut menu.
+        pub const SHORTCUTS: u32 = 0x20;
+        pub const L2: u32 = 0x40;
+        pub const R2: u32 = 0x80;
+        /// The command menu's cursor.
+        pub const UP: u32 = 0x100;
+        pub const DOWN: u32 = 0x200;
+        pub const LEFT: u32 = 0x400;
+        pub const RIGHT: u32 = 0x800;
+        /// Start's: the camp menu.
+        pub const PAUSE: u32 = 0x1000;
+        /// Select's: the first-person view.
+        pub const VIEW: u32 = 0x2000;
+        pub const L3: u32 = 0x4000;
+        pub const R3: u32 = 0x8000;
+    }
+
+    /// The actions this tick: masks of [`action`] bits.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Actions {
+        pub held: u32,
+        pub pressed: u32,
+        pub released: u32,
+    }
+
+    impl Actions {
+        pub fn held(self, action: u32) -> bool {
+            self.held & action != 0
+        }
+        pub fn pressed(self, action: u32) -> bool {
+            self.pressed & action != 0
+        }
+        pub fn released(self, action: u32) -> bool {
+            self.released & action != 0
+        }
+    }
+
+    /// The game's own actions this tick (host API 1.20). They are what
+    /// the player's devices give whatever the game does with them: a mod
+    /// that holds Sora (`control::lock`) or has a page open still reads
+    /// them. All zero in a run nobody plays (the game's unattended
+    /// tests press nothing on a device).
+    pub fn actions() -> Actions {
+        let mut v = [0u32; 3];
+        // SAFETY: three writable numbers.
+        unsafe { crate::sys::action_state(v.as_mut_ptr()) };
+        Actions {
+            held: v[0],
+            pressed: v[1],
+            released: v[2],
+        }
+    }
+
+    /// The move stick and the camera stick as the game reads them (host
+    /// API 1.20): x right and y forward or up, each -1 to 1 past the
+    /// game's own dead zone. The keyboard's move keys count as the move
+    /// stick.
+    pub fn action_sticks() -> ([f32; 2], [f32; 2]) {
+        let mut v = [0f32; 4];
+        // SAFETY: four writable floats.
+        unsafe { crate::sys::action_sticks(v.as_mut_ptr()) };
+        ([v[0], v[1]], [v[2], v[3]])
+    }
+}
+
+/// The wall clock (host API 1.20). No permission.
+///
+/// The game's time for anything that must be the same in every game is
+/// the tick; this is the player's real time, for a mod that shows the
+/// hour, changes with the day, or times something across sessions. Two
+/// players' clocks differ: never decide anything of a shared game by it.
+pub mod clock {
+    /// The time at this tick.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Clock {
+        /// Milliseconds since 1970-01-01 00:00 UTC.
+        pub unix_ms: i64,
+        /// How many minutes the player's local time is ahead of UTC;
+        /// None where the game cannot tell (it can on Windows).
+        pub offset_minutes: Option<i32>,
+    }
+
+    /// A date and a time of day.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DateTime {
+        pub year: i32,
+        /// 1 to 12.
+        pub month: u8,
+        /// 1 to 31.
+        pub day: u8,
+        pub hour: u8,
+        pub minute: u8,
+        pub second: u8,
+        /// 0 Sunday to 6 Saturday.
+        pub weekday: u8,
+    }
+
+    /// The clock at this tick (every call in a tick gives the same).
+    pub fn now() -> Clock {
+        let mut b = [0u8; 12];
+        // SAFETY: twelve writable bytes.
+        let local = unsafe { crate::sys::clock_now(b.as_mut_ptr()) } == 1;
+        let unix_ms = i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let offset = i32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+        Clock {
+            unix_ms,
+            offset_minutes: local.then_some(offset),
+        }
+    }
+
+    impl Clock {
+        /// The date and time in UTC.
+        pub fn utc(self) -> DateTime {
+            date_time(self.unix_ms.div_euclid(1000))
+        }
+
+        /// The player's local date and time; None where the game cannot
+        /// tell the local time.
+        pub fn local(self) -> Option<DateTime> {
+            let offset = i64::from(self.offset_minutes?) * 60;
+            Some(date_time(self.unix_ms.div_euclid(1000) + offset))
+        }
+    }
+
+    /// Seconds since 1970 as a date (the proleptic Gregorian calendar).
+    pub fn date_time(seconds: i64) -> DateTime {
+        let days = seconds.div_euclid(86_400);
+        let s = seconds.rem_euclid(86_400);
+        // Days to a civil date (era of 400 years, year starting in March).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
+        DateTime {
+            year,
+            month,
+            day,
+            hour: (s / 3600) as u8,
+            minute: (s % 3600 / 60) as u8,
+            second: (s % 60) as u8,
+            weekday: (days + 4).rem_euclid(7) as u8,
         }
     }
 }
@@ -2392,6 +2594,53 @@ pub mod hud {
     /// Takes a mark off the map. `Err(Unavailable)`: no such mark.
     pub fn map_marker_clear(key: u32) -> Result<(), crate::Error> {
         done(crate::sys::map_marker_clear(key as i32))
+    }
+
+    /// An entry of the mod's own in the camp menu, and the page behind it
+    /// (host API 1.20).
+    ///
+    /// The entry is a row after the camp menu's own (Items, Abilities...).
+    /// When the player chooses it the game hands the screen to the mod:
+    /// the camp menu stays up behind and takes no presses, the game stays
+    /// paused, and the mod draws its page on [`Layer::Top`] every tick and
+    /// reads the player with [`crate::input::actions`] until it calls
+    /// [`close`] (do that on [`crate::input::action::CANCEL`]). The mod
+    /// hears [`crate::events::Event::CampPage`] when its page opens and
+    /// closes.
+    pub mod camp {
+        /// Puts the mod's entry in the camp menu, or changes its words:
+        /// `label` up to 12 characters, `help` (the one line shown while
+        /// the cursor is on it) up to 48. It holds until [`remove`]. The camp
+        /// menu shows the entries of at most four mods, and reads them
+        /// when it opens.
+        pub fn entry(label: &str, help: &str) -> Result<(), crate::Error> {
+            // SAFETY: two valid UTF-8 slices.
+            super::done(unsafe {
+                crate::sys::camp_entry(
+                    label.as_ptr(),
+                    label.len() as i32,
+                    help.as_ptr(),
+                    help.len() as i32,
+                )
+            })
+        }
+
+        /// Takes the mod's entry out of the camp menu.
+        pub fn remove() {
+            // SAFETY: empty slices.
+            unsafe { crate::sys::camp_entry(core::ptr::null(), 0, core::ptr::null(), 0) };
+        }
+
+        /// The mod's page is open: draw it this tick.
+        pub fn page_open() -> bool {
+            crate::sys::camp_page_state() == 1
+        }
+
+        /// Closes the mod's page: the camp menu takes the presses again.
+        /// `Err(Unavailable)` when the page is not open.
+        pub fn close() -> Result<(), crate::Error> {
+            super::done(crate::sys::camp_page_close())
+        }
     }
 }
 
@@ -6157,6 +6406,17 @@ pub mod players {
         pub screen: Option<(f32, f32)>,
     }
 
+    /// Whether the game draws another player's body and Keyblade (host
+    /// API 1.20). With `false` he is still in the room as before (his
+    /// place, his blows, his gauge, [`at`]), but nothing of him is drawn:
+    /// draw the character the mod wants there itself, every tick, with
+    /// [`crate::model`] (one of the game's models by name, or a model of
+    /// the mod's own) at [`at`]'s place and facing, in the motion the mod
+    /// picks. It holds for that slot until changed.
+    pub fn body(slot: u8, shown: bool) -> Result<(), Error> {
+        done(crate::sys::other_body(i32::from(slot), i32::from(shown)))
+    }
+
     /// Where the field shows another player's Sora, or the world map his
     /// ship (None: not shown).
     pub fn at(slot: u8) -> Option<Shown> {
@@ -6430,9 +6690,9 @@ pub mod duel {
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
-    pub use crate::input::{self, Axis, Binding, Button, Key};
+    pub use crate::input::{self, Axis, Binding, Button, Key, action};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
+        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, clock, control,
         cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
         net, party, player, players, prompt, room, save, save_data, session, settings, sound,
         spawn, talk, text, title, video, world,

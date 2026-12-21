@@ -350,6 +350,7 @@ fn launch(entries: &[Entry], state: &State) -> usize {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    say_local_offset();
     if let Ok(mut rt) = RUNTIME.lock() {
         *rt = Some(Runtime::start(starts));
         RUNNING.store(true, Ordering::Relaxed);
@@ -887,4 +888,12 @@ pub fn title_held() -> bool {
             || t.asking.is_some()
             || t.released.is_some_and(|r| r.elapsed() < TITLE_SETTLE)
     })
+}
+
+/// Tells the mods' clock how far the PC's local time is ahead of UTC
+/// (`clock_now`, host API 1.20): known on Windows, where the system is
+/// asked; elsewhere the mods get UTC alone.
+pub fn say_local_offset() {
+    let minutes = cfg!(windows).then(|| (crash_report::utc_offset_seconds() / 60) as i32);
+    code_mods::frame::set_local_offset(minutes);
 }
