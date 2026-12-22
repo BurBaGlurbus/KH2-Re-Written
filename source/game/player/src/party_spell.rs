@@ -479,6 +479,7 @@ impl Cast {
                         atkp: CURE_ATKP,
                         sub: 0,
                         party: self.heal,
+                        from: ([0.; 3], 0.),
                     });
                     self.done = true;
                 }

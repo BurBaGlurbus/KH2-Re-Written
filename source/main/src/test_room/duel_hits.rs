@@ -91,9 +91,6 @@ impl Writer {
     pub fn len(&self) -> usize {
         self.0.len()
     }
-    pub fn append(&mut self, other: Writer) {
-        self.0.extend(other.0);
-    }
     pub fn u32(&mut self, v: u32) {
         self.0.extend(v.to_le_bytes());
     }

@@ -6465,7 +6465,9 @@ pub mod players {
     }
 
     /// This game's room's enemies this tick, to send to the other games
-    /// (None off the field, or while it shows another game's).
+    /// (None off the field, or while it shows another game's): parts one
+    /// after another, each its length in two bytes first. Each part is of
+    /// use alone, so send them in packets that hold whole ones.
     pub fn enemies() -> Option<Vec<u8>> {
         let mut buf = vec![0u8; ENEMY_BYTES];
         // SAFETY: `buf` holds `ENEMY_BYTES` writable bytes.
@@ -6475,8 +6477,8 @@ pub mod players {
         Some(buf)
     }
 
-    /// Another game's enemies as it sent them (`enemies`), stamped with its
-    /// tick: this game places none of its own and shows those, where that
+    /// Another game's enemies as it sent them (`enemies`, or some whole parts
+    /// of it), stamped with its tick, late ones too: this game places none of its own and shows those, where that
     /// game has them, while they keep coming (in the same room; none in
     /// another). `me` is the slot that game shows this game's Sora in: its
     /// enemies' attacks on him come with them, and this game tests them on

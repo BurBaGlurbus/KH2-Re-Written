@@ -203,6 +203,9 @@ pub struct MagicRt {
     tour_created: bool,
     /// Hit sparks started (their handles).
     sparks: u64,
+    /// This tick's heals that reach others round the healed: from where, how
+    /// far and how much (`other_players` raises another player with it).
+    pub given: Vec<([f32; 3], f32, i32)>,
 }
 
 /// A cast between its start and its release or interruption.
@@ -252,6 +255,7 @@ impl MagicRt {
             created_of: HashMap::new(),
             tour_created: visual::env::is_set("KH2RW_TOUR_CREATED"),
             sparks: 0,
+            given: Vec::new(),
         }
     }
 
@@ -769,6 +773,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         let mut volumes = Vec::new();
         let mut strikes = Vec::new();
+        m.given.clear();
         let mut recoil = None;
         let mut invulnerable: Option<f32> = None;
         let fb = std::mem::take(&mut m.feedback);
@@ -844,6 +849,9 @@ pub fn tick(game: &mut Game, tick: u64) {
                 let attack = params_of(&rt.steps[&(st.atkp, st.sub)][0]);
                 let full = combat::TargetState::full(vitals.target.max_hp);
                 let heal = combat::damage_with(&vitals.attacker, &attack, &vitals.target, &full);
+                if st.from.1 > 0. {
+                    m.given.push((st.from.0, st.from.1, heal));
+                }
                 if st.party == 0 {
                     vitals.hp = (vitals.hp + heal).min(vitals.target.max_hp);
                     events.push(

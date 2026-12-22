@@ -69,6 +69,9 @@ pub struct ItemRt {
     /// The slot being used and the heals waiting out their delay.
     using: Option<usize>,
     pending: Vec<(f32, u16)>,
+    /// The HP this tick's items for the whole party gave each (`other_players`
+    /// raises another player with it).
+    pub given: Option<i32>,
     /// The open Items submenu's rows: the slot each row stands for.
     pub menu_slots: Vec<usize>,
 }
@@ -114,6 +117,7 @@ impl ItemRt {
             stock,
             using: None,
             pending: Vec::new(),
+            given: None,
             menu_slots: Vec::new(),
         }
     }
@@ -245,6 +249,7 @@ pub fn tick(game: &mut Game, tick: u64) {
     }
     // FUN_1403f6960: the heal waits out its delay whatever Sora does.
     let mut due = Vec::new();
+    rt.given = None;
     rt.pending.retain_mut(|(t, id)| {
         *t -= 1.;
         if *t <= 0. {
@@ -304,6 +309,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         // (no range), each by its own maxima with the user's Item Boost,
         // and start the item's element on each.
         if matches!(id, 5..=7 | 0x83) {
+            rt.given = rt.given.max(Some(heal_hp).filter(|&hp| hp > 0));
             for (k, m) in party.iter_mut().enumerate() {
                 let (hp, mp) = (share(m.max_hp), share(m.mp.max));
                 let (heal_hp, heal_mp) = match id {

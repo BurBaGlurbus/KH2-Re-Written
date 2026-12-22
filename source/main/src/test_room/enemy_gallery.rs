@@ -109,6 +109,7 @@ pub struct GalleryActor {
     /// goes after in place of this game's Sora; None: this game's Sora, as
     /// the game does. Only the party host's game sets it.
     pub chase_slot: Option<u8>,
+    pub chase_since: u64,
     /// [Rewrite design] It is that player's (None: this game's Sora's) until
     /// this tick: he took a command of its (`shared_commands`).
     pub pin: Option<(Option<u8>, u64)>,
@@ -174,67 +175,7 @@ impl GalleryActor {
             .blend_weight()
             .filter(|_| !visual::env::is_set("KH2RW_ENEMY_NO_BLEND"));
         let serial = battle.brain.serial();
-        let sampled = if forward_kinematics_only {
-            self.shown_joints.clear();
-            self.shown_chains = Snapshot::default();
-            sample(&self.kind, &motion, key, false, true, true)?
-        } else {
-            let (sampled, joints, chains) = sample_joints(&self.kind, &motion, key, !self.gpu)?;
-            // FUN_1403c73c0: while the motion's blend runs, the pose the
-            // switch left turns toward the new motion's start frame, joint
-            // by joint (FUN_1401c3a30, as Sora's and the party's).
-            // A new motion's blend starts from what was last shown (a
-            // blend cut short by another included).
-            if weight.is_none() {
-                self.blend_from = None;
-            } else if self
-                .blend_from
-                .as_ref()
-                .is_none_or(|(s, _, _)| *s != serial)
-            {
-                self.blend_from = Some((
-                    serial,
-                    std::mem::take(&mut self.shown_joints),
-                    std::mem::take(&mut self.shown_chains),
-                ));
-            }
-            let shown = match (&self.blend_from, weight) {
-                (Some((_, from, from_chains)), Some(w))
-                    if from.len() == joints.len() && !joints.is_empty() =>
-                {
-                    Some(motion_eval::blend_poses_with_chains(
-                        &bone_parents(&self.kind),
-                        &bone_helpers(&self.kind),
-                        &motion_eval::ChainBlend {
-                            lengths: &motion_eval::bone_lengths(&self.kind.model.skinning.bones),
-                            from: &from_chains.0,
-                            to: &chains.0,
-                            attach_from: &from_chains.1,
-                            attach_to: &chains.1,
-                        },
-                        from,
-                        &joints,
-                        w,
-                    ))
-                }
-                _ => None,
-            };
-            match shown {
-                Some(shown) => {
-                    let sampled = skin_joints(&self.kind, &shown, !self.gpu)?;
-                    self.shown_joints = shown;
-                    // A blended pose's snapshot holds no chains and no
-                    // attachment list.
-                    self.shown_chains = Snapshot::default();
-                    sampled
-                }
-                None => {
-                    self.shown_joints = joints;
-                    self.shown_chains = chains;
-                    sampled
-                }
-            }
-        };
+        let sampled = self.blended(&motion, key, (serial, weight), forward_kinematics_only)?;
         // How far the shown pose moved on a motion switch (the farthest
         // vertex), for the unattended logs.
         let jump = if self.shown_serial == Some(serial) {
@@ -273,6 +214,82 @@ impl GalleryActor {
         self.revision += 1;
         self.dirty = false;
         Ok(jump)
+    }
+
+    /// The pose of `motion` at source key `key`, blended from the one shown
+    /// before while the motion's blend runs (its serial, and its share).
+    fn blended(
+        &mut self,
+        motion: &motion::SelectedMotion,
+        key: f32,
+        (serial, weight): (u64, Option<f32>),
+        forward_kinematics_only: bool,
+    ) -> Result<Sampled, String> {
+        if forward_kinematics_only {
+            self.shown_joints.clear();
+            self.shown_chains = Snapshot::default();
+            return sample(&self.kind, motion, key, false, true, true);
+        }
+        let (sampled, joints, chains) = sample_joints(&self.kind, motion, key, !self.gpu)?;
+        // FUN_1403c73c0: while the motion's blend runs, the pose the
+        // switch left turns toward the new motion's start frame, joint
+        // by joint (FUN_1401c3a30, as Sora's and the party's).
+        // A new motion's blend starts from what was last shown (a
+        // blend cut short by another included).
+        if weight.is_none() {
+            self.blend_from = None;
+        } else if self
+            .blend_from
+            .as_ref()
+            .is_none_or(|(s, _, _)| *s != serial)
+        {
+            self.blend_from = Some((
+                serial,
+                std::mem::take(&mut self.shown_joints),
+                std::mem::take(&mut self.shown_chains),
+            ));
+        }
+        let shown = match (&self.blend_from, weight) {
+            (Some((_, from, from_chains)), Some(w))
+                if from.len() == joints.len() && !joints.is_empty() =>
+            {
+                Some(motion_eval::blend_poses_with_chains(
+                    &bone_parents(&self.kind),
+                    &bone_helpers(&self.kind),
+                    &motion_eval::ChainBlend {
+                        lengths: &motion_eval::bone_lengths(&self.kind.model.skinning.bones),
+                        from: &from_chains.0,
+                        to: &chains.0,
+                        attach_from: &from_chains.1,
+                        attach_to: &chains.1,
+                    },
+                    from,
+                    &joints,
+                    w,
+                ))
+            }
+            _ => None,
+        };
+        Ok(match shown {
+            Some(shown) => {
+                let sampled = skin_joints(&self.kind, &shown, !self.gpu)?;
+                self.shown_joints = shown;
+                // A blended pose's snapshot holds no chains and no
+                // attachment list.
+                self.shown_chains = Snapshot::default();
+                sampled
+            }
+            None => {
+                self.shown_joints = joints;
+                self.shown_chains = chains;
+                sampled
+            }
+        })
+    }
+
+    /// The motion shown, for its frame triggers (`enemy_motion_fx::drawn`).
+    pub fn shown_motion(&self) -> Option<&motion::SelectedMotion> {
+        self.selected_motion.as_deref()
     }
 }
 
@@ -782,15 +799,15 @@ impl EnemyGallery {
     }
 
     /// [Rewrite design, party mode] An actor drawn for another game's enemy
-    /// (`shared_enemies`): its motion `choice` at source key `key`, where it
-    /// stands and how it shows; it has no AI or combat of its own here.
+    /// (`shared_enemies`): its motion `choice` at source key `key` (`motion`:
+    /// its serial, and its share while it blends in), where it stands and how
+    /// it shows; it has no AI or combat of its own here.
     pub fn pose_shown(
         &mut self,
         id: u64,
-        choice: usize,
-        key: f32,
-        position: Vec3,
-        yaw: f32,
+        (choice, key): (usize, f32),
+        motion: (u64, Option<f32>),
+        (position, yaw): (Vec3, f32),
         shown: (f32, bool),
     ) -> Result<(), String> {
         let actor = self
@@ -826,9 +843,11 @@ impl EnemyGallery {
         let key = actor
             .timeline
             .map_or(key, |t| key.clamp(t.start.min(t.end), t.end));
-        if fresh || (actor.frame - key).abs() > 1e-4 || actor.revision == 0 {
-            let motion = actor.selected_motion.clone().ok_or("no motion loaded")?;
-            let sampled = sample(&actor.kind, &motion, key, false, forward_only, !actor.gpu)?;
+        let blends = motion.1.is_some() || actor.blend_from.is_some();
+        if fresh || blends || (actor.frame - key).abs() > 1e-4 || actor.revision == 0 {
+            let clip = actor.selected_motion.clone().ok_or("no motion loaded")?;
+            let sampled = actor.blended(&clip, key, motion, forward_only)?;
+            actor.shown_serial = Some(motion.0);
             actor.pose = sampled.points;
             actor.matrices = sampled.matrices;
             actor.joints = sampled.joints;
@@ -1307,6 +1326,7 @@ fn summon(
         shown_serial: None,
         spawn_serial: 0,
         chase_slot: None,
+        chase_since: 0,
         pin: None,
         drawn_lock: None,
         drawn_fight: None,

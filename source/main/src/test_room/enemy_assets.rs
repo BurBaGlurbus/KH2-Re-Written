@@ -67,19 +67,20 @@ pub fn service(
         ));
     }
     for actor in &gallery.actors {
-        let Some(battle) = actor.battle.as_ref() else {
+        // (One drawn for another player's game is heard and struck here too.)
+        if actor.battle.is_none() && !super::shared_enemies::is_drawn(actor) {
+            continue;
+        }
+        let Some(entry) = gallery.catalog.entries.get(actor.entry) else {
             continue;
         };
-        let object = battle.assets.object_id;
+        let object = entry.object_id;
         if fx.enemy_banks.contains_key(&object)
             || fx.enemy_paxes.contains_key(&object)
             || !pending.asked.insert(object)
         {
             continue;
         }
-        let Some(entry) = gallery.catalog.entries.get(actor.entry) else {
-            continue;
-        };
         let name = entry.model_name.clone();
         let source = Arc::clone(&gallery.source);
         let model = name.clone();

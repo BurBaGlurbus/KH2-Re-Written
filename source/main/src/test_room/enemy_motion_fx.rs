@@ -50,19 +50,7 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
         },
     );
     let owner = motion_sound::Owner::Actor(actor.id);
-    let scanned = game.actor_state.actor_scan.get(&actor.id).copied();
-    // A new motion (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's
-    // slot sounds first.
-    if scanned.is_some_and(|(s, _)| s != serial) {
-        game.clear_slot_sounds(owner);
-    }
-    let from = match scanned {
-        Some((s, f)) if s == serial && f <= frame => Some(f),
-        _ => None,
-    };
-    game.actor_state
-        .actor_scan
-        .insert(actor.id, (serial, frame));
+    let from = passed(game, actor.id, serial, frame);
     let object = battle.assets.object_id;
     // A script brain whose effects are drawn starts its own type-1 effects
     // on the tracked path (`Event::MotionEffect`), under the handle its
@@ -93,6 +81,71 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+/// The frame `actor`'s motion was last scanned to, and now it is at `frame`
+/// (None: the motion began, or began again, since). A new motion
+/// (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's slot sounds first.
+fn passed(game: &mut Game, actor: u64, serial: u64, frame: f32) -> Option<f32> {
+    let scanned = game.actor_state.actor_scan.get(&actor).copied();
+    if scanned.is_some_and(|(s, _)| s != serial) {
+        game.clear_slot_sounds(motion_sound::Owner::Actor(actor));
+    }
+    game.actor_state.actor_scan.insert(actor, (serial, frame));
+    match scanned {
+        Some((s, f)) if s == serial && f <= frame => Some(f),
+        _ => None,
+    }
+}
+
+/// Frames into a motion its first sounds still count, when it is first drawn.
+const FIRST: f32 = 8.;
+
+/// An enemy drawn for another player's game (`shared_enemies`) as an effect
+/// started with it finds it (`held`), and the sounds of its motion, which it
+/// is `frame` into. (Its effects come from the game that runs it,
+/// `shared_cues`.) [rewrite design]
+pub fn drawn(
+    game: &mut Game,
+    actor: &enemy_gallery::GalleryActor,
+    held: super::bound_object::Held,
+    centres: [bevy::math::Vec3; 2],
+    frame: f32,
+) {
+    let id = actor.id;
+    let state = &mut game.actor_state;
+    state.actor_poses.insert(id, (actor.position, actor.yaw));
+    state.actor_bones.insert(id, actor.drawn_bones());
+    state.actor_centres.insert(id, centres);
+    if held.stopped {
+        game.sound_state.actor_stopped.insert(id);
+    } else {
+        game.sound_state.actor_stopped.remove(&id);
+    }
+    game.actor_held.insert(id, held);
+    let super::bound_object::MotionKey::Serial(serial) = held.motion else {
+        return;
+    };
+    let from = passed(game, id, serial, frame);
+    let Some(motion) = actor.shown_motion() else {
+        return;
+    };
+    let owner = motion_sound::Owner::Actor(id);
+    // (One first seen in the middle of its motion does not make up for the
+    // sounds it had.)
+    let from = from.or((frame > FIRST).then_some(frame - FIRST));
+    for f in motion.triggers.iter().flat_map(|t| &t.records.frames) {
+        let at = f.frame.max(0) as f32;
+        if from.is_none_or(|prev| at > prev)
+            && at <= frame
+            && let (8, &[p0, p1, ..]) = (f.trigger, f.parameters.as_slice())
+            && p0 >= 0
+            && p1 >= 0
+        {
+            let sound = p0 as u32 * 1000 + p1 as u32;
+            game.play_slot_sound(sound, "enemy_motion", owner, actor.position.to_array());
         }
     }
 }

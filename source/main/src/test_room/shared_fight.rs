@@ -682,8 +682,9 @@ fn read(b: &[u8], run: u32) -> Option<Said> {
 }
 
 /// What another player's state carried after his Sora ([`outgoing`]): taken
-/// as it is heard, not when his Sora is shown at it.
-pub fn hear(slot: u8, bytes: &[u8]) {
+/// as it is heard, not when his Sora is shown at it. (`late`: it was long on
+/// its way, and a command he took is no longer there to take.)
+pub fn hear(slot: u8, bytes: &[u8], late: bool) {
     if super::shared_enemies::following() {
         return;
     }
@@ -711,7 +712,7 @@ pub fn hear(slot: u8, bytes: &[u8]) {
         }
     }
     for p in presses {
-        if first(p.serial) && h.presses.len() < WAITING {
+        if first(p.serial) && !late && h.presses.len() < WAITING {
             h.presses.push((slot, p));
         }
     }
@@ -1132,11 +1133,11 @@ pub mod tests {
         let mut o = Out::NONE;
         o.blows.push_back((0, blow(5)));
         o.holds = vec![(8, [1., 2., 3.])];
-        hear(9, &write(&mut o, run().wrapping_add(1)));
+        hear(9, &write(&mut o, run().wrapping_add(1)), false);
         assert!(take_heard().0.is_empty(), "for another game's enemies");
         let bytes = write(&mut o, run());
         for slot in [6, 6, 7] {
-            hear(slot, &bytes);
+            hear(slot, &bytes, false);
         }
         let slots: Vec<u8> = take_heard().0.iter().map(|(s, _)| *s).collect();
         assert_eq!(slots, [6, 7]);

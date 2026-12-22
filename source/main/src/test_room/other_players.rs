@@ -20,6 +20,7 @@ use super::room_area::{AreaRes, RoomWorld, SceneRoot};
 use super::room_spawn::{spawn_model, spawn_skinned_model};
 
 use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
+use super::shared_clock::{self, CARRY, Clock, Ease};
 use super::{
     FogMaterial, drive_fx, drive_room, item_room, magic_room, rival, room_effects, room_sound,
 };
@@ -28,19 +29,11 @@ use code_mods::players::{self, Ask, Shown};
 use player::{Action, Player, combat, magic};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
-/// KHC's snapshot queue: states held back before one is shown, so a late
-/// one still has a newer to glide to (`SNAPSHOT_DELAY`, in the sender's
-/// ticks: 2 here, as his game sends one a tick), and how far behind the
-/// newest the playhead may fall before it jumps. Nearer than that it catches
-/// up a share of the way a tick, so a hitch does not leave him late.
-const DELAY: f64 = 2.;
-const BEHIND: f64 = 30.;
-const CATCH_UP: f64 = 0.125;
-/// A Sora who moves further than this a tick between two states was put
-/// there: he does not glide (KHC `PUT_THERE`).
-const PUT_THERE: f32 = 200.;
 /// States kept a player.
 const KEPT: usize = 32;
+/// A command of an enemy's he took this many ticks ago came too late: the
+/// enemy is long doing something else.
+const PRESS_WAIT: i64 = 30;
 /// Two Soras' bodies keep this far apart (twice the TARGET radius when the
 /// kit has none).
 const BODY: f32 = 40.;
@@ -453,24 +446,21 @@ pub fn glided(
     let Some((to_at, b)) = to else {
         let v = velocity.unwrap_or([0.; 3]);
         // Carried on a few ticks at most: a player gone silent stops.
-        let past = past.min(10.);
+        let past = past.min(CARRY as f32);
         return (
             [0, 1, 2].map(|k| a.position[k] + v[k] * past),
             a.yaw,
-            a.frame,
+            a.frame + past as u32,
         );
     };
     let span = to_at.saturating_sub(at).max(1) as f32;
     let t = (past / span).clamp(0., 1.);
-    let far = (0..3)
-        .map(|k| (b.position[k] - a.position[k]).powi(2))
-        .sum::<f32>()
-        .sqrt();
-    if far > PUT_THERE * span {
+    let far = shared_clock::length([0, 1, 2].map(|k| b.position[k] - a.position[k]));
+    // One put elsewhere does not glide there (KHC `PUT_THERE`).
+    if far > shared_clock::PUT_THERE * span {
         return (a.position, a.yaw, a.frame);
     }
-    let turn = (b.yaw - a.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
+    let turn = shared_clock::turn(a.yaw, b.yaw);
     let same = a.action == b.action && b.frame >= a.frame;
     let frame = if same {
         a.frame + ((b.frame - a.frame) as f32 * t).round() as u32
@@ -485,13 +475,13 @@ pub fn glided(
 }
 
 /// One other player: his states by his game's tick, the one shown and how
-/// he was moving at it, and the playhead in his ticks.
+/// he was moving at it.
 #[derive(Default)]
 struct Remote {
     states: BTreeMap<u64, State>,
     shown: Option<(u64, State)>,
     velocity: Option<[f32; 3]>,
-    play: Option<f64>,
+    ease: Ease,
     /// His casts and item uses begun here, by his tick (doubled, plus 1
     /// for an item).
     cast: BTreeSet<u64>,
@@ -516,6 +506,8 @@ pub struct GaugeStats {
 #[derive(Resource, Default)]
 pub struct OtherPlayers {
     remotes: BTreeMap<u8, Remote>,
+    /// Each one's clock, kept over a room change.
+    clocks: BTreeMap<u8, Clock>,
     /// This Sora's casts and item uses lately (game tick, item use, magic
     /// type or slot) and the serial of the last cast seen.
     begun: VecDeque<(u64, bool, u8)>,
@@ -674,28 +666,9 @@ fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32
     game.rivals.sort_by_key(|r| r.slot);
 }
 
-/// The playhead this tick, in his ticks: a tick on from the last, a little
-/// behind his newest and never past it. One that fell further behind (his
-/// states came in late, or a game hitched) catches up, and one that is nearer
-/// than its delay waits a little for it.
-fn playhead(last: Option<f64>, newest: u64) -> f64 {
-    let newest = newest as f64;
-    let aim = newest - DELAY;
-    match last {
-        Some(p) if newest - p <= BEHIND && p <= newest => {
-            let next = p + 1.;
-            // (Within a tick of its place it keeps its even pace.)
-            let off = aim - next;
-            let by = (off.abs() - 1.).max(0.) * CATCH_UP;
-            (next + by.copysign(off)).min(newest)
-        }
-        _ => aim,
-    }
-}
-
 /// Before the field's tick: what the mods asked (others in and out, their
-/// states), then each other player at his playhead, gliding between his
-/// states.
+/// states), then each other player where his clock (`shared_clock`) stands,
+/// gliding between his states.
 pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     let game = &mut *game;
     // The field's place, for `area_entrance`.
@@ -707,24 +680,33 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
     players::set_ship(None);
     let (asks, cleared) = players::take();
     if cleared {
+        others.clocks.clear();
         for slot in std::mem::take(&mut others.remotes).into_keys() {
             leave(game, slot);
         }
     }
+    others.clocks.values_mut().for_each(Clock::begin);
     for a in asks {
         match a {
             Ask::Show { slot, tick, state } => {
                 let Some(mut s) = State::decode(&state) else {
                     continue;
                 };
+                let tick = u64::from(tick);
+                let clock = others.clocks.entry(slot).or_default();
+                let again = clock.heard(tick);
                 // His blows on this game's enemies land now, not when he is
                 // shown at this state.
-                super::shared_fight::hear(slot, &std::mem::take(&mut s.fight));
+                let fight = std::mem::take(&mut s.fight);
+                super::shared_fight::hear(slot, &fight, clock.late(tick) > PRESS_WAIT);
                 let remote = others.remotes.entry(slot).or_default();
-                let tick = u64::from(tick);
                 // A game that started again counts from 0: start over.
-                if remote.shown.as_ref().is_some_and(|(t, _)| tick + 600 < *t) {
+                if again {
                     *remote = Remote::default();
+                }
+                // (One that comes when he is shown past it is of no more use.)
+                if remote.shown.as_ref().is_some_and(|(t, _)| tick <= *t) {
+                    continue;
                 }
                 remote.states.insert(tick, s);
                 while remote.states.len() > KEPT {
@@ -738,12 +720,13 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
             Ask::Ship { .. } | Ask::HideShip { .. } => {}
         }
     }
-    for (&slot, remote) in &mut others.remotes {
-        let Some(&newest) = remote.states.keys().next_back() else {
+    let OtherPlayers {
+        remotes, clocks, ..
+    } = &mut *others;
+    for (&slot, remote) in remotes {
+        let Some(play) = clocks.get_mut(&slot).and_then(Clock::play) else {
             continue;
         };
-        let play = playhead(remote.play, newest);
-        remote.play = Some(play);
         let mut begin = Vec::new();
         // States at or before the playhead become the one shown.
         while let Some((&t, _)) = remote.states.first_key_value() {
@@ -759,10 +742,10 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
                     }
                 }
             }
-            remote.velocity = remote.shown.as_ref().map(|(ft, f)| {
-                let span = t.saturating_sub(*ft).max(1) as f32;
-                [0, 1, 2].map(|k| (s.position[k] - f.position[k]) / span)
-            });
+            remote.velocity = remote
+                .shown
+                .as_ref()
+                .map(|(ft, f)| shared_clock::pace(f.position, s.position, t.saturating_sub(*ft)));
             remote.shown = Some((t, s));
         }
         let Some((t, s)) = remote.shown.clone() else {
@@ -782,7 +765,17 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
             }
         }
         let next = remote.states.first_key_value().map(|(t, s)| (*t, s));
-        let (at, yaw, frame) = glided((t, &s), next, remote.velocity, play);
+        let carried = next.is_none().then(|| remote.velocity.unwrap_or_default());
+        let (at, yaw, mut frame) = glided((t, &s), next, remote.velocity, play);
+        let at = remote.ease.show(at, carried);
+        // (Carried on a little too far, his motion waits rather than go back.)
+        if let Some((action, f)) = remote.last
+            && action == s.action
+            && f > frame
+            && f - frame <= CARRY as u32
+        {
+            frame = f;
+        }
         show(game, slot, &s, at, yaw, frame);
         let from = match remote.last {
             Some((action, f)) if action == s.action && f <= frame => f + 1,
@@ -863,18 +856,47 @@ fn use_item(game: &mut Game, slot: u8, item_slot: u8) {
 fn spells(game: &mut Game, slot: u8, from: u32) {
     let tick = game.tick;
     let queued = game.fx_state.fx_queue.len();
+    let mut given = Vec::new();
     as_rival(game, slot, |game| {
         game.sora.player.follow_shown(&game.clips, from);
         if game.magic.is_some() {
             magic_room::tick(game, tick);
         }
         item_room::tick(game, tick);
+        if let Some(m) = game.magic.as_mut() {
+            given.append(&mut m.given);
+        }
+        let item = game.items.as_mut().and_then(|i| i.given.take());
+        given.extend(item.map(|hp| ([0.; 3], f32::INFINITY, hp)));
     });
+    raised(game, slot, &given);
     // His item's effects start on his object (the hand point this game
     // knows is its own Sora's).
     for p in &mut game.fx_state.fx_queue[queued..] {
         p.anchor = drive_fx::Anchor::Rival(slot);
     }
+}
+
+/// This game's Sora, down (`game_over`), is stood up by another player's Cure
+/// that reaches him or his item for the whole party, with what it heals but no
+/// less than he gets up with by himself. [rewrite design]
+fn raised(game: &mut Game, by: u8, given: &[([f32; 3], f32, i32)]) {
+    if game.versus || game.sora.vitals.hp > 0 || !game.sora.player.dead() {
+        return;
+    }
+    let at = game.sora.player.position;
+    let near = |c: &[f32; 3], reach: f32| {
+        reach.is_infinite() || (at[0] - c[0]).hypot(at[2] - c[2]) < reach
+    };
+    let heals = given.iter().filter(|(c, reach, _)| near(c, *reach));
+    let Some(heal) = heals.map(|g| g.2).max() else {
+        return;
+    };
+    let v = &mut game.sora.vitals;
+    let most = v.target.max_hp;
+    v.hp = heal.max(most / 2).clamp(1, most.max(1));
+    let (tick, hp) = (game.tick, v.hp);
+    game.event(serde_json::json!({"event":"party_raised","tick":tick,"by":by,"hp":hp}));
 }
 
 /// His swings, voices, cloth sounds, footsteps on his own floor and ground
@@ -1591,36 +1613,6 @@ mod tests {
         );
         assert!((back.yaw - 0.5).abs() < 1e-3);
         assert!(State::decode(&s.encode()[..10]).is_none());
-    }
-
-    /// Another player is shown two ticks behind his newest state; after a
-    /// hitch he is back there in half a second, never going back, and he
-    /// waits at his last state while no newer one comes.
-    #[test]
-    fn a_late_playhead_catches_up() {
-        let mut p = playhead(None, 100);
-        assert_eq!(p, 98.);
-        for n in 101..110 {
-            p = playhead(Some(p), n);
-            assert_eq!(p, n as f64 - DELAY);
-        }
-        // His next 25 states come at once.
-        let mut n = 109 + 25;
-        for _ in 0..30 {
-            n += 1;
-            let next = playhead(Some(p), n);
-            assert!(next >= p + 1. && next <= n as f64);
-            p = next;
-        }
-        assert!(n as f64 - p < DELAY + 1.5, "{}", n as f64 - p);
-        for _ in 0..40 {
-            let next = playhead(Some(p), n);
-            assert!(next >= p && next <= n as f64);
-            p = next;
-        }
-        assert_eq!(p, n as f64);
-        // (Too far behind, it jumps.)
-        assert_eq!(playhead(Some(p), n + 200), (n + 200) as f64 - DELAY);
     }
 
     #[test]

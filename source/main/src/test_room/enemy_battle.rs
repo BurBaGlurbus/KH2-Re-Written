@@ -6,6 +6,7 @@ use super::{
     enemy_catalog::{Entry, Kind},
     enemy_combat::{AttackWindow, EnemyBinding, EnemyCombat, ShapePose},
     enemy_gallery::EnemyGallery,
+    shared_cues::{self, Say},
 };
 use bevy::prelude::*;
 use data::{motion::SelectedMotion, motion_eval, probe_source::ProbeSource};
@@ -948,6 +949,8 @@ pub struct BattleActor {
     sheet_row: u16,
     /// [Rewrite debug] The debug menu's spawn options it was made with.
     pub rules: SpawnRules,
+    /// [Rewrite design] When its attack last reached the player it is after.
+    pub reached: Option<u64>,
 }
 
 /// [Rewrite debug] The debug menu's spawn options, kept by each enemy it
@@ -1727,6 +1730,7 @@ impl BattleActor {
             started: false,
             sheet_row,
             rules: SpawnRules::default(),
+            reached: None,
         })
     }
     pub fn tick(
@@ -2610,6 +2614,8 @@ pub fn tick(
                             game.sound_requests
                                 .sound_at
                                 .push((id, "enemy_script_se", [x, -y, -z]));
+                            let at = [x, -y, -z];
+                            shared_cues::note(tick, actor.id, Say::Sound { id, at });
                         }
                     }
                     // `obj_play_se_loop` (6:70) plays as `obj_play_se` does,
@@ -2635,11 +2641,14 @@ pub fn tick(
                                     link: super::motion_sound::Link::Placed,
                                     at: [x, -y, -z],
                                 });
+                            let at = [x, -y, -z];
+                            shared_cues::note(tick, actor.id, Say::Loop { handle, id, at });
                         }
                         for &(handle, units) in &reports.sound_fades {
                             let Some(key) = a.sound_loop_keys.remove(&handle) else {
                                 continue;
                             };
+                            shared_cues::note(tick, actor.id, Say::LoopEnd { handle, units });
                             if units <= 0 {
                                 game.sound_state.sound_key_stops.push(key);
                             } else {
@@ -2693,6 +2702,14 @@ pub fn tick(
                                 .request(u32::from(bank) * 1000 + line, arg),
                             _ => false,
                         };
+                        if let Ok(line) = u32::try_from(id) {
+                            let say = Say::Voice {
+                                object: battle.assets.object_id,
+                                line,
+                                priority: arg,
+                            };
+                            shared_cues::note(tick, actor.id, say);
+                        }
                         game.event(serde_json::json!({"event":"enemy_script_voice","tick":tick,"actor":actor.id,"id":id,"arg":arg,"bank":bank,"taken":taken}));
                     }
                     match reports.crowd {
@@ -2722,16 +2739,23 @@ pub fn tick(
                     if let (Brain::Script(a), Some(sfx)) =
                         (&mut battle.brain, battle.script_fx.as_mut())
                     {
-                        game.fx_state.fx_owners.append(&mut a.fx.owners);
+                        let owners = std::mem::take(&mut a.fx.owners);
                         for (object, fx) in std::mem::take(&mut a.fx.calls) {
                             let Some(entry) = a.object_entry(object) else {
                                 continue;
                             };
+                            if shared_cues::heard() {
+                                let owned = matches!(fx, player::magic::Fx::Start { key, .. }
+                                    if owners.iter().any(|o| o.0 == key));
+                                let fx = fx.clone();
+                                shared_cues::note(tick, actor.id, Say::Effect { entry, owned, fx });
+                            }
                             let pax = sfx.pax(entry);
                             game.fx_state
                                 .fx_calls
                                 .push(super::spell_fx::Call { pax, fx });
                         }
+                        game.fx_state.fx_owners.extend(owners);
                     }
                     let object = battle.assets.object_id;
                     for e in battle.brain.take_script_effects() {

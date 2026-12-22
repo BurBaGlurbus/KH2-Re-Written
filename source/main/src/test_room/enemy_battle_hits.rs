@@ -1729,6 +1729,7 @@ fn actor_hears(
                 // (Its script's Sora is the one it is after: a grab must not
                 // take him for the one it struck.)
                 if actor.after.is_some_and(|a| a.0 == seat) {
+                    battle.reached = Some(cx.tick);
                     battle.brain.attack_reached_player(script_slot, report.atkp);
                 }
             }
@@ -2558,6 +2559,7 @@ fn sora_takes_hit(
     // not Sora was hurt.
     // (Of one that is after another player, not: its script's Sora is he.)
     if sora_is_hit(cx, &from, hit).is_some() && !direct && actor.after.is_none() {
+        battle.reached = Some(cx.tick);
         battle.brain.attack_reached_player(script_slot, atkp);
     }
 }

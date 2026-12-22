@@ -16,7 +16,7 @@ pub const STATE_BYTES: usize = 2048;
 /// The most bytes of a room's enemies (`enemies_state`).
 pub const ENEMY_BYTES: usize = 7168;
 
-/// What a mod asked about the host's enemies: the newest ask wins.
+/// What a mod asked about the host's enemies, in the order it did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EnemiesAsk {
     /// Another game's enemies (`enemies_state`'s bytes from the host's
@@ -74,10 +74,10 @@ struct State {
     gauges: [Option<[f32; 3]>; SLOTS],
     /// The mods stopped: the field takes every other Sora away.
     cleared: bool,
-    /// The room's enemies this tick (`enemies_state`), and the newest ask
-    /// to show another game's.
+    /// The room's enemies this tick (`enemies_state`), and what was asked
+    /// about another game's.
     enemies: Option<Vec<u8>>,
-    enemies_ask: Option<EnemiesAsk>,
+    enemies_asks: Vec<EnemiesAsk>,
     /// This game's seat in the party (0 the host), as its mod gives it.
     seat: Option<u8>,
     /// Each seat's HUD face as the field draws it (`set_face`).
@@ -97,7 +97,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     gauges: [None; SLOTS],
     cleared: false,
     enemies: None,
-    enemies_ask: None,
+    enemies_asks: Vec::new(),
     seat: None,
     faces: [const { None }; SLOTS],
     poses: [const { None }; SLOTS],
@@ -212,14 +212,24 @@ pub fn enemies() -> Option<Vec<u8>> {
     with(|s| s.enemies.clone()).flatten()
 }
 
-/// A mod's ask about another game's enemies; a newer one replaces it.
+/// A mod's ask about another game's enemies. (Each message counts: late
+/// ones fill in what is shown, and parts of one come one by one.)
 pub fn ask_enemies(a: EnemiesAsk) {
-    with(|s| s.enemies_ask = Some(a));
+    with(|s| {
+        if a == EnemiesAsk::Hide {
+            s.enemies_asks.clear();
+        }
+        // As with `ask`: a long stay off the field leaves the newest few.
+        if s.enemies_asks.len() >= 256 {
+            s.enemies_asks.drain(..128);
+        }
+        s.enemies_asks.push(a);
+    });
 }
 
-/// The field takes the newest ask about another game's enemies.
-pub fn take_enemies() -> Option<EnemiesAsk> {
-    with(|s| s.enemies_ask.take()).flatten()
+/// The field takes what was asked about another game's enemies.
+pub fn take_enemies() -> Vec<EnemiesAsk> {
+    with(|s| std::mem::take(&mut s.enemies_asks)).unwrap_or_default()
 }
 
 /// This game's seat in the party (`players_seat`; None out of one).
@@ -291,7 +301,7 @@ pub fn reset() {
         s.gauges = [None; SLOTS];
         s.cleared = true;
         s.enemies = None;
-        s.enemies_ask = Some(EnemiesAsk::Hide);
+        s.enemies_asks = vec![EnemiesAsk::Hide];
         s.seat = None;
         s.poses = [const { None }; SLOTS];
         s.unseen = [false; SLOTS];

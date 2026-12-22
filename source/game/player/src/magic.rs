@@ -305,12 +305,15 @@ pub enum Role {
 }
 
 /// A direct heal (`attack_strike`): ATKP id, sub-table and whom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strike {
     pub atkp: u16,
     pub sub: u8,
     /// Party slot (0 = Sora).
     pub party: usize,
+    /// Where the heal is from, and how far across it reaches (0: nobody but
+    /// that one).
+    pub from: ([f32; 3], f32),
 }
 
 /// The object an effect element is bound to (`pax_start_bind`'s `obj`).
@@ -1240,6 +1243,7 @@ fn cure_tick(
                 atkp: if own { 708 } else { 709 },
                 sub,
                 party: i,
+                from: (heal, row.f(14)),
             });
         }
     }
