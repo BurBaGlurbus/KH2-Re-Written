@@ -30,6 +30,15 @@ use ::area::story_chain::{Hop, Reach, Walk};
 /// Ticks the field stands idle before the first step, and between steps.
 const FIRST: u64 = 300;
 const EVERY: u64 = 300;
+/// Two of those waits end sooner when nothing can come of them (in the kept
+/// logs of two long runs 370 lock-ons were waited for in vain and 2 were
+/// answered, and 241 of 438 defeats changed nothing): the lock-on's, unless
+/// it is the lock-on itself the step waits for (signal 0x9e), and the
+/// defeat's, once the stand-in has gone over the room four times and found
+/// no one to put down.
+const LOCK_WAIT: u64 = 30;
+const LOCK_SIGNAL: i32 = 0x9e;
+const EMPTY_WAIT: u64 = 120;
 /// How far before an exit's zone Sora stands to walk in.
 const BACK: f32 = 150.;
 
@@ -131,6 +140,9 @@ struct Drive {
     flagged: bool,
     stuck: bool,
     locked: bool,
+    /// The tick the wait after a lock-on or a defeat may end early.
+    lock_until: Option<u64>,
+    empty_until: Option<u64>,
     /// When a mission's end was first seen.
     end_seen: Option<u64>,
     /// When a talk was first seen running.
@@ -1005,6 +1017,8 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.flagged = false;
         drive.stuck = false;
         drive.locked = false;
+        drive.lock_until = None;
+        drive.empty_until = None;
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
         IN_BATTLE.store(false, std::sync::atomic::Ordering::Relaxed);
         TOOK.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1037,6 +1051,17 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     } else {
         FIRST
     };
+    let nothing_down = || {
+        DOWN.load(std::sync::atomic::Ordering::Relaxed) == 0
+            && FOES.lock().unwrap_or_else(|e| e.into_inner()).0.is_empty()
+    };
+    if tick >= first
+        && (drive.lock_until.take_if(|at| tick >= *at).is_some()
+            || drive.empty_until.take_if(|at| tick >= *at).is_some() && nothing_down())
+    {
+        // The next step is due now, and the periods after it count from it.
+        drive.since = tick - first;
+    }
     let idle = tick.saturating_sub(drive.since);
     if idle < first || !(idle - first).is_multiple_of(EVERY) || taking(tick) {
         return;
@@ -1183,6 +1208,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // for it: signal 0x9e).
                 drive.locked = true;
                 game.input_queues.lock_queued = true;
+                drive.lock_until = (signal != LOCK_SIGNAL).then_some(tick + LOCK_WAIT);
                 log(game, "lock", serde_json::Value::Null);
             } else if !drive.defeated
                 && drive.play_waits < PLAY_WAITS
@@ -1225,6 +1251,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // the step's signal was raised for it.
                 let again = IN_BATTLE.swap(false, std::sync::atomic::Ordering::Relaxed)
                     && !drive.reactions.is_empty();
+                drive.empty_until = Some(tick + EMPTY_WAIT);
                 if again {
                     let reactions = std::mem::take(&mut drive.reactions);
                     drive.tried.retain(|id| !reactions.contains(id));
