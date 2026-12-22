@@ -427,7 +427,16 @@ pub const SCHEMA: &str = r##"{
     "notes": { "type": "string" },
     "where": { "type": "string" },
     "stage": { "type": "object", "properties": {
-      "map": { "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/room" } ] } } },
+      "map": { "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/room" } ] },
+      "floor": { "type": "boolean", "description": "false: the scene's own model is its ground, no plain floor" },
+      "fog": { "type": "object", "required": ["colour", "near", "far"],
+        "description": "the scene's own fog on its floor, actors and props (a part marked kh2_no_fog, a sky, stays clear)",
+        "properties": {
+          "colour": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "near": { "type": "number", "description": "game units from the camera where the fog starts" },
+          "far": { "type": "number", "description": "where it is thickest" },
+          "min": { "type": "number", "minimum": 0, "maximum": 255, "description": "how much of the picture shows where the fog is thickest, 0 to 255 (0)" },
+          "max": { "type": "number", "minimum": 0, "maximum": 255, "description": "how much shows where it is thinnest, 0 to 255 (255)" } } } } },
     "plays": { "type": "object", "properties": {
       "enter": { "oneOf": [ { "type": "null" }, { "allOf": [ { "$ref": "#/$defs/room" },
         { "properties": { "once": { "type": "boolean" },

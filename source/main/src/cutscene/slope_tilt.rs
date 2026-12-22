@@ -44,10 +44,13 @@ pub fn entries(collision: &[Entry], object_type: u8) -> Option<[Entry; 2]> {
 
 /// FUN_1403c9c00's point of `entry` in the y-down world: through its
 /// bone's matrix (model space, as posed) and the object's scene placement,
-/// raised by the entry's height offset. `bone` gives a bone's model matrix.
+/// raised by the entry's height offset. `bone` gives a bone's model matrix;
+/// `root` is the motion's root in model space, where the object itself
+/// stands (`root_motion`).
 pub fn point(
     entry: &Entry,
     placement: &Transform,
+    root: Vec3,
     bone: impl Fn(usize) -> Option<Mat4>,
 ) -> Option<[f32; 3]> {
     let local = Vec3::new(
@@ -63,7 +66,7 @@ pub fn point(
         // model's: an entry at z −30 sits 30 in front.
         placement
             .to_matrix()
-            .transform_point3(Vec3::new(local.x, -local.y, -local.z))
+            .transform_point3(root + Vec3::new(local.x, -local.y, -local.z))
     } else if flags & 0x8000 != 0 {
         return None;
     } else {
@@ -108,12 +111,13 @@ pub fn rotation(forward: Vec3) -> Option<Quat> {
 pub fn tilt(
     entries: &[Entry; 2],
     placement: &Transform,
+    root: Vec3,
     bone: impl Fn(usize) -> Option<Mat4>,
     segment: impl Fn([f32; 3], [f32; 3]) -> Option<[f32; 3]>,
 ) -> Option<Quat> {
     let mut floors = [[0.; 3]; 2];
     for (k, e) in entries.iter().enumerate() {
-        let p = point(e, placement, &bone)?;
+        let p = point(e, placement, root, &bone)?;
         floors[k] = floor(p, f32::from(e.height), &segment);
     }
     rotation(Vec3::from_array(floors[0]) - Vec3::from_array(floors[1]))

@@ -34,6 +34,9 @@ pub struct Part {
     /// the material's `extras.kh2_one_sided` (a glTF's own `doubleSided`
     /// is left as models have always been drawn: both sides).
     pub one_sided: bool,
+    /// Drawn without the area's or scene's fog, as a sky is (the fog's
+    /// colour would hide it): the material's `extras.kh2_no_fog`.
+    pub no_fog: bool,
 }
 
 /// A node of the file: its name, parent and rest transform.
@@ -399,6 +402,7 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
                 let c = vec_of(&pbr["baseColorFactor"], 4, &[1.; 4]);
                 part.colour = [c[0], c[1], c[2], c[3]];
                 part.one_sided = m["extras"]["kh2_one_sided"].as_bool() == Some(true);
+                part.no_fog = m["extras"]["kh2_no_fog"].as_bool() == Some(true);
                 part.image = pbr["baseColorTexture"]["index"]
                     .as_u64()
                     .and_then(|t| textures.get(t as usize))

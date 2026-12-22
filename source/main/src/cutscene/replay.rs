@@ -118,6 +118,10 @@ pub struct ActorShown {
     pub bones: Vec<Mat4>,
     /// Its root in the scene (at its parent's bone when it is attached).
     pub root: Transform,
+    /// The part of its bones' place that is its motion's own travel, in
+    /// model space: the object stands there (zero for one that rides
+    /// another).
+    pub travel: Vec3,
     /// 0..=1.
     pub alpha: f32,
     /// The mesh groups that show, where the event lists them (none: all).
@@ -978,6 +982,7 @@ impl Replay {
                             positions: s.positions,
                             bones: s.bones,
                             root: s.transform,
+                            travel: s.travel,
                             alpha: s.alpha,
                             groups: s.groups,
                             lit,

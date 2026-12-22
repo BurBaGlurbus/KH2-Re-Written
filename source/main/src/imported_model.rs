@@ -102,24 +102,34 @@ pub fn spawn(
         }
         mesh.insert_indices(bevy::mesh::Indices::U32(part.indices.clone()));
         let c = part.colour;
-        let material = materials.add_fogged(StandardMaterial {
-            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
-            base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
-            // A picture's see-through texels are cut out (as glTF's MASK).
-            alpha_mode: if part.image.is_some() {
-                AlphaMode::Mask(0.5)
+        // (A sky's part is drawn without fog: `Part::no_fog`.)
+        let add: fn(&mut Assets<FogMaterial>, StandardMaterial) -> Handle<FogMaterial> =
+            if part.no_fog {
+                AddFogged::add_plain
             } else {
-                AlphaMode::Opaque
+                AddFogged::add_fogged
+            };
+        let material = add(
+            materials,
+            StandardMaterial {
+                base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
+                // A picture's see-through texels are cut out (as glTF's MASK).
+                alpha_mode: if part.image.is_some() {
+                    AlphaMode::Mask(0.5)
+                } else {
+                    AlphaMode::Opaque
+                },
+                unlit: true,
+                // A part drawn from its front only (`Part::one_sided`) has its
+                // back faces culled.
+                cull_mode: part
+                    .one_sided
+                    .then_some(bevy::render::render_resource::Face::Back),
+                double_sided: !part.one_sided,
+                ..default()
             },
-            unlit: true,
-            // A part drawn from its front only (`Part::one_sided`) has its
-            // back faces culled.
-            cull_mode: part
-                .one_sided
-                .then_some(bevy::render::render_resource::Face::Back),
-            double_sided: !part.one_sided,
-            ..default()
-        });
+        );
         made.push((part.image, material.clone()));
         let e = commands
             .spawn((
@@ -168,24 +178,34 @@ pub fn spawn_posable(
         }
         mesh.insert_indices(bevy::mesh::Indices::U32(part.indices.clone()));
         let c = part.colour;
-        let material = materials.add_fogged(StandardMaterial {
-            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
-            base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
-            // A picture's see-through texels are cut out (as glTF's MASK).
-            alpha_mode: if part.image.is_some() {
-                AlphaMode::Mask(0.5)
+        // (A sky's part is drawn without fog: `Part::no_fog`.)
+        let add: fn(&mut Assets<FogMaterial>, StandardMaterial) -> Handle<FogMaterial> =
+            if part.no_fog {
+                AddFogged::add_plain
             } else {
-                AlphaMode::Opaque
+                AddFogged::add_fogged
+            };
+        let material = add(
+            materials,
+            StandardMaterial {
+                base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
+                // A picture's see-through texels are cut out (as glTF's MASK).
+                alpha_mode: if part.image.is_some() {
+                    AlphaMode::Mask(0.5)
+                } else {
+                    AlphaMode::Opaque
+                },
+                unlit: true,
+                // A part drawn from its front only (`Part::one_sided`) has its
+                // back faces culled.
+                cull_mode: part
+                    .one_sided
+                    .then_some(bevy::render::render_resource::Face::Back),
+                double_sided: !part.one_sided,
+                ..default()
             },
-            unlit: true,
-            // A part drawn from its front only (`Part::one_sided`) has its
-            // back faces culled.
-            cull_mode: part
-                .one_sided
-                .then_some(bevy::render::render_resource::Face::Back),
-            double_sided: !part.one_sided,
-            ..default()
-        });
+        );
         made.push((part.image, material.clone()));
         let e = commands
             .spawn((

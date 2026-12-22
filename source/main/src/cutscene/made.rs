@@ -648,6 +648,37 @@ pub fn prepare(
     ))
 }
 
+/// The scene's own fog (`"stage": { "fog": { "colour": "#203040",
+/// "near": 2000, "far": 9000 } }`, game units from the camera; optional
+/// `"min"` and `"max"`, 0 to 255, how much of the picture still shows
+/// where the fog is thickest and thinnest, by default 0 and 255, as an
+/// area's record keeps them): drawn on its floor, actors and props, as an
+/// area's fog is
+/// (`visual::area_fog`; a part marked `kh2_no_fog`, a sky, is left clear).
+/// None when the scene has none. The Studio's stage reads it here too, so
+/// the two draw the same fog.
+pub fn stage_fog(doc: &Value) -> Option<visual::area_fog::FogParams> {
+    let fog = doc.get("stage")?.get("fog")?;
+    let hex = fog.get("colour")?.as_str()?.trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    let number = |key: &str| fog.get(key).and_then(Value::as_f64).map(|n| n as f32);
+    let (near, far) = (number("near")?, number("far")?);
+    if !(near.is_finite() && far.is_finite() && far > near) {
+        return None;
+    }
+    Some(visual::area_fog::FogParams {
+        colour: [byte(0)?, byte(2)?, byte(4)?],
+        near,
+        far,
+        min: number("min").unwrap_or(0.).clamp(0., 255.),
+        max: number("max").unwrap_or(255.).clamp(0., 255.),
+    })
+    .filter(visual::area_fog::FogParams::enabled)
+}
+
 /// The actors' models, the Studio's floor when there is no room, and the
 /// scene camera's lens as the Studio's.
 #[allow(clippy::too_many_arguments)]
@@ -667,6 +698,13 @@ fn setup(
     >,
 ) {
     let floor = made.floor;
+    // The scene's own fog on what it puts up here (`stage_fog`); what was
+    // set before is put back after.
+    let fog = stage_fog(&made.doc);
+    let before = visual::area_fog::current_params();
+    if fog.is_some() {
+        visual::area_fog::set_current(fog);
+    }
     // (A scene whose ground is its own model, as Birth by Sleep's map prop
     // is, says `"floor": false`: no plain floor under it, as the Studio's
     // stage shows it.)
@@ -755,6 +793,9 @@ fn setup(
             p.near = 1.;
             p.far = 100_000.;
         }
+    }
+    if fog.is_some() {
+        visual::area_fog::set_current(before);
     }
 }
 

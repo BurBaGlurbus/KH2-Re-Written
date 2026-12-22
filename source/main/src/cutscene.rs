@@ -304,6 +304,28 @@ fn actor_placement(
     (placement, moved)
 }
 
+/// How far (model space) the pose a motion replaces is moved to blend into
+/// the new one. `then` and `now` are the object's place just before the
+/// switch and after it, `old` and `new` the two motions' travel.
+///
+/// An object the script sets down anew stands at the new motion's root, the
+/// old pose with it: a run of 1,000 units that ends in a new placement would
+/// slide back all that way in the blend. One the script leaves where it is
+/// blends from where it was drawn, so nothing is moved.
+pub fn old_pose_ahead(then: Option<Mat4>, now: Mat4, old: Vec3, new: Vec3) -> Vec3 {
+    let ahead = new - old;
+    let gap = now.transform_vector3(ahead).length();
+    match then {
+        // (A quarter: a script move goes on across the switch.)
+        Some(then)
+            if then.transform_point3(old).distance(now.transform_point3(old)) * 4. < gap =>
+        {
+            Vec3::ZERO
+        }
+        _ => ahead,
+    }
+}
+
 /// An event object as the presenter draws it at an event frame
 /// (`show_actor`).
 struct Shown {
@@ -312,6 +334,10 @@ struct Shown {
     bones: Vec<Mat4>,
     /// Its root in the scene (before an attachment moves it).
     transform: Transform,
+    /// The motion's own travel in model space (`root_motion`), which the
+    /// object carries: it stands there. None of it for one that rides
+    /// another object or is not moved by its motions.
+    travel: Vec3,
     /// SeqAlpha (0x0E), 0..=1.
     alpha: f32,
     /// SeqPart's visible mesh groups, where a list applies.
@@ -412,6 +438,15 @@ fn show_actor(
     ) else {
         return Showing::Kept;
     };
+    // The object carries its motion's travel (`root_motion`): it stands at
+    // the motion's root, which can be far from the script's place.
+    let carries =
+        actor.root_motion && !event::map_collision::attached(timeline, actor.id, frame);
+    let travel = if carries {
+        Vec3::from_array(evaluated.root_translation)
+    } else {
+        Vec3::ZERO
+    };
     // SeqPlayAnimation's blend: the pose the record replaced leads into
     // its motion (`event::timeline::Animation::blend_weight`), joint by
     // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
@@ -431,10 +466,32 @@ fn show_actor(
             if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
                 return None;
             }
+            // An object the script sets down anew stands there at once:
+            // the old pose is moved along (`old_pose_ahead`).
+            let mut old = from.joints[..n].to_vec();
+            if carries && let Some(now) = placement {
+                let at = state.animation.start as f32 - 0.5;
+                let then = timeline
+                    .actor_at(actor.id, at)
+                    .and_then(|s| actor_placement(timeline, actor.id, grounds, index, &s, at).0);
+                let root = |p: event::timeline::Placement| {
+                    frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale))
+                        .to_matrix()
+                };
+                let ahead = old_pose_ahead(
+                    then.map(root),
+                    root(now),
+                    Vec3::from_array(from.root_translation),
+                    travel,
+                );
+                for joint in &mut old {
+                    joint.translation = (Vec3::from_array(joint.translation) + ahead).to_array();
+                }
+            }
             let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
             let mut matrices: Vec<_> = data::motion_eval::blend_poses(
                 &parents,
-                &from.joints[..n],
+                &old,
                 &evaluated.joints[..n],
                 weight,
             )
@@ -478,6 +535,7 @@ fn show_actor(
             && let Some(q) = slope_tilt::tilt(
                 pair,
                 &transform,
+                travel,
                 |i| bones.get(i).copied(),
                 |a, c| world.segment(a, c, collide::EVENT_CLASS).map(|h| h.0),
             )
@@ -486,13 +544,17 @@ fn show_actor(
                 (q * Vec3::Z).y.asin().to_degrees(),
                 transform.rotation.angle_between(q).to_degrees(),
             ));
+            // It turns about the object, which stays where it stands.
+            let object = transform.transform_point(travel);
             transform.rotation = q;
+            transform.translation += object - transform.transform_point(travel);
         }
     }
     Showing::Shown(Box::new(Shown {
         positions,
         bones,
         transform,
+        travel,
         alpha: moved.alpha,
         groups,
         looked: look
