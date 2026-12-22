@@ -652,6 +652,7 @@ fn swap_parts(world: &mut World) {
     fade_out(world);
     if let Some(next) = world.resource_mut::<Host>().handing_over.take() {
         leave(world);
+        crate::test_room::story_checkpoint::keep(&next);
         // The part decoded ahead, when it is the one asked for.
         let ahead = world.resource_mut::<Host>().prefetch.take();
         let job = match ahead {

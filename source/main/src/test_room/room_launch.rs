@@ -1808,6 +1808,7 @@ fn prepare_room(
     if options.room_survey {
         magic_tour::set_idle();
     }
+    super::story_checkpoint::begin();
     let load_image = match &options.load_image {
         Some(path) => Some(game_save::read_image(path)?),
         None => None,

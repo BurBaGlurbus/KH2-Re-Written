@@ -234,17 +234,43 @@ static FLOOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 
 /// The walk's index the drive does not go back before (`FLOOR`); the world
 /// map's landing aid starts there too. A run started at
-/// `KH2RW_STORY_STEP=<n>` begins it at step n + 1.
+/// `KH2RW_STORY_STEP=<n>` begins it at step n + 1; one going on from a
+/// checkpoint begins where the run that kept it was (`story_checkpoint`).
 pub fn floor() -> usize {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
-        if let Some(n) =
+        if let Some(state) = super::story_checkpoint::resumed() {
+            restore(&state["drive"]);
+        } else if let Some(n) =
             visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse::<usize>().ok())
         {
             FLOOR.store(n, std::sync::atomic::Ordering::Relaxed);
         }
     });
     FLOOR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the drive keeps from room to room (`story_checkpoint`).
+pub fn kept_state() -> serde_json::Value {
+    serde_json::json!({"floor":floor(),
+        "taken":*TAKEN.lock().unwrap_or_else(|e| e.into_inner()),
+        "opened":*OPENED.lock().unwrap_or_else(|e| e.into_inner()),
+        "fell":*FELL.lock().unwrap_or_else(|e| e.into_inner())})
+}
+
+/// Puts `kept_state` back.
+fn restore(state: &serde_json::Value) {
+    let numbers = |key: &str| -> Vec<usize> {
+        let list = state[key].as_array().into_iter().flatten();
+        list.filter_map(|n| n.as_u64().map(|n| n as usize))
+            .collect()
+    };
+    let floor = state["floor"].as_u64().unwrap_or(0) as usize;
+    FLOOR.store(floor, std::sync::atomic::Ordering::Relaxed);
+    *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = numbers("taken");
+    *OPENED.lock().unwrap_or_else(|e| e.into_inner()) =
+        numbers("opened").into_iter().map(|n| n as u16).collect();
+    *FELL.lock().unwrap_or_else(|e| e.into_inner()) = state["fell"].as_u64().map(|n| n as usize);
 }
 
 /// Steps without a flag the drive has raised: the room comes back to the
