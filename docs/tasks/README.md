@@ -1039,3 +1039,5 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1524](T1524-party-each-room.md) | Each room loads its own place's party: the first room's members stood for the whole session since T433, so a New Game kept Sora alone (#221) | PASS at run level (steps 200 to 716); by hand NOT RUN |
 | [T1525](T1525-unbroken-story-run.md) | One unbroken unattended story run, first step to the second ending, in 2 h 25 min (#221) | PASS for the chain; 198 of 220 fights needed the stand-in; by hand NOT RUN |
 | [T1526](T1526-mission-damage-attacker.md) | A mission's script knows who hit Sora: three Land of Dragons missions faulted on every tick after his first hit (#221) | PASS at run level (steps 302 and 310); by hand NOT RUN |
+| [T1527](T1527-story-fights-one-by-one.md) | The story's fights one by one, won by playing: 13 of 220 tried, 10 won, none lost, 3 not finished (#221) | PAUSED by the owner; test aid not committed; resume notes in the record |
+| [T1528](T1528-party-levels.md) | Donald, Goofy and the guests level up with Sora (#221) | PAUSED: written, not built or tried, not committed |
