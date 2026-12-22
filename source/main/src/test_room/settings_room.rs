@@ -419,7 +419,10 @@ pub fn window_look(s: &Settings) -> (WindowMode, PresentMode) {
     };
     // A cap at or under the original's frame rate cannot need more than a
     // monitor's refresh, so it presents without tearing.
-    let present = if s.vsync || s.frame_limit().is_some_and(|c| c <= ORIGINAL_FPS) {
+    // (A test faster than real time waits for no refresh.)
+    let present = if audio::test_pace::on() {
+        PresentMode::AutoNoVsync
+    } else if s.vsync || s.frame_limit().is_some_and(|c| c <= ORIGINAL_FPS) {
         PresentMode::AutoVsync
     } else {
         PresentMode::AutoNoVsync

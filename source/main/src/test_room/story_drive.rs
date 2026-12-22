@@ -138,6 +138,13 @@ struct Drive {
 }
 
 static WALK: std::sync::OnceLock<Option<Walk>> = std::sync::OnceLock::new();
+
+/// The story walk from New Game. It takes seconds and is the same all run
+/// long, so it is made once; the world map's landing aid asks for it too.
+pub fn walk(source: &crate::area::AreaSource) -> Option<&'static Walk> {
+    WALK.get_or_init(|| source.story_walk(None).map(|(w, _)| w))
+        .as_ref()
+}
 static STATE: std::sync::Mutex<Option<Drive>> = std::sync::Mutex::new(None);
 /// Set while the drive has the room's counted enemies go down.
 static DEFEAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -873,7 +880,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     if !enabled() {
         return;
     }
-    let Some(walk) = WALK.get_or_init(|| area.source.story_walk(None).map(|(w, _)| w)) else {
+    let Some(walk) = walk(&area.source) else {
         return;
     };
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());

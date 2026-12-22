@@ -2279,10 +2279,13 @@ fn mission_read(source: &Arc<data::probe_source::ProbeSource>, name: &str) -> bo
         return handle.is_finished();
     }
     let (source, owned) = (Arc::clone(source), name.to_owned());
+    let waited_for = audio::test_pace::Worker::start();
     match std::thread::Builder::new()
         .name("mission read".into())
-        .spawn(move || Mission::load(&source, &owned))
-    {
+        .spawn(move || {
+            let _waited_for = waited_for;
+            Mission::load(&source, &owned)
+        }) {
         Ok(handle) => {
             *slot = Some((name.to_owned(), handle));
             false

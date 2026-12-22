@@ -439,6 +439,9 @@ type KeyedPage = (u32, Arc<HdPage>);
 fn pages_of<'a>(
     replacements: impl Iterator<Item = &'a crate::replacement_payload::ReplacementSample>,
 ) -> HashMap<u32, Arc<HdPage>> {
+    if crate::replacement_payload::without_pictures() {
+        return HashMap::new();
+    }
     let list: Vec<_> = replacements.collect();
     let page = |r: &crate::replacement_payload::ReplacementSample| {
         let m = &r.metadata;

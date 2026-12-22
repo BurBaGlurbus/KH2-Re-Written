@@ -8,8 +8,13 @@
 //! simulation tick, as the original's frame loop does: scheduling jitter would
 //! otherwise show as frames of none and of two ticks. The clock stays within
 //! `TICK_LOCK` of real time; past that it catches up by the real time passed.
+//!
+//! A test faster than real time (`audio::test_pace`) goes by neither: every
+//! frame is one tick, and the frames come as fast as it asks.
+use audio::test_pace::{self, Speed};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How far the clock may run from real time while frames hold one tick each.
@@ -48,6 +53,11 @@ impl Plugin for FrameLimitPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FrameLimit>()
             .add_systems(Last, (wait, lock_ticks).chain().in_set(FrameLimitSet));
+        if test_pace::on() {
+            // (The unfocused window's updates come 60 times a second at most
+            // otherwise.)
+            app.insert_resource(bevy::winit::WinitSettings::continuous());
+        }
     }
 }
 
@@ -61,13 +71,40 @@ fn due(next: Option<Instant>, now: Instant, interval: Duration) -> Instant {
     }
 }
 
+/// The game waits on real time for something outside the ticks (a part's or
+/// an area's decode under the black screen): set each frame by the host.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Whether a test faster than real time keeps the original's rate for now.
+pub fn hold_real(held: bool) {
+    HELD.store(held, Ordering::Relaxed);
+}
+
+/// Whether the frames come at the original's rate for a wait just now.
+pub(crate) fn held() -> bool {
+    HELD.load(Ordering::Relaxed) || test_pace::working()
+}
+
+/// The time from one frame to the next (None: no cap).
+fn interval(fps: Option<u16>) -> Option<Duration> {
+    let rate = match test_pace::speed() {
+        Some(_) if held() => ORIGINAL_FPS.into(),
+        Some(Speed::Max) => return None,
+        Some(Speed::Times(n)) => f64::from(ORIGINAL_FPS) * n,
+        None => fps.filter(|&f| f > 0)?.into(),
+    };
+    Some(Duration::from_secs_f64(1. / rate))
+}
+
 fn wait(mut limit: ResMut<FrameLimit>) {
-    let Some(fps) = limit.fps.filter(|&f| f > 0) else {
+    if test_pace::on() {
+        test_pace::advance();
+    }
+    let Some(interval) = interval(limit.fps) else {
         limit.next = None;
         limit.slept = Duration::ZERO;
         return;
     };
-    let interval = Duration::from_secs_f64(1. / f64::from(fps));
     let at = due(limit.next, Instant::now(), interval);
     // A wake a little late stays on the schedule, so nothing here spins.
     let left = at.saturating_duration_since(Instant::now());
@@ -97,9 +134,10 @@ fn lock_ticks(
         return;
     };
     let tick = fixed.timestep();
-    let locked = real
-        .last_update()
-        .is_some_and(|last| on_tick(last, tick, Instant::now()));
+    let locked = test_pace::on()
+        || real
+            .last_update()
+            .is_some_and(|last| on_tick(last, tick, Instant::now()));
     *strategy = if locked {
         TimeUpdateStrategy::ManualDuration(tick)
     } else {

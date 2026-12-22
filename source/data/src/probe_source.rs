@@ -83,6 +83,18 @@ struct Checked {
 
 const CHECKED_CHUNKS: usize = 24;
 
+/// [Test aid] How many a test run faster than real time keeps, for its whole
+/// length (`KH2RW_STORY_SPEED`, `audio::test_pace`): it loads a part every few
+/// seconds, mostly from the same chunks, and hashing them again was a large
+/// share of its time. They are read and compared each time all the same.
+const TEST_CHUNKS: usize = 2048;
+
+/// Whether this is such a run.
+fn test_run() -> bool {
+    static TEST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TEST.get_or_init(|| std::env::var_os("KH2RW_STORY_SPEED").is_some())
+}
+
 /// How long after the last chunk read the shared chunks are kept.
 const CHECKED_IDLE: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -102,7 +114,12 @@ fn note_checked(digest: [u8; 32], bytes: &Arc<Vec<u8>>) {
         if checked.chunks.iter().any(|(d, _)| *d == digest) {
             return;
         }
-        if checked.chunks.len() == CHECKED_CHUNKS {
+        let most = if test_run() {
+            TEST_CHUNKS
+        } else {
+            CHECKED_CHUNKS
+        };
+        if checked.chunks.len() >= most {
             checked.chunks.remove(0);
         }
         checked.chunks.push((digest, bytes.clone()));
@@ -112,6 +129,9 @@ fn note_checked(digest: [u8; 32], bytes: &Arc<Vec<u8>>) {
 /// Lets the shared checked chunks go once no chunk has been read for
 /// `CHECKED_IDLE` (a load has ended). Cheap enough to call every frame.
 pub fn release_idle_chunks() {
+    if test_run() {
+        return;
+    }
     if let Ok(mut checked) = CHECKED.lock()
         && !checked.chunks.is_empty()
         && checked.used.is_none_or(|t| t.elapsed() >= CHECKED_IDLE)

@@ -104,6 +104,16 @@ fn read_replacements<R: Read + Seek>(
     read_replacements_of(reader, entry, all, None)
 }
 
+/// [Test aid] `KH2RW_TEST_NO_HD=1`: maps, models and effects are read as if
+/// they had no remaster pictures, so their original textures are drawn. (The
+/// menus and the HUD have no original to fall back to.) Decoding the
+/// pictures is a large part of each load, and a long unattended run
+/// (`KH2RW_STORY_SPEED`) loads a thousand parts nobody looks at.
+pub fn without_pictures() -> bool {
+    static WITHOUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WITHOUT.get_or_init(|| std::env::var_os("KH2RW_TEST_NO_HD").is_some_and(|v| v == "1"))
+}
+
 /// `read_replacements`; with `only`, the one installed picture of that name.
 fn read_replacements_of<R: Read + Seek>(
     reader: &mut R,

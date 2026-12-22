@@ -517,7 +517,9 @@ fn read_models_profile_as_read(
                 continue;
             }
             let textures = if options.textures {
-                let replacements = if include_replacements {
+                let replacements = if include_replacements
+                    && !crate::replacement_payload::without_pictures()
+                {
                     crate::replacement_payload::read_all_replacements(&mut checked.reader, entry)?
                 } else {
                     Vec::new()

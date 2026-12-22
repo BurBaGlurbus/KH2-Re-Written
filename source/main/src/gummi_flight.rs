@@ -1401,6 +1401,10 @@ fn finish(
     mut exit: MessageWriter<AppExit>,
     mut closed: MessageReader<bevy::window::WindowCloseRequested>,
 ) {
+    // (A test faster than real time takes none.)
+    if audio::test_pace::on() {
+        flight.captures_taken = flight.captures.len();
+    }
     if let Some(dir) = flight.autoplay.clone()
         && !flight.capture_pending
         && let Some(&at) = flight.captures.get(flight.captures_taken)

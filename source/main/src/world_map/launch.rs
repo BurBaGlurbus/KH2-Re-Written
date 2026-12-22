@@ -355,6 +355,7 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
         eprintln!("Story landing aid: the cursor starts beside world {world} [scripted].");
         target = world_state::world_map_entry(world);
     }
+    timer.mark("wm: source and landing");
     // --all-worlds opens every world, on top of a loaded save's state too.
     // The sandbox is already open, with no flag (`AreaSource::open`).
     if all_worlds && !sandbox {
@@ -395,6 +396,7 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
             *slot = s;
         }
     }
+    timer.mark("wm: area");
     let mut library = Library::open(&source)?;
     let mut actors = Vec::new();
     let mut cursor = None;
@@ -482,7 +484,7 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
     // The cursor's movement block (FUN_14040a440 defaults, then the PRTY
     // record its objentry +0x4e names, FUN_14040a480).
     let system = library.read("03system.bin")?;
-    timer.mark("wm: source and models");
+    timer.mark("wm: models");
     let system_bar = bar::read_bar(&system)?;
     let entry = |bytes: &[u8], table: &bar::BarInventory, name: &[u8; 4]| -> Result<Vec<u8>> {
         let e = table
@@ -1096,7 +1098,7 @@ pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
 /// The world the story's next unmet step is in (the story walk's first step
 /// whose flag is clear): its landing, or the world it is played in.
 fn story_landing(src: &AreaSource) -> Option<u8> {
-    let (walk, _) = src.story_walk(None)?;
+    let walk = crate::test_room::story_drive::walk(src)?;
     let progress = src.progress();
     // Not before a step the story drive has passed (its floor): a step
     // a chain started part-way left unflagged is behind it.

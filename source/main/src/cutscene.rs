@@ -2374,6 +2374,10 @@ fn finish(
         event.started = true;
         time.unpause();
     }
+    // (A test faster than real time takes none.)
+    if audio::test_pace::on() {
+        event.captures_taken = event.captures.len();
+    }
     if let Some(dir) = event.autoplay.clone()
         && !event.capture_pending
         && let Some(&at) = event.captures.get(event.captures_taken)

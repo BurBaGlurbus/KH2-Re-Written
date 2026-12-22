@@ -63,6 +63,7 @@ pub mod skin;
 pub mod smoothing;
 pub mod sound;
 pub mod sprite_player;
+pub mod test_draw;
 pub mod texture_limit;
 pub mod theater;
 pub mod title;

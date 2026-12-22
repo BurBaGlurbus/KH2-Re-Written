@@ -9,6 +9,7 @@ mod cpal_device;
 pub mod memory;
 pub mod reverb;
 pub mod spatial;
+pub mod test_pace;
 #[cfg(windows)]
 mod winmm;
 
@@ -585,20 +586,33 @@ impl Mixer {
 /// The open device and its shared mixer. Dropping it stops playback.
 pub struct Output {
     pub mixer: Arc<Mutex<Mixer>>,
-    _device: device::Device,
+    _device: Playback,
+}
+
+/// What takes the mixer's samples.
+#[allow(dead_code)] // held for its drop
+enum Playback {
+    Device(device::Device),
+    /// A test faster than real time (`test_pace`).
+    Paced(test_pace::Feed),
 }
 
 impl Output {
     pub fn open() -> std::io::Result<Self> {
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let feed = mixer.clone();
-        let device = device::Device::open(RATE, move |buffer| {
+        let fill = move |buffer: &mut [i16]| {
             if let Ok(mut m) = feed.lock() {
                 m.mix(buffer);
             } else {
                 buffer.fill(0);
             }
-        })?;
+        };
+        let device = if test_pace::on() {
+            Playback::Paced(test_pace::Feed::open(fill))
+        } else {
+            Playback::Device(device::Device::open(RATE, fill)?)
+        };
         Ok(Self {
             mixer,
             _device: device,

@@ -1659,6 +1659,10 @@ fn finish(
             crate::load_timer::trace("wm first tick");
         }
     }
+    // (A test faster than real time takes none.)
+    if audio::test_pace::on() {
+        wm.captures_taken = AUTOPLAY_CAPTURES.len();
+    }
     if let Some(dir) = wm.autoplay.clone()
         && !wm.capture_pending
         && let Some(&at) = AUTOPLAY_CAPTURES.get(wm.captures_taken)

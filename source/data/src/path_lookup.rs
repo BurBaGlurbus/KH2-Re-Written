@@ -187,6 +187,9 @@ impl Library {
         &mut self,
         name: &str,
     ) -> Result<Vec<crate::replacement_payload::ReplacementSample>> {
+        if crate::replacement_payload::without_pictures() {
+            return Ok(Vec::new());
+        }
         self.read_replacements_with(name, crate::replacement_payload::read_map_replacements)
     }
 

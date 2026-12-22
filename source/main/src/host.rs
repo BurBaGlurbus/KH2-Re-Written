@@ -505,6 +505,11 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
                         resolution: (1280, 720).into(),
                         visible: boot.visible,
                         focused: !boot.unattended,
+                        present_mode: if audio::test_pace::on() {
+                            bevy::window::PresentMode::AutoNoVsync
+                        } else {
+                            default()
+                        },
                         window_level: if boot.unattended {
                             bevy::window::WindowLevel::AlwaysOnBottom
                         } else {
@@ -531,6 +536,7 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
             drop_monitors_test.run_if(|| visual::env::is_set("KH2RW_TEST_DROP_MONITOR")),
         )
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
+        .add_plugins(visual::test_draw::TestDrawPlugin)
         .add_plugins(visual::gpu_passes::GpuPassesPlugin)
         .add_plugins(visual::low_cost::LowCostPlugin)
         .add_plugins(visual::mesh_upload::MeshUploadPlugin)
@@ -613,6 +619,7 @@ fn swap(world: &mut World) {
         Stage::Loading { program, .. } => (true, program.clone()),
         Stage::Running { program, .. } => (false, program.clone()),
     };
+    visual::frame_limit::hold_real(loading || crate::loading_screen::held());
     world.insert_resource(HostView { loading, program });
 }
 
@@ -954,7 +961,11 @@ fn leave(world: &mut World) {
     // The shared state a part may have changed.
     world.insert_resource(Time::<Fixed>::from_hz(60.));
     world.insert_resource(ClearColor(Color::BLACK));
-    world.insert_resource(WinitSettings::game());
+    world.insert_resource(if audio::test_pace::on() {
+        WinitSettings::continuous()
+    } else {
+        WinitSettings::game()
+    });
     {
         let mut time = world.resource_mut::<Time<Virtual>>();
         time.unpause();

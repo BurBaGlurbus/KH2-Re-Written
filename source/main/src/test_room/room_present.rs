@@ -538,6 +538,10 @@ pub fn finish(params: FinishParams) {
     {
         time.unpause();
     }
+    // (A test faster than real time keeps one picture a room.)
+    if audio::test_pace::on() && game.unattended.captures_taken > 0 {
+        game.unattended.captures_taken = game.unattended.captures.len();
+    }
     if let Some(dir) = game.unattended.autoplay.clone()
         && !game.unattended.capture_pending
         && let Some(&at) = game.unattended.captures.get(game.unattended.captures_taken)
