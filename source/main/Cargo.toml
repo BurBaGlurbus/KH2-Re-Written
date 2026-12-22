@@ -38,6 +38,9 @@ bevy = { version = "=0.19.1", default-features = false, features = ["std", "asyn
 # The quick start's folder picker: Windows' own folder dialog.
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "=0.17.2", default-features = false }
+# The launcher's updater (`launcher::update`), over Windows' own TLS and
+# certificates.
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
 
 # Windows on Linux: without these two winit has no display backend to open one.
 [target.'cfg(target_os = "linux")'.dependencies]

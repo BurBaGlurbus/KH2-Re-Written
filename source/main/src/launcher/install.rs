@@ -80,6 +80,10 @@ pub struct Settings {
     /// were apart; turning the sweep off in Settings sets it (`nearby_on`).
     #[serde(default)]
     pub nearby: Option<bool>,
+    /// "Check for updates": ask GitHub for a newer release as the game
+    /// starts (`super::update`). None is on.
+    #[serde(default)]
+    pub check_updates: Option<bool>,
     /// The quick start's version last finished (`QUICK_START`): an older
     /// one, or none, goes through it again from the game folder.
     #[serde(default)]
@@ -96,6 +100,11 @@ impl Settings {
     /// Whether the rooms next door are read ahead during play.
     pub fn nearby_on(&self) -> bool {
         self.nearby.unwrap_or(self.preload == Some(true))
+    }
+
+    /// Whether the start of the game asks for a newer release.
+    pub fn updates_on(&self) -> bool {
+        self.check_updates.unwrap_or(true)
     }
 }
 

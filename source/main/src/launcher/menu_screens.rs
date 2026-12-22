@@ -52,8 +52,10 @@ const KEY_CURSOR: u32 = 3000;
 
 /// Whether this screen is the quick start's, on the first-run menu.
 pub(super) fn quick(l: &Launcher) -> bool {
-    matches!(l.screen, Screen::Ask(_) | Screen::AskNeed(..))
-        || (l.quick && matches!(l.screen, Screen::Pick))
+    matches!(
+        l.screen,
+        Screen::Ask(_) | Screen::AskNeed(..) | Screen::Update(..)
+    ) || (l.quick && matches!(l.screen, Screen::Pick))
 }
 
 /// The row slots of the current screen: their anchors (logical) and the
@@ -154,7 +156,7 @@ const QUICK_LINES: usize = 3;
 const QUICK_CYAN: [f32; 4] = [0., 1.67, 2., 1.];
 
 fn quick_layout(l: &Launcher) -> QuickLayout {
-    let across = matches!(l.screen, Screen::Ask(_));
+    let across = matches!(l.screen, Screen::Ask(_) | Screen::Update(..));
     let lines = l
         .menu
         .art
@@ -226,6 +228,7 @@ fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let (band_text, step) = match &l.screen {
         Screen::Ask(_) => ("QUICK START", "Preload all assets for less lag?".to_owned()),
         Screen::AskNeed(_, n) => ("MOD FILES", n.need.title.clone()),
+        Screen::Update(_, release) => ("UPDATE", update_question(release)),
         _ => ("QUICK START", "Locate the game folder".to_owned()),
     };
     let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];
@@ -376,6 +379,8 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Browse(Some(_)) | Screen::BrowseNeed(Some(_), ..) => "Browse".into(),
         Screen::BrowseNeed(None, ..) => browse_heading().into(),
         Screen::Preloading(..) => "Preloading".into(),
+        Screen::Updating(..) => "Updating".into(),
+        Screen::UpdateFailed(..) => UPDATE_FAILED.into(),
         Screen::Check(_) => "Checking the game".into(),
         Screen::Tests(_) => "Tests".into(),
         Screen::Bosses(_) => "Bosses".into(),
@@ -383,7 +388,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Problem { title, .. } => title.clone(),
         Screen::Storage { up: true, .. } => String::new(),
         Screen::Storage { .. } => "Game files".into(),
-        Screen::Ask(_) | Screen::AskNeed(..) | Screen::Boot => String::new(),
+        Screen::Ask(_) | Screen::AskNeed(..) | Screen::Update(..) | Screen::Boot => String::new(),
     };
     // The screen's own text fades with its panel.
     let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
@@ -462,6 +467,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Tests(_) => "Enter  Start      F2  Folder      F1  Controls      Esc  Quit",
         Screen::Pick | Screen::Settings(_) => "Enter  Decide      F1  Controls      Esc  Back",
         Screen::Preloading(..) => "Enter  Skip",
+        Screen::Updating(..) => "Enter  Cancel",
         _ => "Enter  Decide      Esc  Back",
     };
     art.text(f, hints, [470., 208.], 12., 6, [1.; 4], 1);
@@ -579,6 +585,17 @@ fn body(l: &Launcher, p: &Paint, f: &mut Ui2dFrame, fade: f32) {
                 ));
             }
             say(f, &mut y, &text, white);
+        }
+        Screen::Updating(job, _) => {
+            let (t, line) = update_progress(job);
+            bar(art, p, f, [x, y, width], t);
+            y += 14.;
+            say(f, &mut y, &line, white);
+        }
+        Screen::UpdateFailed(_, why) => {
+            for t in [why, UPDATE_FAILED_HELP] {
+                say(f, &mut y, t, white);
+            }
         }
         Screen::Loading(..) => say(f, &mut y, &".".repeat(1 + (l.now * 3.) as usize % 3), white),
         Screen::Guide(_) => {

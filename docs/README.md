@@ -42,6 +42,8 @@ Ledgers (CSV): [asset-coverage.csv](research/asset-coverage.csv), [content-ledge
 
 ## Release
 
+[Publishing a release](release/publishing.md): the steps, and what the launcher's updater needs.
+
 [release/](release/) holds the provenance note, the dependency inventory and the third-party licence files that accompany the dependencies.
 
 ## Scenarios

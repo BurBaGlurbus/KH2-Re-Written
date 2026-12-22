@@ -6,8 +6,9 @@
 //!
 //! The first launch opens on a quick start: the game folder, then whether
 //! to preload every asset (`crate::preload`). Holding Shift while the game
-//! starts opens the settings instead (game folder, preloading, the quick
-//! start and the controls guide); F1 opens the controls guide.
+//! starts opens the settings instead (game folder, preloading, the update
+//! check, the quick start and the controls guide); F1 opens the controls
+//! guide. A newer release is offered before the game starts (`update`).
 //!
 //! The menus are drawn in KINGDOM HEARTS HD 1.5+2.5 ReMIX's own launcher
 //! style, its art, font and sounds read from the chosen install
@@ -21,6 +22,7 @@ pub mod install;
 mod menu_screens;
 pub mod paint;
 mod test_configs;
+pub mod update;
 
 use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
@@ -96,6 +98,13 @@ enum Action {
     TogglePreload,
     /// The settings' "Preload nearby rooms" row.
     ToggleNearby,
+    /// The settings' "Check for updates" row.
+    ToggleUpdates,
+    /// Download the newer release and start it.
+    Update,
+    /// Go on with this version: the offer declined, the download stopped,
+    /// or an update that failed.
+    SkipUpdate,
     /// A settings row of the phone's own (`visual::touch_settings::rows`):
     /// Touch controls, layout, size, camera speeds. Confirm steps forward.
     TouchRow(usize),
@@ -200,6 +209,12 @@ enum Screen {
     /// Browsing for that file; `true` when opened from Settings.
     BrowseNeed(Option<PathBuf>, Bound, crate::mods::ModNeed, bool),
     Settings(Bound),
+    /// A newer release is out: update now or not.
+    Update(Bound, update::Release),
+    /// Downloading it.
+    Updating(update::Download, Bound),
+    /// The update did not go in, and why. This version is still in place.
+    UpdateFailed(Bound, String),
     /// Reading the game files before the game starts.
     Preloading(crate::preload::Preload, Bound),
     Browse(Option<PathBuf>),
@@ -301,6 +316,8 @@ struct Launcher {
     picking_need: Option<(crate::mods::ModNeed, bool)>,
     /// The enabled code mods' files, for Settings' rows.
     needs: Vec<crate::mods::ModNeed>,
+    /// The check for a newer release, until its answer is used.
+    update: Option<update::Check>,
     /// The 1.5+2.5 menus' art and sounds.
     menu: collection_menu::CollectionMenu,
 }
@@ -413,6 +430,16 @@ impl Launcher {
                     .tag(if self.settings.nearby_on() { "ON" } else { "OFF" }),
             ]
             .into_iter()
+            .chain(update::AVAILABLE.then(|| {
+                let on = self.settings.updates_on();
+                Item::new("Check for updates", Action::ToggleUpdates)
+                    .detail(if on {
+                        "Asks GitHub for a newer version as the game starts. Nothing is downloaded without asking"
+                    } else {
+                        "New versions are not looked for"
+                    })
+                    .tag(if on { "ON" } else { "OFF" })
+            }))
             .chain(self.needs.iter().enumerate().map(|(i, n)| {
                 let state = match (&n.chosen, n.skipped) {
                     (Some(p), _) => plain(p),
@@ -434,6 +461,20 @@ impl Launcher {
             ])
             .collect(),
             Screen::Preloading(..) => vec![Item::new("Skip", Action::SkipPreload)],
+            Screen::Update(_, release) => vec![
+                Item::new("Update", Action::Update).detail(format!(
+                    "Downloads {:.0} MB, then the game starts again. Your saves and settings are kept",
+                    mb(release.size)
+                )),
+                Item::new("Not now", Action::SkipUpdate).detail(
+                    "Goes on with this version. Settings (hold Shift as the game starts) turn this question off",
+                ),
+            ],
+            Screen::Updating(..) => vec![Item::new("Cancel", Action::SkipUpdate)],
+            Screen::UpdateFailed(..) => vec![
+                Item::new("Start the game", Action::SkipUpdate),
+                Item::new("Quit", Action::Quit),
+            ],
             Screen::Browse(path) => browse_items(path.as_deref()),
             Screen::Tests(_) => {
                 let mut items: Vec<Item> = TESTS
@@ -1136,6 +1177,34 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             l.items = l.build_items();
             l.cursor = cursor;
         }
+        Action::ToggleUpdates => {
+            l.settings.check_updates = Some(!l.settings.updates_on());
+            if !l.settings.updates_on() {
+                l.update = None;
+            }
+            save(l);
+            let cursor = l.cursor;
+            l.items = l.build_items();
+            l.cursor = cursor;
+        }
+        Action::Update => {
+            if let Screen::Update(b, release) = &l.screen {
+                let job = update::Download::start(release.clone());
+                let b = b.clone();
+                l.go(Screen::Updating(job, b));
+            }
+        }
+        Action::SkipUpdate => {
+            if let Screen::Updating(job, _) = &l.screen {
+                job.cancel();
+            }
+            if let Screen::Update(b, _) | Screen::Updating(_, b) | Screen::UpdateFailed(b, _) =
+                &l.screen
+            {
+                let b = b.clone();
+                begin(l, b);
+            }
+        }
         Action::TouchRow(row) => {
             step_touch(l, row, true);
             let cursor = l.cursor;
@@ -1257,6 +1326,9 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
         Screen::Settings(b) if l.debug => Some(Action::UseFolder(b.folder.clone())),
         Screen::Settings(_) => Some(Action::StartGame),
         Screen::Preloading(..) => Some(Action::SkipPreload),
+        Screen::Update(..) | Screen::Updating(..) | Screen::UpdateFailed(..) => {
+            Some(Action::SkipUpdate)
+        }
         Screen::Storage { .. } => Some(Action::ContinueStart),
         _ => None,
     };
@@ -1411,8 +1483,12 @@ fn save(l: &Launcher) {
 }
 
 /// Past the folder and the quick start: the test list for a developer,
-/// otherwise the game, after preloading when that is on.
+/// otherwise the game, after preloading when that is on. A newer release is
+/// offered first, once a run.
 fn begin(l: &mut Launcher, b: Bound) {
+    if let Some(release) = l.update.take().and_then(update::Check::wait) {
+        return l.go(Screen::Update(b, release));
+    }
     // The enabled code mods' files: found by the game where the mod says
     // where to look (its Steam install), else one question each, then the
     // mods start (`crate::mods::start_code_mods`).
@@ -1913,8 +1989,9 @@ fn list_input(
         // A setting's value changes with left and right, as in the
         // settings menu's rows.
         if p.side != 0
-            && let Some(toggle @ (Action::TogglePreload | Action::ToggleNearby)) =
-                l.items.get(l.cursor).and_then(|i| i.action.clone())
+            && let Some(
+                toggle @ (Action::TogglePreload | Action::ToggleNearby | Action::ToggleUpdates),
+            ) = l.items.get(l.cursor).and_then(|i| i.action.clone())
         {
             l.menu.play(collection_menu::Cue::Cursor);
             act(l, toggle, exit);
@@ -1980,9 +2057,10 @@ fn list_input(
         match l.items.get(l.cursor).and_then(|i| i.action.clone()) {
             Some(a) => {
                 let cue = match a {
-                    Action::CloseGuide | Action::SetPreload(false) | Action::SkipNeed => {
-                        collection_menu::Cue::Back
-                    }
+                    Action::CloseGuide
+                    | Action::SetPreload(false)
+                    | Action::SkipNeed
+                    | Action::SkipUpdate => collection_menu::Cue::Back,
                     Action::PickFolder | Action::LocateNeed | Action::ChangeNeed(_) => {
                         collection_menu::Cue::Open
                     }
@@ -2076,6 +2154,19 @@ fn update(params: UpdateParams) {
     {
         let b = b.clone();
         start_game(l, b);
+    }
+    if let Screen::Updating(job, b) = &l.screen
+        && let Some(result) = job.take()
+    {
+        let b = b.clone();
+        match result.and_then(|()| update::install()) {
+            // The new version is starting: this one makes room for it.
+            Ok(()) => {
+                exit.write(AppExit::Success);
+                return;
+            }
+            Err(why) => l.go(Screen::UpdateFailed(b, why)),
+        }
     }
     // The game opens with no launcher window: it shows only for a choice to
     // make, a problem, or a folder scan long enough to need its progress.
@@ -2187,6 +2278,9 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::BrowseNeed(_, _, n, _) => n.need.title.to_uppercase(),
         Screen::Settings(_) => "SETTINGS".into(),
         Screen::Preloading(..) => "PRELOADING".into(),
+        Screen::Update(..) => "UPDATE".into(),
+        Screen::Updating(..) => "UPDATING".into(),
+        Screen::UpdateFailed(..) => UPDATE_FAILED.to_uppercase(),
         Screen::Check(_) => "CHECKING THE GAME".into(),
         Screen::Tests(_) => "TESTS".into(),
         Screen::Bosses(_) => "BOSSES".into(),
@@ -2247,6 +2341,16 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         ),
         Screen::Ask(_) => {
             say(p, f, "Step 2 of 2. Preload all assets for less lag?", INK);
+        }
+        Screen::Update(_, release) => say(p, f, &update_question(release), INK),
+        Screen::Updating(job, _) => {
+            let (t, line) = update_progress(job);
+            progress(p, f, ROW_TOP, t, &line);
+        }
+        Screen::UpdateFailed(_, why) => {
+            for line in [why, UPDATE_FAILED_HELP] {
+                say(p, f, line, INK);
+            }
         }
         Screen::Problem { lines, .. }
         | Screen::Storage {
@@ -2340,7 +2444,12 @@ fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
 fn said_lines(l: &Launcher) -> usize {
     match &l.screen {
         Screen::Pick if l.quick => 2,
-        Screen::Browse(Some(_)) | Screen::BrowseNeed(Some(_), ..) | Screen::Ask(_) => 1,
+        Screen::Browse(Some(_))
+        | Screen::BrowseNeed(Some(_), ..)
+        | Screen::Ask(_)
+        | Screen::Update(..) => 1,
+        Screen::Updating(..) => 2,
+        Screen::UpdateFailed(_, why) => 3 + why.len() / 90,
         Screen::AskNeed(..) => 2,
         Screen::Problem { lines, .. } => {
             lines.len() + lines.iter().filter(|s| s.len() > 90).count()
@@ -2494,6 +2603,7 @@ fn footer(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             "Enter / A  decide      F1  controls      Esc / B  back"
         }
         Screen::Preloading(..) => "Enter / A  skip",
+        Screen::Updating(..) => "Enter / A  cancel",
         _ => "Enter / A  decide      Esc / B  back",
     };
     p.text(
@@ -2593,6 +2703,34 @@ fn progress(p: &mut Paint, f: &mut Ui2dFrame, y: f32, t: f32, line: &str) {
 
 fn gb(b: u64) -> f64 {
     b as f64 / (1u64 << 30) as f64
+}
+
+fn mb(b: u64) -> f64 {
+    b as f64 / 1e6
+}
+
+const UPDATE_FAILED: &str = "The update did not go in";
+const UPDATE_FAILED_HELP: &str = "This version still works, and the update is offered again another time. It can also be downloaded from the project's Releases page on GitHub.";
+
+fn update_question(release: &update::Release) -> String {
+    format!(
+        "Version {} is out (this is {}). Update now?",
+        release.version(),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// How far the update's download is, and in words.
+fn update_progress(job: &update::Download) -> (f32, String) {
+    let done = job.done_bytes.load(Ordering::Relaxed);
+    let t = done as f32 / job.total_bytes.max(1) as f32;
+    let line = format!(
+        "Downloading the new version: {:.0}%  ({:.0} of {:.0} MB)",
+        t * 100.,
+        mb(done),
+        mb(job.total_bytes)
+    );
+    (t, line)
 }
 
 pub fn check_screen(job: &Job, p: &mut Paint, f: &mut Ui2dFrame) {
@@ -2734,6 +2872,16 @@ pub fn prepare(options: LauncherOptions) -> Result<crate::host::Part, Box<dyn st
         }
     });
     let settings = install::load_settings(&dir);
+    // Once a run (the launcher comes back after a problem), and not for the
+    // developer's test list or an unattended run.
+    static CHECKED: AtomicBool = AtomicBool::new(false);
+    let mut check = None;
+    if !CHECKED.swap(true, Ordering::Relaxed) {
+        update::clean_up();
+        if settings.updates_on() && !debug && !crate::save_files::chain_test() {
+            check = update::Check::start(&dir);
+        }
+    }
     crate::touch_controls::set_mode(settings.touch_controls);
     visual::touch_settings::set(settings.touch);
     let quiet_settings = settings.guide_seen && settings.game_folder.is_some() && problem.is_none();
@@ -2802,6 +2950,7 @@ pub fn prepare(options: LauncherOptions) -> Result<crate::host::Part, Box<dyn st
         picker: None,
         picking_need: None,
         needs: Vec::new(),
+        update: check,
         menu: collection_menu::CollectionMenu::default(),
     };
     Ok(crate::host::Part::new(

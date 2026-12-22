@@ -95,6 +95,7 @@ actions. It previews their animations without executing the combat callbacks.
 |---|---|---|
 | `Compare-CandidateNames.ps1` | Candidate-only name metadata, following pinned OpenKH name generation | T006 |
 | `Build-Launcher.ps1` | Builds `KH2RW Launcher.exe` (viewers inside) and removes other top-level executables; `-Debug`, `-Timings`, `-NoProgress` | T126, T1494 |
+| `Prepare-Release.ps1` | Sets the version, builds the launcher and writes `dist/KH2RW.Launcher.exe` with its `.sha256` for a GitHub release (docs/release/publishing.md); publishes nothing | T1520 |
 | `Cargo-Progress.ps1` | Progress bars for a Cargo build in a console window: one for each crate being compiled, one for the whole build; dot-sourced by `Build-Launcher.ps1` | T1494 |
 | `Build-Android.ps1` | Builds the Android test app into `target\android\KH2RW-Android.apk` (debug-signed, arm64); `-Sdk`, `-Dev`, `-Install`; see [docs/ANDROID.md](../docs/ANDROID.md) | T604 |
 | `New-TaskIndex.ps1` | Regenerates `docs/tasks/README.md` from the task records | none (documentation tool) |

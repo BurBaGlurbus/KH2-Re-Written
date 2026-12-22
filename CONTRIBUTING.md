@@ -33,6 +33,9 @@ the executable again with a program name (`title`, `room`, `model_inspector`,
 `target/release/` or `target/debug/`, so only `KH2RW Launcher.exe` remains;
 `cargo build` or `cargo run` writes a probe again from its cache when asked.
 
+To publish a release that the launcher's updater offers to players, follow
+[docs/release/publishing.md](docs/release/publishing.md).
+
 Development and test builds keep workspace file/line backtraces but omit full
 type/variable symbols and dependency symbols. Incremental compilation stays on
 for quick edits. For workspace variable/type debugging, use
