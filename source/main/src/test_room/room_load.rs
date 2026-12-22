@@ -1314,6 +1314,7 @@ pub fn load(
     timer.mark("objects and room start");
     // The HUD's faces and the party below go by the place's party, which the
     // area's programs and the story settle.
+    *FIELD_PARTY.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let early_area = match area_job.take() {
         Some(job) => {
             let loaded = job.join().map_err(|_| "area load thread panicked")??;
@@ -1338,7 +1339,7 @@ pub fn load(
                 .map(|n| &*Box::leak(n.into_boxed_str()))
                 .take(if full { 3 } else { 2 })
                 .collect();
-            let _ = FIELD_PARTY.set(friends);
+            *FIELD_PARTY.lock().unwrap_or_else(|e| e.into_inner()) = Some(friends);
             Some(loaded)
         }
         None => None,

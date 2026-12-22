@@ -145,9 +145,12 @@ pub fn read_pad(
 pub fn party_names() -> Vec<&'static str> {
     // A field room's party is the place's (`AreaSource::members`).
     if !visual::env::is_set("KH2RW_PARTY")
-        && let Some(names) = FIELD_PARTY.get()
+        && let Some(names) = FIELD_PARTY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     {
-        return names.clone();
+        return names;
     }
     match std::env::var("KH2RW_PARTY") {
         Ok(list) => list
@@ -161,7 +164,12 @@ pub fn party_names() -> Vec<&'static str> {
     }
 }
 
-pub(super) static FIELD_PARTY: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+/// The members of the place the room being loaded stands in; None for a room
+/// that is no field place. Each room's load sets it: one process hosts every
+/// room of a session, and the first one's members (none, on New Game's first
+/// day) are not the next one's.
+pub(super) static FIELD_PARTY: std::sync::Mutex<Option<Vec<&'static str>>> =
+    std::sync::Mutex::new(None);
 
 /// `KH2RW_TOUR_RC_SHAPE` [Tour aid]: the autoplay's own script (jumps,
 /// attacks, spells, guards, debug blows, camp) stays off, so Sora stands
