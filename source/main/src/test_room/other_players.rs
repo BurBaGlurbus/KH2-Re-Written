@@ -45,7 +45,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-pub(super) const FORMAT: u8 = 8;
+pub(super) const FORMAT: u8 = 9;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -92,6 +92,20 @@ pub struct State {
     /// What his game has to say of the fight with this one's enemies
     /// (`shared_fight::outgoing`).
     pub fight: Vec<u8>,
+}
+
+/// The action code of a motion another object captures him with: its slot is
+/// the argument and the object's id follows, as each game gives these motions
+/// ids of its own (`boss::capture_clip`).
+const CAPTURED: u8 = 23;
+
+/// The captured motion `action` is: the slot and the object.
+fn captured(action: Action) -> Option<(u16, u32)> {
+    let Action::Scripted(clip) = action else {
+        return None;
+    };
+    let slot = super::boss::capture_slot(clip)?;
+    Some((slot as u16, super::boss::capture_object(clip)?))
 }
 
 /// KHC `duel_wire::action_code`.
@@ -192,9 +206,13 @@ impl State {
             w.extend_from_slice(&v.to_le_bytes());
         }
         u16(&mut w, yaw_bits(self.yaw));
-        let (code, arg) = action_code(self.action);
+        let held = captured(self.action);
+        let (code, arg) = held.map_or_else(|| action_code(self.action), |(s, _)| (CAPTURED, s));
         w.push(code);
         u16(&mut w, arg);
+        if let Some((_, object)) = held {
+            w.extend_from_slice(&object.to_le_bytes());
+        }
         w.extend_from_slice(&self.age.to_le_bytes());
         u16(&mut w, self.frame.min(0xffff) as u16);
         u16(&mut w, fixed_bits(self.blend, 256.));
@@ -246,7 +264,12 @@ impl State {
         let yaw = yaw_of(r.u16()?);
         let code = r.u8()?;
         let arg = r.u16()?;
-        let action = action_from(code, arg)?;
+        let action = if code == CAPTURED {
+            // (One this game has not read stands still.)
+            super::boss::capture_clip(r.u32()?, arg.into()).map_or(Action::Idle, Action::Scripted)
+        } else {
+            action_from(code, arg)?
+        };
         let age = r.u32()?;
         let frame = u32::from(r.u16()?);
         let blend = f32::from(r.u16()?) / 256.;
@@ -599,7 +622,14 @@ fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32
         return;
     };
     let mut r = game.rivals.swap_remove(i);
+    // An area's captured motions read since his kit was made: it is made
+    // again with them, as this game's Sora's is (`boss::area_captures`).
+    let captures = super::boss::captures_registered();
     if let Some(d) = r.own.drive.as_mut() {
+        if !game.versus && r.own.captures != captures {
+            r.own.captures = captures;
+            d.base_kit_changed();
+        }
         d.preload();
     }
     rival::swap(game, &mut r);

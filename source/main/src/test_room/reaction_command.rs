@@ -21,6 +21,8 @@ use super::room_area::AreaRes;
 use super::room_input::AUTOPLAY_TALK;
 use super::room_load::bar_entry;
 use super::room_state::{Game, Hud};
+use super::shared_commands::{self, Press};
+use super::shared_enemies::is_drawn;
 use super::{
     deck_tour, drive_fx, enemy_battle, enemy_battle_tour, limit_tour, second_deck, summon,
     summon_tour,
@@ -368,22 +370,32 @@ pub fn group_locked(game: &Game, cmd: u16) -> bool {
 /// while record 3 holds a command, FUN_1403f36c0 and FUN_1403f3860 build the
 /// top and the second deck from these four records alone.
 pub fn enemy_deck(actors: &[GalleryActor]) -> Option<(u32, [u16; 4])> {
-    actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
-        enemy_battle::Brain::Script(s) => Some((
-            a.id as u32,
-            [s.offers[3]?, s.offers[4]?, s.offers[5]?, s.offers[6]?],
-        )),
-        _ => None,
+    actors.iter().find_map(|a| {
+        let r = records(a)?;
+        Some((a.id as u32, [r[3]?, r[4]?, r[5]?, r[6]?]))
     })
 }
 
+/// The records an actor's script put on this game's Sora's menu. An actor
+/// after another player of a party puts them on his (`shared_commands`), and
+/// one another player's game runs on this Sora's when it is after him.
+fn records(a: &GalleryActor) -> Option<&[Option<u16>; 8]> {
+    match &a.battle {
+        Some(b) => match &b.brain {
+            enemy_battle::Brain::Script(s) if a.chase_slot.is_none() => Some(&s.offers),
+            _ => None,
+        },
+        None => a.drawn_fight.as_ref().map(|f| &f.reactions.records),
+    }
+}
+
 /// A battle actor's script's command on record 0 (the Attack row) or 2 (the
-/// Limit row): FUN_1403b0f20 puts it in that row's place while it holds one.
+/// Limit row): FUN_1403b0f20 puts it in that row's place while it holds one;
+/// or on record 1, the reaction command.
 pub fn enemy_record(actors: &[GalleryActor], record: usize) -> Option<(u32, u16)> {
-    actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
-        enemy_battle::Brain::Script(s) => Some((a.id as u32, s.offers.get(record).copied()??)),
-        _ => None,
-    })
+    actors
+        .iter()
+        .find_map(|a| Some((a.id as u32, records(a)?.get(record).copied()??)))
 }
 
 /// The menu's pick of an enemy's record: `ENEMY_DECK + k` for deck row k
@@ -474,26 +486,29 @@ impl rc::Env for World<'_> {
             // on by default (the table's mask), nothing switches them.
             return true;
         }
-        self.actors
-            .iter()
-            .find(|a| a.id as u32 == shape.owner)
-            .and_then(|a| a.battle.as_ref())
-            .is_some_and(|b| {
-                b.brain.reaction_offered(
-                    i32::from(shape.command),
-                    i32::from(shape.group),
-                    b.assets.default_groups,
-                )
-            })
+        let owner = self.actors.iter().find(|a| a.id as u32 == shape.owner);
+        // (The game that runs it says only what it offers.)
+        if owner.is_some_and(is_drawn) {
+            return true;
+        }
+        owner.and_then(|a| a.battle.as_ref()).is_some_and(|b| {
+            b.brain.reaction_offered(
+                i32::from(shape.command),
+                i32::from(shape.group),
+                b.assets.default_groups,
+            )
+        })
     }
 
     fn inactive(&self, owner: u32) -> bool {
         if owner >= SORA {
             return false;
         }
-        self.actors
-            .iter()
-            .find(|a| a.id as u32 == owner)
+        let owner = self.actors.iter().find(|a| a.id as u32 == owner);
+        if owner.is_some_and(is_drawn) {
+            return false;
+        }
+        owner
             .and_then(|a| a.battle.as_ref())
             .is_none_or(|b| b.error.is_some() || !b.brain.reaction_active())
     }
@@ -898,13 +913,14 @@ pub fn tick(
                     })
                     && actors.iter().any(|a| {
                         a.id as u32 == s.owner
-                            && a.battle.as_ref().is_some_and(|b| {
-                                b.brain.reaction_offered(
-                                    i32::from(command),
-                                    i32::from(s.group),
-                                    b.assets.default_groups,
-                                )
-                            })
+                            && (is_drawn(a)
+                                || a.battle.as_ref().is_some_and(|b| {
+                                    b.brain.reaction_offered(
+                                        i32::from(command),
+                                        i32::from(s.group),
+                                        b.assets.default_groups,
+                                    )
+                                }))
                     })
             })
         })
@@ -1353,26 +1369,33 @@ pub fn tick(
     game.reaction_commands = Some(commands);
 }
 
-/// The search's inputs from the room.
-#[allow(clippy::too_many_arguments)]
-fn inputs(
-    game: &Game,
-    actors: &[GalleryActor],
-    talk: Option<&Talk>,
-    state: &State,
-    menu_kind: Option<u8>,
-    boards: &super::skateboard_room::Boards,
-    pooh: &super::pooh_room::PoohLink,
-    minigames: &super::minigame_room::MinigameLink,
-) -> rc::Inputs {
+/// The commands an actor offers now: its REACTION shapes and its script's
+/// attacks that carry one (`Shape::attack`). One drawn for another player's
+/// game offers what that game says it does (`shared_commands`).
+pub fn actor_shapes(actor: &GalleryActor) -> Vec<rc::Shape> {
+    let owner = actor.id as u32;
+    if let (None, Some(fight)) = (&actor.battle, &actor.drawn_fight) {
+        return fight
+            .reactions
+            .offers
+            .iter()
+            .map(|(o, centre)| rc::Shape {
+                owner,
+                group: o.group,
+                command: o.command,
+                centre: centre.to_array(),
+                radius: o.radius.into(),
+                height: o.height.into(),
+                owner_yaw: actor.yaw,
+                attack: o.attack,
+            })
+            .collect();
+    }
     let mut shapes = Vec::new();
-    for actor in actors {
-        let Some(battle) = actor.battle.as_ref() else {
-            continue;
-        };
-        if battle.error.is_some() || !battle.brain.reaction_active() {
-            continue;
-        }
+    let Some(battle) = actor.battle.as_ref().filter(|b| b.error.is_none()) else {
+        return shapes;
+    };
+    if battle.brain.reaction_active() {
         for &(ref shape, kind, argument) in &battle.pose.reactions {
             // Kind 14 offers the command a clashed attack left (+0xcf0) and
             // argument 0x83 the spawn record's (+0x2c). [U] The clash
@@ -1389,7 +1412,7 @@ fn inputs(
                 continue;
             }
             shapes.push(rc::Shape {
-                owner: actor.id as u32,
+                owner,
                 group: shape.group,
                 command,
                 centre: shape.centre.to_array(),
@@ -1403,34 +1426,54 @@ fn inputs(
     // FUN_140407b40: attacks carrying a command (`attack_set_rc`), a sphere
     // at the attack's position plus its offset. [U] The facing gate turns
     // with the maker, not with an `attack_set_rc_owner` object.
-    let mut attacks = Vec::new();
-    for actor in actors {
-        let Some(battle) = actor.battle.as_ref() else {
+    for a in battle.brain.script_attacks() {
+        // Every attack carrying a command counts (+0x11c); its +0x118
+        // owner only names the object of the candidate's reference
+        // (FUN_1403bee00), Sora himself for Xigbar's 597 / 598. The
+        // maker's script takes the command [I: trigger 11 to the maker,
+        // whose own trigger 11 handles those commands].
+        let Some(r) = a.rc else {
             continue;
         };
-        if battle.error.is_some() {
+        let at = Vec3::from_array(a.position) + Vec3::from_array(r.offset);
+        shapes.push(rc::Shape {
+            owner,
+            group: 0,
+            command: r.command,
+            centre: at.to_array(),
+            radius: r.radius,
+            height: r.height,
+            owner_yaw: actor.yaw,
+            attack: Some(a.serial as u32),
+        });
+    }
+    shapes
+}
+
+/// The search's inputs from the room.
+#[allow(clippy::too_many_arguments)]
+fn inputs(
+    game: &Game,
+    actors: &[GalleryActor],
+    talk: Option<&Talk>,
+    state: &State,
+    menu_kind: Option<u8>,
+    boards: &super::skateboard_room::Boards,
+    pooh: &super::pooh_room::PoohLink,
+    minigames: &super::minigame_room::MinigameLink,
+) -> rc::Inputs {
+    let mut shapes = Vec::new();
+    let mut attacks = Vec::new();
+    for actor in actors {
+        // An enemy in another player's command is his.
+        if matches!(shared_commands::engaged(actor, game.tick), Some(Some(_))) {
             continue;
         }
-        for a in battle.brain.script_attacks() {
-            // Every attack carrying a command counts (+0x11c); its +0x118
-            // owner only names the object of the candidate's reference
-            // (FUN_1403bee00), Sora himself for Xigbar's 597 / 598. The
-            // maker's script takes the command [I: trigger 11 to the maker,
-            // whose own trigger 11 handles those commands].
-            let Some(r) = a.rc else {
-                continue;
-            };
-            let at = Vec3::from_array(a.position) + Vec3::from_array(r.offset);
-            attacks.push(rc::Shape {
-                owner: actor.id as u32,
-                group: 0,
-                command: r.command,
-                centre: at.to_array(),
-                radius: r.radius,
-                height: r.height,
-                owner_yaw: actor.yaw,
-                attack: Some(a.serial as u32),
-            });
+        for s in actor_shapes(actor) {
+            match s.attack {
+                Some(_) => attacks.push(s),
+                None => shapes.push(s),
+            }
         }
     }
     // The Talk NPC's REACTION shape while nobody talks: a townsperson's own
@@ -1555,8 +1598,11 @@ fn inputs(
         .filter(|_| game.target_state.target_locked)
         .and_then(|at| {
             actors.iter().find_map(|a| {
-                let t = a.battle.as_ref()?.pose.targets.first()?;
-                (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id as u32)
+                let centre = match (&a.battle, &a.drawn_lock) {
+                    (None, Some(l)) => Vec3::from_array(l.shapes.first()?.1.centre),
+                    (b, _) => b.as_ref()?.pose.targets.first()?.centre,
+                };
+                (centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id as u32)
             })
         });
     // The manager's record 1: whichever of a limit scene (a party limit or,
@@ -1581,17 +1627,14 @@ fn inputs(
             })
         })
         .or_else(|| {
-            actors.iter().find_map(|a| match &a.battle.as_ref()?.brain {
-                enemy_battle::Brain::Script(s) => s.offers[1].map(|c| {
-                    (
-                        c,
-                        rc::Target {
-                            owner: a.id as u32,
-                            ..Default::default()
-                        },
-                    )
-                }),
-                _ => None,
+            enemy_record(actors, 1).map(|(owner, c)| {
+                (
+                    c,
+                    rc::Target {
+                        owner,
+                        ..Default::default()
+                    },
+                )
             })
         })
         // Balloon Bounce's Bounce (pooh_room.rs).
@@ -1937,10 +1980,32 @@ fn carry_out(
                 game.world_signals.gate_object_wanted = Some((c.command, a.position));
                 return;
             }
+            // One another player's game runs: this Sora does his part here and
+            // its script hears of it there (`shared_commands::take_presses`).
+            if let Some(a) = actors.iter().find(|a| a.id as u32 == c.target.owner)
+                && is_drawn(a)
+                && let Some(fight) = a.drawn_fight.as_ref()
+            {
+                sora_executes(game, row, c.target.owner, selected);
+                super::shared_fight::note_press(Press {
+                    serial: 0,
+                    actor: fight.host,
+                    command: c.command,
+                    group: c.target.group,
+                    attack: c.target.attack,
+                });
+                game.event(serde_json::json!({"event":"reaction_executed","tick":tick,
+                    "command":c.command,"owner":c.target.owner,"host_actor":fight.host,
+                    "drawn":true}));
+                return;
+            }
             if let Some(k) = actors
                 .iter()
                 .position(|a| a.id as u32 == c.target.owner && a.battle.is_some())
             {
+                if super::other_players::here(game) {
+                    shared_commands::pin(&mut actors[k], None, tick);
+                }
                 let (before, rest) = actors.split_at_mut(k);
                 let Some((target, after)) = rest.split_first_mut() else {
                     return;
@@ -1948,32 +2013,8 @@ fn carry_out(
                 let Some(battle) = target.battle.as_mut() else {
                     return;
                 };
-                // FUN_1403a8b10's default branch, Sora's side first: his
-                // combo counters, the record's +0x25 on his physics mode
-                // and his knock-slide.
-                game.sora
-                    .player
-                    .reaction_executed(row.map_or(0, |r| r.action));
-                // FUN_1403d6fc0 → FUN_1403aa180 for the leader (+0x6c8 bit
-                // 7, set by his constructor FUN_1403a7a40): the record's
-                // +0x1d camera 1 watches the command's target (FUN_140176310,
-                // camera mode 3) until Sora can act again; camera 3 watches
-                // the +0xdc8 record's target (Dragoon's and B_EX130's Jump)
-                // when there is one. [U] The exe makes this call for every
-                // command FUN_1403d6fc0 runs; the room only for these.
                 let camera = row.map(|r| r.camera);
-                match camera {
-                    Some(1) => {
-                        game.target_state.camera_watch =
-                            Some(super::boss::Watch::Actor(c.target.owner as u64));
-                    }
-                    Some(3) => {
-                        if let Some(id) = selected {
-                            game.target_state.camera_watch = Some(super::boss::Watch::Actor(id));
-                        }
-                    }
-                    _ => {}
-                }
+                sora_executes(game, row, c.target.owner, selected);
                 // FUN_1403b5fa0: trigger 11 on the target's script, with the
                 // engine's one object list: F_BB100's Sprinkle looks for
                 // Mrs. Potts and Cogsworth (`obj_search_by_entry`).
@@ -2080,6 +2121,31 @@ fn carry_out(
     }
 }
 
+/// FUN_1403a8b10's default branch, Sora's side: his combo counters, the
+/// record's +0x25 on his physics mode and his knock-slide, and the camera.
+fn sora_executes(game: &mut Game, row: Option<rc::Row>, owner: u32, selected: Option<u64>) {
+    game.sora
+        .player
+        .reaction_executed(row.map_or(0, |r| r.action));
+    // FUN_1403d6fc0 → FUN_1403aa180 for the leader (+0x6c8 bit 7, set by his
+    // constructor FUN_1403a7a40): the record's +0x1d camera 1 watches the
+    // command's target (FUN_140176310, camera mode 3) until Sora can act
+    // again; camera 3 watches the +0xdc8 record's target (Dragoon's and
+    // B_EX130's Jump) when there is one. [U] The exe makes this call for
+    // every command FUN_1403d6fc0 runs; the room only for these.
+    match row.map(|r| r.camera) {
+        Some(1) => {
+            game.target_state.camera_watch = Some(super::boss::Watch::Actor(owner.into()));
+        }
+        Some(3) => {
+            if let Some(id) = selected {
+                game.target_state.camera_watch = Some(super::boss::Watch::Actor(id));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// FUN_1403c9c00 for a collision entry on an object's root (bone code
 /// 0x4000, the object's own matrix): the entry's offset (Y down) turned by
 /// the object's heading, raised by its height offset. [I] An entry on another
@@ -2133,6 +2199,12 @@ fn mark_point(
             .iter()
             .find(|a| a.id as u32 == o)
             .map_or(centre, |a| {
+                if let (None, Some(l)) = (&a.battle, &a.drawn_lock) {
+                    return l
+                        .shapes
+                        .first()
+                        .map_or(a.position, |s| Vec3::from_array(s.1.centre));
+                }
                 a.battle
                     .as_ref()
                     .and_then(|b| {

@@ -846,6 +846,31 @@ impl MapWorld {
         }
     }
 
+    /// Which of `owner`'s meshes are on (a bit each, the first 32) and
+    /// whether it lets its riders off; None without meshes. Another player's
+    /// game sets its own copy by it (`set_collider_state`). [rewrite design]
+    pub fn collider_state(&self, owner: u64) -> Option<(u32, bool)> {
+        let list = held(&self.colliders);
+        let c = list.iter().find(|c| c.owner == owner)?;
+        let on = c
+            .meshes
+            .iter()
+            .take(32)
+            .enumerate()
+            .fold(0, |bits, (n, m)| bits | u32::from(!m.off) << n);
+        Some((on, c.lets_riders_off))
+    }
+
+    pub fn set_collider_state(&self, owner: u64, (on, lets_off): (u32, bool)) {
+        let mut list = held(&self.colliders);
+        for c in list.iter_mut().filter(|c| c.owner == owner) {
+            c.lets_riders_off = lets_off;
+            for (n, m) in c.meshes.iter_mut().take(32).enumerate() {
+                m.off = on >> n & 1 == 0;
+            }
+        }
+    }
+
     /// `obj_clear_occ` (FUN_14042c500): the object no longer has meshes.
     pub fn clear_colliders(&self, owner: u64) {
         self.retain_colliders(|o| o != owner);

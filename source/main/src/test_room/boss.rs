@@ -6,6 +6,7 @@
 use super::field_npcs::SORA_OBJ;
 use super::room_area::AreaRes;
 use super::room_state::{Game, SoraPart, WeaponPart};
+use super::shared_commands::{self, Ask, On};
 use super::{
     enemy_battle, enemy_gallery, enemy_script, level_growth, mickey, mission_choice, story_events,
     summon,
@@ -148,6 +149,18 @@ pub fn captures_loading(game: &Game) -> bool {
 /// that slot to the victim's +0x180, so his motion id reads as it.
 pub fn capture_slot(clip: u16) -> Option<usize> {
     is_capture_clip(clip).then(|| CAPTURE_SLOT + usize::from(clip - 0x7000) % CAPTURE_SPAN)
+}
+
+/// The object whose captured motion a capture clip id is.
+pub fn capture_object(clip: u16) -> Option<u32> {
+    let index = is_capture_clip(clip).then(|| usize::from(clip - 0x7000) / CAPTURE_SPAN)?;
+    captures().get(index).map(|(o, _)| *o)
+}
+
+/// How many objects' captured motions are registered (a kit made before the
+/// last of them lacks its).
+pub fn captures_registered() -> usize {
+    captures().len()
 }
 
 /// Whether a kit motion id is one of these captures (the base kit's
@@ -648,6 +661,159 @@ fn lead_partner(
     }
 }
 
+/// One thing a script asks of Sora, done: `actor`'s script (its `object`),
+/// which another player's game may run (`shared_enemies::follow`; `actor` is
+/// then the copy drawn here).
+pub fn answer(game: &mut Game, actor: u64, object: u32, ask: Ask, requested: &mut [f32; 3]) {
+    let tick = game.tick;
+    match ask {
+        Ask::Image(true) => game.menu_object_skin = Some(object),
+        Ask::Image(false) => {
+            if game.menu_object_skin == Some(object) {
+                game.menu_object_skin = None;
+            }
+        }
+        Ask::Deck(mode) => super::object_deck::set(game, actor, object, mode),
+        Ask::Menu(n) => {
+            let name = shared_commands::MENU[usize::from(n)];
+            game.reaction.switch_menu(name);
+            let off = game.reaction.input_off;
+            game.event(serde_json::json!({"event":"command_input","tick":tick,
+                "call":name,"input_off":off,"layers_off":game.reaction.layers_off}));
+        }
+        Ask::Group(lock, group) => {
+            game.reaction.lock_group(lock, group);
+            let mask = game.reaction.group_lock;
+            game.event(serde_json::json!({"event":"command_group","tick":tick,
+                "lock":lock,"group":group,"mask":mask}));
+        }
+        // FUN_1403b89a0: heading × speed × the frame time (1 at 60 fps).
+        Ask::Move(v) => {
+            for (r, v) in requested.iter_mut().zip(v) {
+                *r += v;
+            }
+        }
+        // `obj_idle` on Sora: FUN_1403a7330 clears the held command
+        // (+0xdd8), so the shape's command is offered again (BB08's push).
+        Ask::LetGo => game.reaction.hold = None,
+        Ask::Capture {
+            object,
+            slots,
+            then,
+        } => {
+            if !slots.is_empty() {
+                // The partner (+0x2b0) the search offers range 25's command
+                // for is the object holding Sora's capture: FUN_1403c6cc0 →
+                // FUN_1403c65e0 writes it from the captor. Its trigger 11
+                // takes the command (M_EX770's handles 27 and 28).
+                game.reaction.captor = Some(actor as u32);
+            }
+            let then: Vec<_> = then
+                .iter()
+                .map(|&(m, blend)| (usize::from(m), blend))
+                .collect();
+            play_on_sora(game, object, &slots, &then);
+        }
+        // `sysobj_motion_start` on Sora (1:11): his own set's slot
+        // (FUN_1403c8cd0 takes it from Sora's sets and clears the captor's),
+        // which ends a captured motion; BB08's servant lets go of a push
+        // (capture 253, looping) with motion 0.
+        Ask::Motion(slot, blend) => {
+            let played = game.sora.player.capture_motion(slot, blend, &game.clips);
+            game.event(serde_json::json!({"event":"boss_sora_motion","tick":tick,
+                "object":object,"slot":slot,"blend":blend,"played":played}));
+        }
+        // `obj_set_dir` / `obj_reset_pos` on Sora (FUN_1403b6420,
+        // FUN_1403b6100): he faces and stands where the script says, as a
+        // capture after them expects (its root motion starts there).
+        Ask::Face(yaw) => game.sora.player.yaw = yaw,
+        Ask::Place(p) => {
+            game.sora.player.position = p;
+            let yaw = game.sora.player.yaw;
+            game.event(serde_json::json!({"event":"boss_sora_placed","tick":tick,
+                "object":object,"position":p,"yaw":yaw}));
+        }
+        Ask::Jump(direction, height, speed) => {
+            game.sora.player.script_jump(direction, height, speed);
+            game.event(serde_json::json!({"event":"boss_sora_jump","tick":tick,
+                "direction":direction,"height":height,"speed":speed}));
+        }
+        // `obj_set_movement` on Sora while a script's jump carries him: the
+        // flight takes the heading and speed (F_TT110's RcJumpOn homes on
+        // the animal).
+        Ask::Steer(direction, speed) => {
+            if game.sora.player.steer_script_jump(direction, speed) {
+                game.event(serde_json::json!({"event":"boss_sora_steer","tick":tick,
+                    "direction":direction,"speed":speed}));
+            }
+        }
+        // `obj_sysjump` on Sora (1:128 -> his action's jump slot): a fall
+        // from where he is that starts going up (M_EX770's Snag: 10).
+        Ask::Rise(up) => {
+            game.sora.player.script_fall(up);
+            game.event(serde_json::json!({"event":"boss_sora_sysjump","tick":tick,"up":up}));
+        }
+        Ask::Hp(delta) => sora_hp_change(game, delta),
+        // `obj_fly_to_jump` on Sora (FUN_1403b8150): he leaves the held
+        // flight into a fall from where he is (the flight's velocity is
+        // zero), with the fall / land motions the thread set. His own fall
+        // and land are motions 4 and 5; other pairs are not his.
+        Ask::Fall(fall, land) => {
+            let played = (fall, land) == (4, 5) && {
+                let Game { sora, clips, .. } = game;
+                sora.player.play_motion(4, 0., clips)
+            };
+            if played {
+                game.hit_state.action_started = tick;
+            }
+            // A land motion from this captor's set (sora_capture.rs).
+            super::sora_capture::set_land(object, land);
+            game.event(serde_json::json!({"event":"boss_sora_fall","tick":tick,
+                "fall":fall,"land":land,"played":played}));
+        }
+        Ask::Charge(f) => {
+            // FUN_1403d4a20: `f` times Sora's PRTY +0x1c.
+            game.sora
+                .player
+                .mp
+                .start_charge(f * player::magic::CHARGE_LENGTH);
+            game.event(serde_json::json!({"event":"boss_mpdrive","tick":tick,"factor":f}));
+        }
+        Ask::Show(name, on, words) => {
+            let name = shared_commands::SHOW[usize::from(name)];
+            let ticks = ((f32::from_bits(words[0]) / 2.0) as i32).max(0) as u32;
+            let fade = &mut game.screen_state.screen_fade;
+            match name {
+                "camera_watch" => {
+                    game.target_state.camera_watch = match on {
+                        On::Sora => Some(Watch::Sora),
+                        On::Object => Some(Watch::Actor(actor)),
+                        On::None => None,
+                    };
+                }
+                "func_screen_whiteout" => fade.fade_out(ticks, true),
+                "func_screen_whitein" => fade.fade_in(ticks, true),
+                "screen_fadeout" => fade.fade_out(ticks, false),
+                "screen_fadein" => fade.fade_in(ticks, false),
+                // 1:193 FUN_140430b40 -> FUN_140165bc0: the main camera's
+                // +0x40, its warp on the next update.
+                "camera_warp" => game.screen_state.camera_warp = true,
+                // 1:91 FUN_14042f9c0 -> FUN_1403d7e40: the object's +0xd70,
+                // which on Sora is his invulnerability frames (FUN_1403d65a0
+                // reads it, FUN_1403d4cc0 counts it down). [U] Another
+                // class's +0xd70 is not this; only Sora's is kept.
+                "obj_star" => {
+                    game.sora.vitals.invulnerable = f32::from_bits(words[1]).max(0.);
+                }
+                _ => {}
+            }
+            let on = format!("{on:?}");
+            game.event(serde_json::json!({"event":"boss_presentation","tick":tick,
+                "name":name,"object":object,"target":on,"word":words[0]}));
+        }
+    }
+}
+
 /// Each script actor's requests of this tick, in the order the engine
 /// carries them out after the objects: Sora's captures and queued motions,
 /// then the presentation calls (`camera_watch` is camera mode 3,
@@ -657,12 +823,15 @@ fn lead_partner(
 /// FUN_14041de70) the same with white 0).
 pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
     super::object_deck::keep(game, |id| {
-        actors
-            .iter()
-            .any(|a| a.id == id && a.battle.as_ref().is_some_and(|b| b.error.is_none()))
+        actors.iter().any(|a| {
+            a.id == id
+                && (a.battle.as_ref().is_some_and(|b| b.error.is_none())
+                    || super::shared_enemies::is_drawn(a))
+        })
     });
     // The scripts' move requests on Sora this tick (`obj_move_request`).
-    let mut requested = [0f32; 3];
+    // (Those another player's game asked of him are among them.)
+    let mut requested = shared_commands::take_move();
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
             continue;
@@ -704,39 +873,24 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let made_captures = a.take_made_captures();
         let pushed = std::mem::take(&mut a.sora_pushed);
         let presentations = std::mem::take(&mut a.presentations);
-        match a.command_image.take() {
-            Some(true) => game.menu_object_skin = Some(object),
-            Some(false) if game.menu_object_skin == Some(object) => {
-                game.menu_object_skin = None;
-            }
-            _ => {}
-        }
-        if let Some(mode) = a.special_command.take() {
-            super::object_deck::set(game, actor.id, object, mode);
-        }
+        // What it asks of Sora, in the order it is carried out.
+        let mut asks = Vec::new();
+        asks.extend(a.command_image.take().map(Ask::Image));
+        asks.extend(a.special_command.take().map(Ask::Deck));
         let hp = std::mem::take(&mut a.sora_hp);
         game.treasure.jigsaw_got.append(&mut a.jigsaw);
         for name in std::mem::take(&mut a.menu_switches) {
-            game.reaction.switch_menu(name);
-            let (tick, off) = (game.tick, game.reaction.input_off);
-            game.event(serde_json::json!({"event":"command_input","tick":tick,
-                "call":name,"input_off":off,"layers_off":game.reaction.layers_off}));
+            let n = shared_commands::MENU.iter().position(|m| *m == name);
+            asks.extend(n.map(|n| Ask::Menu(n as u8)));
         }
-        for (lock, group) in std::mem::take(&mut a.command_groups) {
-            game.reaction.lock_group(lock, group);
-            let (tick, mask) = (game.tick, game.reaction.group_lock);
-            game.event(serde_json::json!({"event":"command_group","tick":tick,
-                "lock":lock,"group":group,"mask":mask}));
-        }
+        let groups = std::mem::take(&mut a.command_groups);
+        asks.extend(groups.into_iter().map(|(lock, g)| Ask::Group(lock, g)));
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
         let steer = a.sora_steer.take();
         if let Some((direction, speed)) = a.sora_request.take() {
-            // FUN_1403b89a0: heading × speed × the frame time (1 at 60 fps).
-            for k in 0..3 {
-                requested[k] += direction[k] * speed;
-            }
+            asks.push(Ask::Move(direction.map(|d| d * speed)));
         }
         let placed = a.sora_placed.take();
         let members_placed = std::mem::take(&mut a.members_placed);
@@ -767,43 +921,39 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         let starts = std::mem::take(&mut a.sora_motion_starts);
-        // `obj_idle` on Sora: FUN_1403a7330 clears the held command
-        // (+0xdd8), so the shape's command is offered again (BB08's push).
         if std::mem::take(&mut a.sora_idle) {
-            game.reaction.hold = None;
+            asks.push(Ask::LetGo);
         }
         // FUN_1403aabe0's signals go to the mission's trigger 10.
-        game.world_signals.mission_signals.append(&mut a.signals);
-        if !captures.is_empty() || !made_captures.is_empty() {
-            // The partner (+0x2b0) the search offers range 25's command for
-            // is the object holding Sora's capture: FUN_1403c6cc0 →
-            // FUN_1403c65e0 writes it from the captor. Its trigger 11 takes
-            // the command (M_EX770's handles 27 and 28).
-            game.reaction.captor = Some(actor.id as u32);
+        for &(code, arg) in &a.signals {
+            super::shared_enemies::note_signal(game.tick, code, arg);
         }
+        game.world_signals.mission_signals.append(&mut a.signals);
         // A made object's capture plays a slot of its own set (FUN_1403c65e0
         // reads the captor's).
-        for (entry, slot, blend) in made_captures {
-            play_on_sora(game, entry, &[(slot, blend)], &[]);
+        asks.extend(
+            made_captures
+                .into_iter()
+                .map(|(entry, slot, blend)| Ask::Capture {
+                    object: entry,
+                    slots: vec![(slot, blend)],
+                    then: Vec::new(),
+                }),
+        );
+        if !captures.is_empty() || !pushed.is_empty() {
+            let own = |(m, blend): (usize, f32)| Some((u16::try_from(m).ok()?, blend));
+            asks.push(Ask::Capture {
+                object,
+                slots: captures,
+                then: pushed.into_iter().filter_map(own).collect(),
+            });
         }
-        play_on_sora(game, object, &captures, &pushed);
-        // `sysobj_motion_start` on Sora (1:11): his own set's slot
-        // (FUN_1403c8cd0 takes it from Sora's sets and clears the captor's),
-        // which ends a captured motion; BB08's servant lets go of a push
-        // (capture 253, looping) with motion 0.
-        for (slot, blend) in starts {
-            let played = u16::try_from(slot)
-                .is_ok_and(|m| game.sora.player.capture_motion(m, blend, &game.clips));
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_sora_motion","tick":tick,
-                "object":object,"slot":slot,"blend":blend,"played":played}));
-        }
-        // `obj_set_dir` / `obj_reset_pos` on Sora (FUN_1403b6420,
-        // FUN_1403b6100): he faces and stands where the script says, as a
-        // capture after them expects (its root motion starts there).
-        if let Some(yaw) = faced {
-            game.sora.player.yaw = yaw;
-        }
+        asks.extend(
+            starts
+                .into_iter()
+                .map(|(slot, blend)| Ask::Motion(u16::try_from(slot).unwrap_or(u16::MAX), blend)),
+        );
+        asks.extend(faced.map(Ask::Face));
         lead_partner(game, actor.id, object, held);
         // `obj_set_pos` on a member's stand-in: the member stands there.
         for (n, p) in members_placed {
@@ -834,99 +984,45 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                     "object":object,"member":n,"slot":slot,"played":played}));
             }
         }
-        if let Some(p) = placed {
-            game.sora.player.position = p;
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_sora_placed","tick":tick,
-                "object":object,"position":p,"yaw":faced}));
-        }
+        asks.extend(placed.map(Ask::Place));
         // After the capture, which starts on the ground: the jump puts him in
         // the air under it.
-        for (direction, height, speed) in jumps {
-            game.sora.player.script_jump(direction, height, speed);
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_sora_jump","tick":tick,
-                "direction":direction,"height":height,"speed":speed}));
-        }
-        // `obj_set_movement` on Sora while a script's jump carries him: the
-        // flight takes the heading and speed (F_TT110's RcJumpOn homes on
-        // the animal).
-        if let Some((direction, speed)) = steer
-            && game.sora.player.steer_script_jump(direction, speed)
-        {
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_sora_steer","tick":tick,
-                "direction":direction,"speed":speed}));
-        }
-        // `obj_sysjump` on Sora (1:128 -> his action's jump slot): a fall
-        // from where he is that starts going up (M_EX770's Snag: 10).
-        for up in sysjumps {
-            game.sora.player.script_fall(up);
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_sora_sysjump","tick":tick,"up":up}));
-        }
-        for delta in hp {
-            sora_hp_change(game, delta);
-        }
-        // `obj_fly_to_jump` on Sora (FUN_1403b8150): he leaves the held
-        // flight into a fall from where he is (the flight's velocity is
-        // zero), with the fall / land motions the thread set. His own fall
-        // and land are motions 4 and 5; other pairs are not his.
-        for (fall, land) in falls {
-            let tick = game.tick;
-            let played = (fall, land) == (4, 5) && {
-                let Game { sora, clips, .. } = game;
-                sora.player.play_motion(4, 0., clips)
-            };
-            if played {
-                game.hit_state.action_started = tick;
-            }
-            // A land motion from this captor's set (sora_capture.rs).
-            super::sora_capture::set_land(object, land);
-            game.event(serde_json::json!({"event":"boss_sora_fall","tick":tick,
-                "fall":fall,"land":land,"played":played}));
-        }
-        for f in mpdrive {
-            // FUN_1403d4a20: `f` times Sora's PRTY +0x1c.
-            game.sora
-                .player
-                .mp
-                .start_charge(f * player::magic::CHARGE_LENGTH);
-            let tick = game.tick;
-            game.event(serde_json::json!({"event":"boss_mpdrive","tick":tick,"factor":f}));
-        }
+        asks.extend(jumps.into_iter().map(|(d, h, s)| Ask::Jump(d, h, s)));
+        asks.extend(steer.map(|(d, s)| Ask::Steer(d, s)));
+        asks.extend(sysjumps.into_iter().map(Ask::Rise));
+        asks.extend(hp.into_iter().map(Ask::Hp));
+        asks.extend(falls.into_iter().map(|(fall, land)| Ask::Fall(fall, land)));
+        asks.extend(mpdrive.into_iter().map(Ask::Charge));
+        let mut room = Vec::new();
         for (name, target, words) in presentations {
-            let tick = game.tick;
+            let on = match target {
+                Some(enemy::world::PLAYER_OBJECT) => On::Sora,
+                Some(_) => On::Object,
+                None => On::None,
+            };
+            match shared_commands::SHOW.iter().position(|n| *n == name) {
+                Some(n) if name != "obj_star" || on == On::Sora => {
+                    asks.push(Ask::Show(n as u8, on, [words[0], words[1]]));
+                }
+                _ => room.push((name, target, words)),
+            }
+        }
+        // [Rewrite design] An actor after another player asks it of him: his
+        // own game does it (`shared_commands`).
+        let (id, after, tick) = (actor.id, actor.chase_slot, game.tick);
+        if asks.iter().any(|a| matches!(a, Ask::Capture { .. }))
+            && (after.is_some() || super::other_players::here(game))
+        {
+            shared_commands::pin(actor, after, tick);
+        }
+        for ask in asks {
+            match after {
+                Some(seat) => shared_commands::send(tick, seat, (id, object), ask),
+                None => answer(game, id, object, ask, &mut requested),
+            }
+        }
+        for (name, target, words) in room {
             match name {
-                "camera_watch" => {
-                    game.target_state.camera_watch = match target {
-                        Some(enemy::world::PLAYER_OBJECT) => Some(Watch::Sora),
-                        Some(_) => Some(Watch::Actor(actor.id)),
-                        None => None,
-                    };
-                }
-                "func_screen_whiteout" => {
-                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_state
-                        .screen_fade
-                        .fade_out(n.max(0) as u32, true);
-                }
-                "func_screen_whitein" => {
-                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_state.screen_fade.fade_in(n.max(0) as u32, true);
-                }
-                "screen_fadeout" => {
-                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_state
-                        .screen_fade
-                        .fade_out(n.max(0) as u32, false);
-                }
-                "screen_fadein" => {
-                    let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                    game.screen_state
-                        .screen_fade
-                        .fade_in(n.max(0) as u32, false);
-                }
                 // 1:32 / 1:33: a message balloon by its handle
                 // (field_tutorial.rs draws it).
                 "message_open" => {
@@ -935,13 +1031,6 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                     game.world_signals.balloon_states.push((words[2], 0));
                 }
                 "message_close" => game.world_signals.balloons.push((words[0], None)),
-                // 1:91 FUN_14042f9c0 -> FUN_1403d7e40: the object's +0xd70,
-                // which on Sora is his invulnerability frames (FUN_1403d65a0
-                // reads it, FUN_1403d4cc0 counts it down). [U] Another
-                // class's +0xd70 is not this; only Sora's is kept.
-                // 1:193 FUN_140430b40 -> FUN_140165bc0: the main camera's
-                // +0x40, its warp on the next update.
-                "camera_warp" => game.screen_state.camera_warp = true,
                 // 10:14 FUN_1401b8070 on a party member (its stand-in, word
                 // 4 its list entry + 1; an object that is no stand-in is
                 // taken as the first): mode 1 holds its battle target at a
@@ -978,9 +1067,6 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                     .world_signals
                     .warp_calls
                     .push(super::room_state::WarpCall::Force(words[4] as usize - 1)),
-                "obj_star" if target == Some(enemy::world::PLAYER_OBJECT) => {
-                    game.sora.vitals.invulnerable = f32::from_bits(words[1]).max(0.);
-                }
                 _ => {}
             }
             game.event(serde_json::json!({"event":"boss_presentation","tick":tick,
@@ -1241,12 +1327,12 @@ pub fn watch_anchor(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Optio
             Some([p[0], p[1] + SORA_OBJ[2], p[2]])
         }
         Watch::Actor(id) => {
-            let battle = gallery
-                .actors
-                .iter()
-                .find(|a| a.id == id)?
-                .battle
-                .as_ref()?;
+            let actor = gallery.actors.iter().find(|a| a.id == id)?;
+            // (Another player's game runs it: the shape he may lock onto.)
+            if let (None, Some(lock)) = (&actor.battle, &actor.drawn_lock) {
+                return Some(lock.shapes.first()?.1.centre);
+            }
+            let battle = actor.battle.as_ref()?;
             let shape = battle
                 .pose
                 .camera

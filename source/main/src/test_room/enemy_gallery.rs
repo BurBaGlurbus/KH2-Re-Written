@@ -109,6 +109,9 @@ pub struct GalleryActor {
     /// goes after in place of this game's Sora; None: this game's Sora, as
     /// the game does. Only the party host's game sets it.
     pub chase_slot: Option<u8>,
+    /// [Rewrite design] It is that player's (None: this game's Sora's) until
+    /// this tick: he took a command of its (`shared_commands`).
+    pub pin: Option<(Option<u8>, u64)>,
     /// [Rewrite design] A party guest's drawn copy of one of the host's
     /// enemies: the shapes the host's game lets a Sora lock onto and its
     /// HP, from the host's newest message (`shared_enemies::follow`).
@@ -123,6 +126,9 @@ pub struct GalleryActor {
     pub spawn_carried: super::enemy_script::Carried,
     /// [Rewrite debug] The debug menu's spawn options (its fight takes them).
     pub rules: SpawnRules,
+    /// Another player's game ran it until now (its fight's first tick takes
+    /// it, `enemy_battle::tick`).
+    pub resume: Option<Resume>,
 }
 
 /// A motion's playable range, in source key frames.
@@ -142,6 +148,15 @@ impl GalleryActor {
     /// The loaded motion's playable range, if a motion is loaded.
     pub fn timeline(&self) -> Option<Timeline> {
         self.timeline
+    }
+
+    /// The bones as shown (a copy drawn for another player's game, whose
+    /// place carries its root), for its collision meshes.
+    pub fn drawn_bones(&self) -> super::enemy_combat::ActorBones {
+        super::enemy_combat::ActorBones {
+            matrices: Arc::new(self.matrices.clone()),
+            removed_root: Vec3::ZERO,
+        }
     }
 
     pub fn battle_pose(
@@ -333,6 +348,15 @@ impl Timeline {
     }
 }
 
+/// [Rewrite design] An enemy another player's game ran goes on in this one
+/// (`shared_left`): it is made at its spawn record's place, its home to its
+/// script, and then stands where it stood with the HP it had.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Resume {
+    pub home: (Vec3, f32),
+    pub from: super::shared_left::Standing,
+}
+
 enum Request {
     Battle {
         actor: u64,
@@ -350,6 +374,8 @@ enum Request {
         /// switched on as soon as it stands, with these options.
         fight: bool,
         rules: SpawnRules,
+        /// It goes on as it stood in another player's game.
+        resume: Option<Resume>,
     },
     Motion {
         actor: u64,
@@ -461,6 +487,26 @@ impl EnemyGallery {
         }
     }
 
+    /// `queue_spawn_with` for one that goes on as it stood in another
+    /// player's game.
+    pub fn queue_resume(
+        &mut self,
+        entry: usize,
+        from: super::shared_left::Standing,
+        home: (Vec3, f32),
+        args: [i32; 2],
+        carried: super::enemy_script::Carried,
+    ) {
+        let at = Vec3::from_array(from.at);
+        let before = self.pending.len();
+        self.queue_spawn_with(entry, at, from.yaw, from.serial, args, carried);
+        if self.pending.len() > before
+            && let Some(Request::Summon { resume, .. }) = self.pending.last_mut()
+        {
+            *resume = Some(Resume { home, from });
+        }
+    }
+
     /// `queue_spawn` with the spawn record's arguments 1 and 2.
     pub fn queue_spawn_with(
         &mut self,
@@ -484,6 +530,7 @@ impl EnemyGallery {
                 made: None,
                 fight: false,
                 rules: SpawnRules::default(),
+                resume: None,
             });
         } else {
             self.status = "Inspection placement must be finite".into();
@@ -512,6 +559,7 @@ impl EnemyGallery {
                 made: None,
                 fight,
                 rules,
+                resume: None,
             });
         }
     }
@@ -999,8 +1047,8 @@ pub fn service(params: ServiceParams) {
                     &gallery.source,
                     &gallery.catalog.entries[actor.entry],
                     &actor.kind,
-                    actor.position,
-                    actor.yaw,
+                    actor.resume.map_or(actor.position, |r| r.home.0),
+                    actor.resume.map_or(actor.yaw, |r| r.home.1),
                     rt.battle_level,
                     rt.difficulty,
                     super::enemy_battle::Spawned {
@@ -1045,6 +1093,7 @@ pub fn service(params: ServiceParams) {
                 made,
                 fight,
                 rules,
+                resume,
             } => summon(
                 &mut commands,
                 &mut gallery,
@@ -1064,6 +1113,7 @@ pub fn service(params: ServiceParams) {
                     a.made = made;
                     a.script_made = made.is_some();
                     a.rules = rules;
+                    a.resume = resume;
                     if made.is_some() || fight {
                         let actor = a.id;
                         gallery.pending.push(Request::Battle { actor });
@@ -1257,6 +1307,7 @@ fn summon(
         shown_serial: None,
         spawn_serial: 0,
         chase_slot: None,
+        pin: None,
         drawn_lock: None,
         drawn_fight: None,
         spawn_args: [0; 2],
@@ -1265,6 +1316,7 @@ fn summon(
         made_shown: (1., false),
         script_made: false,
         rules: SpawnRules::default(),
+        resume: None,
     });
     gallery.selected = Some(id);
     gallery.status = format!("Summoned inspection actor {id}; select a source motion slot");
@@ -1683,6 +1735,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
                 made: Some(link),
                 fight: false,
                 rules: SpawnRules::default(),
+                resume: None,
             });
         }
     }

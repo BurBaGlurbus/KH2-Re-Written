@@ -1472,6 +1472,7 @@ fn actor_takes_hit(
                 super::shared_enemies::Struck {
                     serial: 0,
                     by: None,
+                    blow: 0,
                     id: actor.id as u32,
                     contact: (place.contact() - actor.position).to_array(),
                     direction: direction.to_array(),
@@ -1609,8 +1610,9 @@ fn actor_takes_blow(
             revenge: row.revenge,
             tr_reaction: row.tr_reaction,
             pool: blow.parts,
-            by_leader: false,
-            by_party: true,
+            // His own Sora leads there, as in a game of one.
+            by_leader: !blow.member,
+            by_party: blow.member,
         },
     );
     crate::mods::code::note_hit(crate::mods::code::HitNote {
@@ -1624,6 +1626,7 @@ fn actor_takes_blow(
         let struck = super::shared_enemies::Struck {
             serial: 0,
             by: Some(slot),
+            blow: blow.serial,
             id: actor.id as u32,
             contact: blow.contact,
             direction: blow.direction,
@@ -1841,7 +1844,7 @@ fn drawn_takes_hit(
         return;
     }
     let holds = combat::reaction_class(rows[row].reaction) == 5;
-    super::shared_fight::note_blow(super::shared_fight::Blow {
+    let blow = super::shared_fight::note_blow(super::shared_fight::Blow {
         serial: 0,
         actor: fight.host,
         atkp: v.atkp,
@@ -1849,6 +1852,7 @@ fn drawn_takes_hit(
         row: row as u8,
         high: target.high,
         parts: target.parts,
+        member: v.member.is_some(),
         container: match container_of(v, &rows[row]) {
             HitContainer::Second => 1,
             HitContainer::Own => 2,
@@ -1870,6 +1874,20 @@ fn drawn_takes_hit(
     if gate.ignores || gate.invulnerable {
         return;
     }
+    takes_at_once(
+        cx,
+        (id, at, yaw),
+        fight,
+        &super::shared_taking::Struck {
+            attack: &params_of(&rows[row]),
+            attacker: &v.stats.unwrap_or(cx.vitals.attacker),
+            direction: direction.to_array(),
+            high: target.high,
+            pool: target.parts,
+            member: v.member.is_some(),
+        },
+        (blow, contact),
+    );
     if let Some(member) = v.member {
         cx.party_struck.push((member, v.key));
     } else if v.key & party_room::SCENE_VOLUME == party_room::SCENE_VOLUME {
@@ -1885,6 +1903,59 @@ fn drawn_takes_hit(
         m.feedback.hit.push(key);
         m.struck.push((key, id + 1));
     }
+}
+
+/// [Rewrite design] What `blow` does to a drawn enemy as far as this game can
+/// tell (`shared_taking`): its number, HP and motion do not wait for the
+/// host's word.
+fn takes_at_once(
+    cx: &mut Hits<'_>,
+    (id, at, yaw): (u64, Vec3, f32),
+    fight: &mut super::shared_fight::DrawnFight,
+    k: &super::shared_taking::Struck,
+    (blow, contact): (u32, Vec3),
+) {
+    let Some(taking) = fight.taking else {
+        return;
+    };
+    let (difficulty, scale) = fight.scale;
+    let hp = fight.hp_left();
+    let damage = taking.damage(k, (hp, fight.hp.1), difficulty, scale);
+    fight.unanswered.push(super::shared_fight::Unanswered {
+        blow,
+        tick: cx.tick,
+        damage,
+        pool: k.pool,
+    });
+    overlay::note_damage(contact, damage, false);
+    crate::mods::code::note_hit(crate::mods::code::HitNote {
+        damage,
+        target: id as u32 as i32,
+        attacker: code_mods::frame::event::who::SORA,
+        at: contact.to_array(),
+        guarded: false,
+    });
+    let motion = taking.motion(k, at.to_array(), yaw, cx.sora_at.to_array());
+    let choice = motion.and_then(|m| {
+        let row = |slot: usize| fight.motions.iter().position(|&s| s == Some(slot));
+        m.slots.iter().find_map(|&s| row(s))
+    });
+    if let (Some(m), Some(choice)) = (motion, choice.and_then(|c| u16::try_from(c).ok())) {
+        fight.flinch = Some(super::shared_fight::Flinch {
+            blow,
+            tick: cx.tick,
+            choice,
+            yaw: m.yaw,
+            at: 0.,
+            answered: None,
+            joined: false,
+        });
+    }
+    event(
+        cx.log,
+        serde_json::json!({"event":"drawn_takes","tick":cx.tick,"actor":id,"blow":blow,
+            "damage":damage,"hp":fight.hp_left(),"motion":motion.map(|m| m.slots[0]),"choice":choice}),
+    );
 }
 
 /// Objects the actor's script made with HIT spheres (Shadow Flare's

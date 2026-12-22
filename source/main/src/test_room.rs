@@ -53,9 +53,12 @@ pub(crate) fn mod_players_formats() -> (u8, u8, u8) {
 mod mod_travel;
 mod other_players;
 pub mod party_bodies;
+mod shared_commands;
 mod shared_enemies;
 mod shared_fight;
+mod shared_left;
 mod shared_rewards;
+mod shared_taking;
 pub use other_players::canvas_point;
 pub mod nav_map;
 pub mod nm_gun;

@@ -22,6 +22,8 @@
 use super::duel_hits::{Reader, Writer, get_stats, put_stats};
 use super::enemy_battle::HitGate;
 use super::enemy_combat::WorldShape;
+use super::shared_commands::{self, Press};
+use super::shared_taking::Taking;
 use bevy::math::Vec3;
 use player::combat::{self, StrikeFrom};
 use player::magic;
@@ -43,11 +45,17 @@ const MAX_AIMED: usize = 64;
 const MAX_BLOWS: usize = 12;
 const MAX_REPORTS: usize = 6;
 const MAX_HOLDS: usize = 2;
+const MAX_PRESSES: usize = 4;
 const SENDS: u8 = 12;
-/// The most bytes of [`outgoing`]: whose enemies it is about, a blow's 106, a report's 37 and a held
-/// spell's 16 each.
+/// The most bytes of [`outgoing`]: whose enemies it is about, a blow's 106, a
+/// report's 37, a held spell's 16 and a command's each.
 #[cfg(test)]
-pub const MAX_OUT: usize = 4 + 3 + MAX_BLOWS * 106 + MAX_REPORTS * 37 + MAX_HOLDS * 16;
+pub const MAX_OUT: usize = 4
+    + 4
+    + MAX_BLOWS * 106
+    + MAX_REPORTS * 37
+    + MAX_HOLDS * 16
+    + MAX_PRESSES * shared_commands::PRESS;
 /// Serials remembered, so what is said again is taken once.
 const TAKEN_KEPT: usize = 256;
 /// Blows and reports waiting for the host's room to tick, at most.
@@ -148,6 +156,8 @@ pub struct Blow {
     /// The struck shape is a high one, and the HP pool it names.
     pub high: bool,
     pub parts: u8,
+    /// A party member of his struck it, not his Sora.
+    pub member: bool,
     /// The striker's container (`Struck::container`).
     pub container: u8,
     pub direction: [f32; 3],
@@ -174,9 +184,123 @@ pub struct DrawnFight {
     pub gate: HitGate,
     pub record: combat::HitRecord,
     pub previous: HashMap<(u64, usize), Vec3>,
+    /// How it takes a blow (None: only the host's game can tell), its HP and
+    /// most HP in the host's newest message, and his game's difficulty and
+    /// battle scale.
+    pub taking: Option<Taking>,
+    pub hp: (i32, i32),
+    pub scale: (combat::Difficulty, i32),
+    /// This game's blows the host has not answered yet.
+    pub unanswered: Vec<Unanswered>,
+    /// The motion it takes the last of them with here.
+    pub flinch: Option<Flinch>,
+    /// The motion slot of each row of its motion list that can be shown.
+    pub motions: Vec<Option<usize>>,
+    /// The commands it offers this Sora.
+    pub reactions: shared_commands::Drawn,
+}
+
+/// A blow of this game's on a drawn enemy that the host's game has yet to
+/// say of: its serial, when it landed and the damage shown for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unanswered {
+    pub blow: u32,
+    pub tick: u64,
+    pub damage: i32,
+    pub pool: u8,
+}
+
+/// A drawn enemy takes a blow in this motion, begun as it landed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flinch {
+    pub blow: u32,
+    pub tick: u64,
+    /// The motion list row and where it turned to.
+    pub choice: u16,
+    pub yaw: f32,
+    /// Ticks into it.
+    pub at: f32,
+    /// When the host's game answered the blow, and whether it was seen in
+    /// this motion since.
+    pub answered: Option<u64>,
+    pub joined: bool,
+}
+
+/// Ticks a blow may stay unanswered (the host's enemy may be gone or out of
+/// reach by the time it is there).
+const ANSWER_WAIT: u64 = 60;
+/// Ticks after the answer for the host's enemy to be in the motion.
+const JOIN_WAIT: u64 = 4;
+/// The pace of a motion that waits for the host's, which began later.
+const WAIT_PACE: f32 = 0.8;
+
+impl Flinch {
+    /// A tick on, with the host's enemy in motion `choice` at source key
+    /// `key`, and a motion of `fps` keys a second from key `start`: the key to
+    /// show, or None when the host's own motion takes over.
+    pub fn step(
+        &mut self,
+        tick: u64,
+        (choice, key): (u16, f32),
+        (start, fps): (f32, f32),
+    ) -> Option<f32> {
+        let same = choice == self.choice;
+        let mut pace = 1.;
+        match self.answered {
+            None if tick > self.tick + ANSWER_WAIT => return None,
+            None => {}
+            Some(_) if same => {
+                self.joined = true;
+                pace = WAIT_PACE;
+            }
+            Some(at) if self.joined || tick > at + JOIN_WAIT => return None,
+            Some(_) => {}
+        }
+        let now = start + self.at * fps / 60.;
+        if self.joined && key >= now {
+            return None;
+        }
+        self.at += pace;
+        Some(now)
+    }
 }
 
 impl DrawnFight {
+    /// The HP it has here: the host's less what this game's unanswered blows
+    /// took.
+    pub fn hp_left(&self) -> i32 {
+        let taken: i32 = self
+            .unanswered
+            .iter()
+            .filter(|u| u.pool == 0)
+            .map(|u| u.damage)
+            .sum();
+        let (hp, max) = self.hp;
+        if max == 0 {
+            return hp;
+        }
+        (hp - taken).clamp(0, max)
+    }
+
+    /// The host's game answered these blows; the ones it did are returned.
+    pub fn answer(&mut self, blows: &[u32], tick: u64) -> Vec<u32> {
+        let mut answered = Vec::new();
+        self.unanswered.retain(|u| {
+            let now = blows.contains(&u.blow);
+            if now {
+                answered.push(u.blow);
+            }
+            !now && tick <= u.tick + ANSWER_WAIT
+        });
+        if let Some(f) = &mut self.flinch
+            && f.answered.is_none()
+            && blows.contains(&f.blow)
+        {
+            f.answered = Some(tick);
+        }
+        answered
+    }
+
     /// `Brain::keeps_battle` for this Sora, of an enemy drawn at `at`.
     pub fn keeps_battle(&self, at: Vec3, sora: [f32; 3], range: f32) -> bool {
         self.battle[0] || self.battle[1] && (at.x - sora[0]).hypot(at.z - sora[2]) < range
@@ -195,6 +319,13 @@ impl Default for DrawnFight {
             gate: HitGate::OPEN,
             record: combat::HitRecord::new(false),
             previous: HashMap::new(),
+            taking: None,
+            hp: (0, 0),
+            scale: (combat::Difficulty::Standard, 1),
+            unanswered: Vec::new(),
+            flinch: None,
+            motions: Vec::new(),
+            reactions: shared_commands::Drawn::default(),
         }
     }
 }
@@ -408,7 +539,7 @@ impl Blow {
         w.u16(self.atkp);
         w.u8(self.sub);
         w.u8(self.row);
-        w.u8(u8::from(self.high) | u8::from(self.hold.is_some()) << 1);
+        w.u8(u8::from(self.high) | u8::from(self.hold.is_some()) << 1 | u8::from(self.member) << 2);
         w.u8(self.parts);
         w.u8(self.container);
         put_v3(w, self.direction);
@@ -430,6 +561,7 @@ impl Blow {
             sub,
             row,
             high: bits & 1 != 0,
+            member: bits & 4 != 0,
             parts: r.u8()?,
             container: Some(r.u8()?).filter(|&c| c <= 2)?,
             direction: r.v3()?,
@@ -517,6 +649,7 @@ struct Heard {
     blows: Vec<(u8, Blow)>,
     reports: Vec<(u8, Report)>,
     holds: Vec<(u8, u32, [f32; 3])>,
+    presses: Vec<(u8, Press)>,
 }
 
 static HEARD: Mutex<Heard> = Mutex::new(Heard {
@@ -524,9 +657,10 @@ static HEARD: Mutex<Heard> = Mutex::new(Heard {
     blows: Vec::new(),
     reports: Vec::new(),
     holds: Vec::new(),
+    presses: Vec::new(),
 });
 
-type Said = (Vec<Blow>, Vec<Report>, Vec<(u32, [f32; 3])>);
+type Said = (Vec<Blow>, Vec<Report>, Vec<(u32, [f32; 3])>, Vec<Press>);
 
 /// (None: not about the enemies of `run`'s game.)
 fn read(b: &[u8], run: u32) -> Option<Said> {
@@ -542,7 +676,9 @@ fn read(b: &[u8], run: u32) -> Option<Said> {
     let holds = (0..n)
         .map(|_| Some((r.u32()?, r.v3()?)))
         .collect::<Option<_>>()?;
-    r.done().then_some((blows, reports, holds))
+    let n = usize::from(r.u8()?);
+    let presses = (0..n).map(|_| Press::get(&mut r)).collect::<Option<_>>()?;
+    r.done().then_some((blows, reports, holds, presses))
 }
 
 /// What another player's state carried after his Sora ([`outgoing`]): taken
@@ -551,7 +687,7 @@ pub fn hear(slot: u8, bytes: &[u8]) {
     if super::shared_enemies::following() {
         return;
     }
-    let (blows, reports, holds) = read(bytes, run()).unwrap_or_default();
+    let (blows, reports, holds, presses) = read(bytes, run()).unwrap_or_default();
     let mut h = lock(&HEARD);
     let h = &mut *h;
     let mut first = |serial: u32| {
@@ -574,6 +710,11 @@ pub fn hear(slot: u8, bytes: &[u8]) {
             h.reports.push((slot, p));
         }
     }
+    for p in presses {
+        if first(p.serial) && h.presses.len() < WAITING {
+            h.presses.push((slot, p));
+        }
+    }
     h.holds.retain(|(s, ..)| *s != slot);
     h.holds
         .extend(holds.into_iter().map(|(k, at)| (slot, k, at)));
@@ -591,6 +732,11 @@ type Taken = (Vec<(u8, Blow)>, Vec<(u8, Report)>);
 pub fn take_heard() -> Taken {
     let mut h = lock(&HEARD);
     (std::mem::take(&mut h.blows), std::mem::take(&mut h.reports))
+}
+
+/// The room takes the commands the other players took of its enemies.
+pub fn take_presses() -> Vec<(u8, Press)> {
+    std::mem::take(&mut lock(&HEARD).presses)
 }
 
 /// The key the host's enemies know a guest's holding spell by.
@@ -691,6 +837,7 @@ struct Out {
     blows: VecDeque<(u8, Blow)>,
     reports: VecDeque<(u8, Report)>,
     holds: Vec<(u32, [f32; 3])>,
+    presses: VecDeque<(u8, Press)>,
 }
 
 impl Out {
@@ -698,19 +845,27 @@ impl Out {
         blows: VecDeque::new(),
         reports: VecDeque::new(),
         holds: Vec::new(),
+        presses: VecDeque::new(),
     };
 }
 
 static OUT: Mutex<Out> = Mutex::new(Out::NONE);
 
-pub fn note_blow(mut b: Blow) {
+pub fn note_blow(mut b: Blow) -> u32 {
     b.serial = next_serial();
     lock(&OUT).blows.push_back((0, b));
+    b.serial
 }
 
 pub fn note_report(mut r: Report) {
     r.serial = next_serial();
     lock(&OUT).reports.push_back((0, r));
+}
+
+/// This Sora took a command of an enemy's another player's game runs.
+pub fn note_press(mut p: Press) {
+    p.serial = next_serial();
+    lock(&OUT).presses.push_back((0, p));
 }
 
 /// This Sora's holding spells this tick.
@@ -762,6 +917,11 @@ fn write(o: &mut Out, run: u32) -> Vec<u8> {
     for &(key, at) in holds {
         w.u32(key);
         put_v3(&mut w, at);
+    }
+    let presses = due(&mut o.presses, MAX_PRESSES, SENDS);
+    w.u8(presses.len() as u8);
+    for p in presses {
+        p.put(&mut w);
     }
     w.into_bytes()
 }
@@ -822,6 +982,7 @@ pub mod tests {
             row: 2,
             high: true,
             parts: 1,
+            member: false,
             container: 1,
             direction: [0.6, 0., -0.8],
             contact: [4., 90., -12.],
@@ -839,6 +1000,16 @@ pub mod tests {
                 },
             },
             hold: Some((77, [5., 6., 7.5])),
+        }
+    }
+
+    fn press(serial: u32) -> Press {
+        Press {
+            serial,
+            actor: 9,
+            command: 40,
+            group: 1,
+            attack: serial.is_multiple_of(2).then_some(700),
         }
     }
 
@@ -910,12 +1081,14 @@ pub mod tests {
         for n in 0..20 {
             o.blows.push_back((0, blow(n)));
             o.reports.push_back((0, reached(100 + n)));
+            o.presses.push_back((0, press(200 + n)));
         }
         o.holds = vec![(1, [0.; 3]), (2, [1.; 3])];
         let first = write(&mut o, 77);
         assert_eq!(first.len(), MAX_OUT);
-        let (blows, reports, holds) = read(&first, 77).unwrap();
+        let (blows, reports, holds, presses) = read(&first, 77).unwrap();
         assert_eq!((blows.len(), reports.len(), holds.len()), (12, 6, 2));
+        assert_eq!(presses, [200, 201, 202, 203].map(press));
         assert_eq!(blows[3], blow(3));
         assert_eq!(reports[0], reached(100));
         assert!(read(&first[..first.len() - 1], 77).is_none());
@@ -972,6 +1145,66 @@ pub mod tests {
         gone(6);
         assert!(!holds().iter().any(|v| v.key == hold_key(6, 8)));
         gone(7);
+    }
+
+    /// A blow worked out here comes off the HP until its game says of it, and
+    /// the motion it is taken with goes on in the host's.
+    #[test]
+    fn a_blow_is_taken_at_once_and_settled_once() {
+        let mut f = DrawnFight {
+            hp: (100, 300),
+            unanswered: vec![
+                Unanswered {
+                    blow: 5,
+                    tick: 10,
+                    damage: 30,
+                    pool: 0,
+                },
+                Unanswered {
+                    blow: 6,
+                    tick: 12,
+                    damage: 90,
+                    pool: 0,
+                },
+            ],
+            flinch: Some(Flinch {
+                blow: 6,
+                tick: 12,
+                choice: 4,
+                yaw: 0.,
+                at: 0.,
+                answered: None,
+                joined: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(f.hp_left(), 0);
+        f.hp.0 = 70;
+        assert_eq!(f.answer(&[5, 99], 15), [5]);
+        assert_eq!(f.hp_left(), 0);
+        f.hp.0 = 71;
+        assert!(f.flinch.is_some_and(|m| m.answered.is_none()));
+        let mut m = f.flinch.unwrap();
+        let clip = (2., 30.);
+        // Unanswered it plays on, whatever the host's is in.
+        assert_eq!(m.step(13, (9, 40.), clip), Some(2.));
+        assert_eq!(m.step(14, (9, 41.), clip), Some(2.5));
+        m.answered = Some(15);
+        // The host's joins it behind: this one waits for it, then lets go.
+        assert_eq!(m.step(16, (4, 0.), clip), Some(3.));
+        assert!(m.step(17, (4, 1.), clip).is_some());
+        assert_eq!(m.step(18, (4, 4.), clip), None);
+        assert_eq!(f.answer(&[6], 18), [6]);
+        assert_eq!(f.hp_left(), 71);
+        // One never answered does not stay off for ever.
+        f.unanswered.push(Unanswered {
+            blow: 7,
+            tick: 20,
+            damage: 5,
+            pool: 0,
+        });
+        assert!(f.answer(&[], 20 + ANSWER_WAIT + 1).is_empty());
+        assert_eq!(f.hp_left(), 71);
     }
 
     /// A guest tests each of an attack's ticks once, and hears of one whose

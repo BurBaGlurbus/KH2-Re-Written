@@ -68,8 +68,18 @@ pub struct AreaEnemies {
     /// this game's own are still to be placed when it runs them itself.
     owed: bool,
     /// It takes the room over from that game this tick or soon: those that
-    /// fell meanwhile, which it does not place.
-    taken_over: Option<Vec<u16>>,
+    /// fell meanwhile, which it does not place, and where the others stand.
+    taken_over: Option<super::shared_left::Left>,
+}
+
+impl AreaEnemies {
+    /// The room's enemies that have fallen in this game and stay so, for the
+    /// game that runs it next (`shared_enemies`).
+    pub fn down(&self) -> Vec<u16> {
+        let mut v: Vec<u16> = self.kept.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
 }
 
 /// Signals the units raise (FUN_1403fed40): one point's enemies are all
@@ -523,6 +533,69 @@ fn place(
     )
 }
 
+/// `place` for one that goes on as it stood in another player's game.
+/// [rewrite design]
+fn resume(
+    gallery: &mut enemy_gallery::EnemyGallery,
+    s: &::area::Spawn,
+    from: &super::shared_left::Standing,
+    own_sephiroth: bool,
+    world: u8,
+) -> Option<serde_json::Value> {
+    let entry = fighter(gallery, s.entity.object, own_sephiroth)?;
+    if gallery.actors.len() >= enemy_gallery::MAX_ACTORS
+        || super::debug_menu::spawns_stopped()
+        || super::shared_enemies::following()
+    {
+        return None;
+    }
+    let [x, y, z] = s.entity.position;
+    let home = (
+        Vec3::new(x, -y, -z),
+        ::area::wrap(std::f32::consts::PI - s.yaw),
+    );
+    let carried = super::enemy_script::Carried {
+        command: s.entity.reaction,
+        ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
+    };
+    let args = [s.entity.arg1 as i32, s.entity.arg2 as i32];
+    gallery.queue_resume(entry, *from, home, args, carried);
+    Some(
+        serde_json::json!({"model":gallery.catalog.entries[entry].model_name,
+        "serial":s.entity.serial,"set":format!("{:x}", s.set),
+        "spawn_type":s.entity.spawn_type,"position":from.at,"hp":from.hp,"max_hp":from.max_hp}),
+    )
+}
+
+/// The group points' enemies (spawn type 2) among `standing`.
+fn grouped<'a>(
+    objects: &[::area::SpawnObject],
+    standing: &'a [super::shared_left::Standing],
+) -> Vec<(::area::Spawn, &'a super::shared_left::Standing)> {
+    let mut out = Vec::new();
+    for (point, o) in objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.point.kind == 2)
+    {
+        for e in o.point.entities.iter().filter(|e| e.spawn_type == 2) {
+            if let Some(from) = standing
+                .iter()
+                .find(|f| (f.serial, f.object) == (e.serial, e.object))
+            {
+                let s = ::area::Spawn {
+                    set: o.set,
+                    point,
+                    entity: e.clone(),
+                    yaw: ::area::wrap(std::f32::consts::PI - e.rotation[1]),
+                };
+                out.push((s, from));
+            }
+        }
+    }
+    out
+}
+
 /// A streaming point (type 9, FUN_1404000a0) Sora stands in: its entities
 /// ahead and near are made, those behind or far are taken away and leave the
 /// made list (FUN_1403ffd90 forgets a living object as it goes), so they can
@@ -718,11 +791,12 @@ pub fn tick(
     } else if std::mem::take(&mut state.owed) {
         // The player whose game ran them is gone from the room: this game
         // runs it from here, with those that still stood. [rewrite design]
-        let mut fallen = super::shared_enemies::take_fallen(here);
-        fallen.retain(|&s| stays_down(&area.current.state.objects, s));
-        fallen.extend(state.kept.iter().copied());
-        let left_out = fallen.len();
-        state.taken_over = Some(fallen);
+        let mut left = super::shared_left::take(here);
+        left.fallen
+            .retain(|&s| stays_down(&area.current.state.objects, s));
+        left.fallen.extend(state.kept.iter().copied());
+        let (left_out, standing) = (left.fallen.len(), left.standing.len());
+        state.taken_over = Some(left);
         state.placed = None;
         for o in area.current.state.objects.iter_mut() {
             if matches!(o.point.kind, 2 | 9) {
@@ -730,7 +804,7 @@ pub fn tick(
             }
         }
         game.event(serde_json::json!({"event":"area_enemies_own","tick":tick,
-            "world":here.0,"area":here.1,"left_out":left_out}));
+            "world":here.0,"area":here.1,"left_out":left_out,"standing":standing}));
     }
     if state.placed != Some((here.0, here.1, load)) {
         // The gallery clears its actors when it sees the room change
@@ -749,14 +823,17 @@ pub fn tick(
         state.listed.keep_only(|s| kept.contains(&s));
         state.listed.enter(here.1, keep);
         let taken_over = state.taken_over.take();
-        for &s in taken_over.iter().flatten() {
+        for &s in taken_over.iter().flat_map(|l| &l.fallen) {
             state.listed.add(s);
             state.kept.insert(s);
         }
         if taken_over.is_none() {
             // (Of a room left since.)
-            super::shared_enemies::take_fallen(here);
+            super::shared_left::take(here);
         }
+        let standing = taken_over
+            .as_ref()
+            .map_or_else(Vec::new, |l| l.standing.clone());
         state.units = vec![0; area.current.state.objects.len()];
         state.made = vec![0; area.current.state.objects.len()];
         // The scripts reach the units' walk paths through their objects.
@@ -803,8 +880,31 @@ pub fn tick(
         }
         let mut placed = Vec::new();
         for s in &spawns {
-            if let Some(p) = place(&mut gallery, s, None, game.sephiroth, here.0) {
+            let from = standing
+                .iter()
+                .find(|f| (f.serial, f.object) == (s.entity.serial, s.entity.object));
+            let made = match from {
+                Some(from) => resume(&mut gallery, s, from, game.sephiroth, here.0),
+                None => place(&mut gallery, s, None, game.sephiroth, here.0),
+            };
+            if let Some(p) = made {
                 join_unit(&mut state, &area.source, s);
+                placed.push(p);
+            }
+        }
+        // The groups' enemies that still stood in the other player's game
+        // stand here at once, their point on the wave they came with.
+        for (s, from) in grouped(&area.current.state.objects, &standing) {
+            if let Some(p) = resume(&mut gallery, &s, from, game.sephiroth, here.0) {
+                list(
+                    &mut state.listed,
+                    &area.source,
+                    s.entity.object,
+                    s.entity.serial,
+                );
+                join_unit(&mut state, &area.source, &s);
+                let o = &mut area.current.state.objects[s.point];
+                o.wave = o.wave.max(s.entity.required_count);
                 placed.push(p);
             }
         }
@@ -1433,6 +1533,8 @@ pub fn tick(
         );
     }
     for &(code, arg) in &signals {
+        // (The other players' games in the room hear it too.)
+        super::shared_enemies::note_signal(tick, code, arg);
         game.event(
             serde_json::json!({"event":"area_units_signal","tick":tick,"code":code,
             "arg":arg}),

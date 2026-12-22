@@ -88,7 +88,7 @@ impl Sysobj {
 
     /// FUN_1403ba9a0: a jump mode, a range with `+0x18c` bit 5 or 24, or
     /// `+0x120` bit 23.
-    fn damage_in_air(&self) -> bool {
+    pub fn damage_in_air(&self) -> bool {
         self.mode_flags() & 1 != 0
             || self.motion.flags.word & 0x100_0020 != 0
             || self.flags >> 23 & 1 != 0

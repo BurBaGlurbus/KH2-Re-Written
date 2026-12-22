@@ -3790,6 +3790,50 @@ impl ScriptBrain {
     pub fn hit_gate(&self) -> super::enemy_battle::HitGate {
         gate_of(&self.object.sys)
     }
+    /// How it takes a blow now, for the other players' games of a party
+    /// (`shared_taking`; the patterns' rules are `enemy::damage`'s).
+    pub fn taking(&self) -> super::shared_taking::Taking {
+        use super::shared_taking::{Taking, pack, rule};
+        let sys = &self.object.sys;
+        let mask = sys.active_patterns();
+        let bit = |n: u32| mask >> n & 1 != 0;
+        let flying = sys.mode_flags() & 2 != 0 || sys.motion.flags.word & 0x40 != 0;
+        let mut rules = 0;
+        for (on, r) in [
+            (bit(9), rule::SPARED),
+            (bit(10), rule::SPARED_BODY),
+            (bit(11), rule::SPARED_BY_MEMBERS),
+            (sys.sheet == 0, rule::NO_SHEET),
+            (
+                sys.mode_flags() & 0x10 != 0 || sys.damage_in_air(),
+                rule::AIR,
+            ),
+            (bit(15), rule::ONE_BY_MEMBERS),
+            (sys.stop.no_reaction() || sys.cycle.is_some(), rule::STILL),
+        ] {
+            rules |= if on { r } else { 0 };
+        }
+        let small = |v: i32| v.clamp(0, u16::MAX.into()) as u16;
+        Taking {
+            defense: sys.stats.defense.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+            cap: small(sys.stats.cap),
+            min: small(sys.stats.min),
+            floor: small(sys.pool(0).map_or(0, |p| p.min)),
+            weakness: sys.stats.weakness.map(small),
+            rules,
+            classes: pack(|r| {
+                let to = enemy::damage::patn_override(
+                    &self.world.patn,
+                    mask,
+                    r,
+                    false,
+                    sys.airborne,
+                    flying,
+                );
+                combat::reaction_class(to.unwrap_or(r))
+            }),
+        }
+    }
     /// The gate of a made object (`None` when it is gone).
     pub fn made_hit_gate(&self, id: u32) -> Option<super::enemy_battle::HitGate> {
         self.world

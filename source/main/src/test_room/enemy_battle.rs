@@ -1533,12 +1533,17 @@ fn drop_older_player_hooks(actors: &mut [super::enemy_gallery::GalleryActor]) {
         Brain::Script(s) => s.player_hook(),
         _ => None,
     };
-    let newest = actors.iter().rposition(|a| {
-        a.battle
-            .as_ref()
-            .is_some_and(|b| hook(b).is_some() && hook(b) != b.player_hook_seen)
-    });
+    // (Each player of a party holds one of his own: an actor's is on the
+    // Sora it is after.)
+    let fresh: Vec<(Option<u8>, bool)> = actors
+        .iter()
+        .map(|a| {
+            let new = |b: &BattleActor| hook(b).is_some() && hook(b) != b.player_hook_seen;
+            (a.chase_slot, a.battle.as_ref().is_some_and(new))
+        })
+        .collect();
     for (i, a) in actors.iter_mut().enumerate() {
+        let newest = fresh.iter().rposition(|f| *f == (a.chase_slot, true));
         let Some(b) = a.battle.as_mut() else {
             continue;
         };
@@ -1980,15 +1985,22 @@ pub fn tick(
         map.retain_colliders(|owner| {
             // (A code mod's solid boxes are no actor's.)
             super::mod_room::solid_owner(owner)
-                || gallery
-                    .actors
-                    .iter()
-                    .any(|a| a.id == owner && a.battle.as_ref().is_some_and(|b| !b.brain.gone()))
+                || gallery.actors.iter().any(|a| {
+                    a.id == owner
+                        && (a.battle.as_ref().is_some_and(|b| !b.brain.gone())
+                            || super::shared_enemies::is_drawn(a))
+                })
         });
     }
     // [KHC-066] An actor sent after another player runs with his Sora
     // swapped in for this game's: his place, his HP and air, his guard. The
     // others are out of the list for the loop.
+    // (He whose command one is in keeps it, `shared_commands`; the commands
+    // the other players took of them go to their scripts below.)
+    let presses = super::shared_fight::take_presses();
+    let presses =
+        super::shared_commands::take_presses(&mut game, &mut gallery.actors, presses, tick);
+    super::shared_commands::keep_pins(&game, &mut gallery.actors, tick);
     super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
     drop_older_player_hooks(&mut gallery.actors);
     let party_host = !game.versus && !super::shared_enemies::following();
@@ -2140,6 +2152,17 @@ pub fn tick(
                 super::boss::capture_slot(motion).map_or(u32::from(motion), |s| s as u32),
                 game.sora.player.motion_played_out(&game.clips),
             ));
+            // (Another player is in the captured motion he was asked to play
+            // from the tick it was asked, though his game has yet to show it.)
+            if let Some(seat) = swapped.map(|i| rivals[i].slot)
+                && let Some(due) = super::shared_commands::capture_due(
+                    tick,
+                    seat,
+                    super::boss::capture_slot(motion),
+                )
+            {
+                a.facts.player_motion = Some((due as u32, false));
+            }
             // Frame triggers 9..=0xc his motion passed this tick, bits 0..3
             // (Xigbar's Warp Snipe capture sends the shot back on 9;
             // F_TR030's Freeze capture unlocks the Pit Cell on 10).
@@ -2258,6 +2281,10 @@ pub fn tick(
             battle.brain.position(),
             player::debug_config::on(&player::debug_config::ENEMIES_IGNORE),
         );
+        // Trigger 11 for the commands the other players took of it.
+        for (_, p) in presses.iter().filter(|(id, _)| *id == actor.id) {
+            battle.brain.command(p.command, p.group, p.attack);
+        }
         let ticked = battle.tick(&game.world, sora_for_ai, &actor.kind, &mut rng);
         if let Brain::Script(me) = &mut battle.brain {
             groups = me.combo_counter();
@@ -2288,6 +2315,26 @@ pub fn tick(
             )
         {
             battle.assets = assets;
+        }
+        // It went on here from another player's game: from where it stood,
+        // with the HP it had (its script's first tick has bound its sheet).
+        if let Some(r) = actor.resume.take() {
+            battle.brain.mod_place(r.from.at);
+            if let Brain::Script(a) = &mut battle.brain {
+                a.set_yaw(r.from.yaw);
+            }
+            let max = match &battle.brain {
+                Brain::Script(a) => a.pool(0).map_or(0, |p| p.1),
+                _ => battle.assets.stats.max_hp,
+            };
+            if max > 0 {
+                battle.brain.mod_set_hp(r.from.share(max));
+            }
+            let hp = battle.brain.hp();
+            game.event(
+                serde_json::json!({"event":"shared_enemy_resumed","tick":tick,
+                "actor":actor.id,"serial":r.from.serial,"at":r.from.at,"hp":hp,"max_hp":max}),
+            );
         }
         match ticked {
             Ok((choice, key)) => {

@@ -20,6 +20,8 @@ use visual::pause_menu;
 
 /// The room's starting kit, which a rival starts from.
 pub struct RivalKit {
+    /// How many objects' captured motions it holds.
+    pub captures: usize,
     pub params: Params,
     pub clips: Clips,
     pub poses: HashMap<(Action, bool), usize>,
@@ -96,6 +98,9 @@ pub struct Own {
     pub magic: Option<magic_room::MagicRt>,
     pub items: Option<item_room::ItemRt>,
     pub drive: Option<drive_room::DriveRt>,
+    /// How many objects' captured motions his kit holds
+    /// (`boss::captures_registered`).
+    pub captures: usize,
     pub ability_slots: Vec<u16>,
     pub equipment: pause_menu::items::Equipment,
     pub gear: player::equipment_stats::Totals,
@@ -213,6 +218,7 @@ pub fn own_from(game: &Game, kit: &RivalKit, slot: u8) -> Own {
             d.offset_bullet_keys(slot);
             d
         }),
+        captures: kit.captures,
         ability_slots: game.sora_record.ability_slots.clone(),
         equipment: game.sora_record.equipment.clone(),
         gear: game.sora_record.gear,

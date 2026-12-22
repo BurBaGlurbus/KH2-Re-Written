@@ -2057,6 +2057,7 @@ fn prepare_room(
     // The rivals' kit: the room's starting one, shared with the room Sora.
     let base_clip_poses = Arc::new(std::mem::take(&mut loaded.kit.clip_poses));
     let rival_kit = Arc::new(rival::RivalKit {
+        captures: super::boss::captures_registered(),
         params: loaded.params,
         clips: loaded.kit.clips.clone(),
         poses: poses.clone(),
