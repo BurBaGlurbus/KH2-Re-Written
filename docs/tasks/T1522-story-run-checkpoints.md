@@ -56,9 +56,9 @@ Evidence: private run folders `fastD`, `resA`, `fastG`, `resB`, `fastH`, `resC`.
 
 ## Uncertainty
 
-A checkpoint of a run from New Game (the story switched on by the title) was not resumed yet;
-the full run of #221 will show one.
+A checkpoint of the full run was resumed too (T1525). One of a game started by the title's New
+Game row (the story switched on there) was not.
 
 ## Verdict
 
-PASS for a run started at a story step. Next: T1523, then the run from step 971.
+PASS for runs started at a story step. Next: T1523, then the run from step 971.

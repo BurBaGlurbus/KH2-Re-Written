@@ -59,7 +59,7 @@ Logs and saves are private, outside the checkout.
 | The exe's clear routine calls the full setter for both flags | PASS (decompile, private) |
 | The clear save has the last fights' flags clear and the clear mark set | PASS (`sy1`, step 3) |
 | Ending save, title load and the after-game's first steps still pass | PASS (`sy1`) |
-| The last fights are played again from the clear save (steps 1223 to 1239) in an unbroken run | NOT RUN (run `ung19` started on this build) |
+| The last fights are played again from the clear save (steps 1223 to 1239) in an unbroken run | PASS (T1525, runs `pieceA` and `ung20`) |
 | The Theater opens on a clear file (first clear flag) | NOT RUN (the flag is set as before) |
 | Installed game compared | NOT RUN |
 | `rustfmt --check` on the files | PASS |
