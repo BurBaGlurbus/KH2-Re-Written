@@ -781,7 +781,7 @@ struct Hits<'a> {
     action_started: &'a mut u64,
     enemy_incoming_hits: &'a mut u64,
     enemy_outgoing_hits: &'a mut u64,
-    sora_damages: &'a mut Vec<(i32, u8)>,
+    sora_damages: &'a mut Vec<super::enemy_script::SoraDamage>,
     cheats: &'a mut super::debug_menu::Cheats,
     enemy_battle_tour: &'a mut bool,
     /// The carriers of Sora's windows that reached an actor this tick, the
@@ -804,6 +804,8 @@ type Swung = (u8, Vec3, f32, f32, Option<Vec3>);
 /// numbers.
 struct Striker<'a> {
     id: u64,
+    /// Its object in the scripts' list.
+    script: Option<u32>,
     object: u32,
     at: Vec3,
     stats: &'a combat::AttackerStats,
@@ -2451,6 +2453,7 @@ fn attack_contacts(
             }
             let from = Striker {
                 id: actor.id,
+                script: battle.brain.script_object(),
                 object: battle.assets.object_id,
                 at: Vec3::from_array(battle.brain.position()),
                 stats: &battle.assets.attacker,
@@ -2545,6 +2548,7 @@ fn sora_takes_hit(
     }
     let from = Striker {
         id: actor.id,
+        script: battle.brain.script_object(),
         object: battle.assets.object_id,
         at,
         stats: &battle.assets.attacker,
@@ -2667,7 +2671,7 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
         *enemy_incoming_hits += 1;
     }
     if counted && sora_damages.len() < 32 {
-        sora_damages.push((damage, attack.attack_type));
+        sora_damages.push((damage, attack.attack_type, from.script));
     }
     // FUN_140410100: Sora's orbs, when the hit counted.
     if counted && *struggle_prize {
@@ -2824,6 +2828,7 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
                 .iter()
                 .find(|d| d.drawn_fight.as_ref().is_some_and(|f| f.host == a.actor))
                 .map_or(u64::MAX, |d| d.id),
+            script: None,
             object: a.object,
             at,
             stats: &a.attacker,

@@ -1558,6 +1558,8 @@ pub struct World {
     /// Sora's last damage record as the host gives it: amount and the
     /// attack's type (`PLAYER_DAMAGE_RECORD`).
     pub player_damage: (i32, u8),
+    /// Its attacker (the record's +0x10), when it is an object of the list.
+    pub player_damage_attacker: Option<ObjId>,
     /// The object searches scripts made, when `trace` is on.
     pub searches: Vec<SearchRecord>,
     /// The act names scripts started or queued, when tracing.
@@ -1776,6 +1778,7 @@ impl Default for World {
             player_notify: crate::friend::PlayerNotify::default(),
             trace: None,
             player_damage: (0, 0),
+            player_damage_attacker: None,
             searches: Vec::new(),
             act_log: None,
             events: Vec::new(),
@@ -2694,11 +2697,13 @@ impl Ctx<'_> {
             }
             // Sora's damage record as a mission's OBJ_DAMAGE reads it
             // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
-            // attacker. [I] The host keeps no attacker for Sora's hits, so
-            // it reads as no object, which `obj_is_player` (1:309) answers
-            // false as it would for the enemy that struck (TT04_MS107).
+            // attacker, the enemy that struck him (the Land of Dragons'
+            // missions ask its type, 1:213). [I] 0 for one that is not of
+            // the list (another player's hand-over).
             match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
-                0x10 => return Some(0),
+                0x10 => {
+                    return Some(self.world.player_damage_attacker.map_or(0, object_handle));
+                }
                 0x14 => return Some(PLAYER_HANDLE),
                 _ => {}
             }

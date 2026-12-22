@@ -1038,3 +1038,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1523](T1523-story-drive-shorter-waits.md) | Test aid: the story drive waits less after a lock-on and after a defeat that put no one down (#221) | PASS: the same events and story flags |
 | [T1524](T1524-party-each-room.md) | Each room loads its own place's party: the first room's members stood for the whole session since T433, so a New Game kept Sora alone (#221) | PASS at run level (steps 200 to 716); by hand NOT RUN |
 | [T1525](T1525-unbroken-story-run.md) | One unbroken unattended story run, first step to the second ending, in 2 h 25 min (#221) | PASS for the chain; 198 of 220 fights needed the stand-in; by hand NOT RUN |
+| [T1526](T1526-mission-damage-attacker.md) | A mission's script knows who hit Sora: three Land of Dragons missions faulted on every tick after his first hit (#221) | PASS at run level (steps 302 and 310); by hand NOT RUN |

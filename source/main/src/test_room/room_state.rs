@@ -504,9 +504,9 @@ pub struct PartyState {
 pub struct HitState {
     pub hero_hit_tick: Option<u64>,
     pub enemy_incoming_hits: u64,
-    /// Hits Sora took this tick (amount, attack type), for the mission's
-    /// OBJ_DAMAGE; and the hit counts of the fighters it has seen.
-    pub sora_damages: Vec<(i32, u8)>,
+    /// Hits Sora took this tick, for the mission's OBJ_DAMAGE; and the hit
+    /// counts of the fighters it has seen.
+    pub sora_damages: Vec<super::enemy_script::SoraDamage>,
     pub enemy_outgoing_hits: u64,
     /// Hits each victim has taken, for the alternating hit sound.
     pub victim_hits: HashMap<u64, u8>,

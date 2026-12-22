@@ -15,6 +15,10 @@ use std::sync::Arc;
 
 type Vec3 = [f32; 3];
 
+/// A hit Sora took, as a mission's OBJ_DAMAGE is given it: the amount, the
+/// attack's type and the attacker's object in the scripts' list.
+pub type SoraDamage = (i32, u8, Option<u32>);
+
 /// Sora's team number (`sysobj+0x4dc`): attacks with her team in their mask
 /// can hit her.
 pub const SORA_TEAM: u8 = 1;
@@ -1530,11 +1534,12 @@ impl ScriptBrain {
         player: Vec3,
         rng: &mut ScriptRandom,
         (struck, record): (u32, u32),
-        player_damage: Option<(i32, u8)>,
+        player_damage: Option<SoraDamage>,
     ) {
         self.world.rng.0 = rng.0;
-        if let Some(d) = player_damage {
-            self.world.player_damage = d;
+        if let Some((amount, kind, attacker)) = player_damage {
+            self.world.player_damage = (amount, kind);
+            self.world.player_damage_attacker = attacker;
         }
         let env = BrainEnv {
             own_collider: self.collider,

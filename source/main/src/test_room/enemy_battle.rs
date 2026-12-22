@@ -33,6 +33,14 @@ impl Brain {
         }
     }
 
+    /// Its object's id in the scripts' list. The hand-written brains have none.
+    pub fn script_object(&self) -> Option<u32> {
+        match self {
+            Self::Script(a) => Some(a.object_id()),
+            _ => None,
+        }
+    }
+
     /// Moves the object by a push (FUN_14040ad70 adds it to obj+0xa48).
     pub fn nudge(&mut self, d: [f32; 3]) {
         match self {
