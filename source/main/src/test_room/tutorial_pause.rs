@@ -172,7 +172,7 @@ pub fn tick(
     open.ticks += 1;
     // The field stands still; the frame counter goes on, the play clock
     // stays held by the tutorial (DAT_140abb854 bit 3).
-    game.tick += 1;
+    super::other_players::count_held_tick(&mut game);
     game.save.clock_held += 1;
     for n in out.sounds {
         game.event(serde_json::json!({"event":"sound","tick":tick,"id":n,

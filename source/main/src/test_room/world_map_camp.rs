@@ -102,6 +102,7 @@ pub fn load(
         c: CampRes {
             source: camp,
             open: None,
+            underneath: None,
             shop: None,
             world_menu: None,
             shop_art: None,

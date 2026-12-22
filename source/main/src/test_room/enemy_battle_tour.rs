@@ -217,7 +217,7 @@ fn area_track(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, checks: &m
     if tick >= 20 {
         // Sora takes the hits but is topped up before he falls.
         let v = &mut game.sora.vitals;
-        if v.hp * 3 < v.target.max_hp {
+        if v.hp * 3 < v.target.max_hp && !(v.hp == 0 && visual::env::is_set("KH2RW_TOUR_FALL")) {
             v.hp = v.target.max_hp;
         }
     }

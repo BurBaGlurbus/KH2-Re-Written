@@ -2699,7 +2699,8 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
 /// his own guards and hit record, and taken as one of this room's own is
 /// (`attack_contacts`, `sora_takes_hit`). What came of each goes back for its
 /// owner to hear.
-fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor]) {
+/// (`sheltered`: his own summon has the enemies stopped, as in a game alone.)
+fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool) {
     use super::shared_fight::{self, Met, Report};
     let tick = cx.tick;
     let sstm = cx.rt.enemy.sstm;
@@ -2721,7 +2722,7 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor]) {
                 ids
             }
         };
-        if !std::mem::take(&mut heard.fresh) {
+        if !std::mem::take(&mut heard.fresh) || sheltered {
             continue;
         }
         let shapes: Vec<Swung> = if a.direct {
@@ -2838,6 +2839,7 @@ pub fn tick(
     // What the other players' games said of their blows on this game's
     // enemies and of the enemies' on them (`shared_fight`).
     let (blows, reports) = super::shared_fight::take_heard();
+    let sheltered = super::summon::stops_enemies(game);
     let Game {
         sora: Fighter { player, vitals, .. },
         clips,
@@ -3053,6 +3055,18 @@ pub fn tick(
         let Some(battle) = actor.battle.as_mut() else {
             // A party guest's copy of one of the host's enemies.
             if let Some(fight) = actor.drawn_fight.as_mut() {
+                // Where the party's AI and the moves' windows find it.
+                if fight.targetable
+                    && let Some((_, shape)) =
+                        actor.drawn_lock.as_ref().and_then(|l| l.shapes.first())
+                {
+                    cx.gallery_targets.push(party_room::GalleryTarget {
+                        key: actor.id + 1,
+                        position: actor.position,
+                        centre: Vec3::from_array(shape.centre),
+                        radius: 40.,
+                    });
+                }
                 drawn_takes_hit(&mut cx, (actor.id, actor.position, actor.yaw), fight);
             }
             continue;
@@ -3125,7 +3139,7 @@ pub fn tick(
         sora_takes_hit(&mut cx, &mut actor, battle, at, incoming);
     }
     if super::shared_enemies::following() {
-        sora_takes_shared(&mut cx, actors);
+        sora_takes_shared(&mut cx, actors, sheltered);
         // The spells that hold what they hit, for the host's enemies.
         let mut holds = Vec::new();
         for v in cx.volumes {
@@ -3250,6 +3264,17 @@ fn apply_pulls(
     }
     for actor in actors.iter_mut() {
         let id = actor.id;
+        // Another player's game's: where it stands, though that game moves it.
+        if let Some(fight) = actor.drawn_fight.as_ref()
+            && fight.targetable
+        {
+            let p = actor.position.to_array();
+            move_runner.enemies.push((id, p));
+            if last == Some(id) {
+                move_runner.last_hit_at = Some(p);
+            }
+            continue;
+        }
         let Some(battle) = actor
             .battle
             .as_mut()

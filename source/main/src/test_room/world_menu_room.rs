@@ -412,7 +412,7 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     up.frames += 1;
     let sounds = up.screen.frame(&up.menu.layout, pressed, repeat);
     // The field is paused: the screen's frame keeps the clock (as the shop's).
-    game.tick += 1;
+    super::other_players::count_held_tick(game);
     play(audio, game, &sounds);
     // The camp's tick, which runs the curtain, stops here while a screen is up.
     if let (Some(cur), Some(j)) = (c.curtain.as_mut(), c.journal_source.as_ref()) {

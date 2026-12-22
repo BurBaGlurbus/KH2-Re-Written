@@ -7,6 +7,22 @@ use super::{debug_menu, enemy_target, game_over};
 use bevy::prelude::*;
 use visual::{controller, input};
 
+/// The menus over the field that are not the camp's.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Overlays<'w> {
+    tutorial: Option<Res<'w, super::tutorial_pause::TutorialPause>>,
+    mission: Option<Res<'w, super::mission_choice::MissionChoice>>,
+    settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
+impl Overlays<'_> {
+    fn up(&self) -> bool {
+        self.tutorial.as_ref().is_some_and(|p| p.up())
+            || self.mission.as_ref().is_some_and(|p| p.up())
+            || self.settings.as_ref().is_some_and(|g| g.up())
+    }
+}
+
 /// The exe's pad pipeline for the room (bgm-input-01 Part B): PADDATA,
 /// raw word, logical bits through pad mode 1 (field) or 7 (a menu). New
 /// presses queue the field actions: jump 0x100 (back button), decide 0x4,
@@ -24,6 +40,7 @@ pub fn read_pad(
     mut game: ResMut<Game>,
     mut targeting: ResMut<enemy_target::Targeting>,
     hud: Option<Res<Hud>>,
+    overlays: Overlays,
 ) {
     if game.unattended.autoplay.is_some() {
         return;
@@ -56,7 +73,10 @@ pub fn read_pad(
     } else if debug.holds_sora() {
         data = controller::PadData::default();
     }
+    // The field goes on under a menu for another player: this Sora stands.
+    let party = super::other_players::here(&game);
     let menu = camp.is_some_and(|c| c.menu_up())
+        || party && overlays.up()
         || game_over.is_some_and(|g| g.menu_up())
         || game.menu_asks.menu_held
         // A big chest's window takes the press (`camp_tick`).
@@ -66,7 +86,11 @@ pub fn read_pad(
     } else {
         controller::MODE_FIELD
     };
-    game.input_queues.pad_data = data;
+    game.input_queues.pad_data = if menu && party {
+        controller::PadData::default()
+    } else {
+        data
+    };
     game.input_queues
         .pad
         .update_raw(controller::raw(&data), mode, 1.);

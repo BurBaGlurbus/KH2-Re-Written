@@ -1438,6 +1438,7 @@ fn start_camp(
     CampRes {
         source: c,
         open: None,
+        underneath: None,
         shop: None,
         world_menu: None,
         shop_art: None,

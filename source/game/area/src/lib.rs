@@ -669,6 +669,24 @@ impl Area {
         out
     }
 
+    /// The group points (type 2) another player at `position` stands in, as
+    /// [`Area::tick`] finds this one's: they come for him too. [rewrite
+    /// design: the original has one player]
+    pub fn groups_at(&mut self, position: [f32; 3]) -> Vec<usize> {
+        if self.locked {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (index, o) in self.objects.iter_mut().enumerate() {
+            let on = o.flags & 3 == 2 && o.point.kind == 2;
+            if on && o.zones.iter().any(|z| z.contains(position)) {
+                o.triggered = true;
+                out.push(index);
+            }
+        }
+        out
+    }
+
     /// FUN_1403a4f90's pass over the zone-tag points (FUN_1403ff000 type 4)
     /// for one battle object at `position` whose tag (+0xcf4,
     /// `trap_obj_touch_zone`) was `previous`. Each activated, enabled type-4

@@ -216,7 +216,7 @@ pub fn tick(
     open.menu.update_sprites(seq);
     let out = open.menu.frame(seq, pressed, repeat);
     // The field stands still under it.
-    game.tick += 1;
+    super::other_players::count_held_tick(&mut game);
     for n in out.sounds {
         game.sound_requests.sound_queue.push((n, "mission_choice"));
     }

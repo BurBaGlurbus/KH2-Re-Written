@@ -79,6 +79,14 @@ const SNAPS: [u32; 20] = [
     1, 30, 80, 130, 180, 230, 280, 330, 370, 390, 400, 412, 420, 440, 480, 520, 560, 600, 640, 700,
 ];
 
+/// With another player on his feet in the room a fallen Sora has no game
+/// over: he lies there and stands up again after this many ticks of battle,
+/// eight times sooner outside one, with half his HP (a fallen party member's
+/// way, `player::party_hit`, whose 45 to 60 seconds are too long to sit out).
+/// The game over comes when nobody stands. [rewrite design]
+const DOWN_TICKS: u32 = 600;
+const DOWN_QUICK: u32 = 8;
+
 /// Everything read from the install.
 pub struct Source {
     event: Timeline,
@@ -372,6 +380,8 @@ pub struct GameOverRes {
     /// due this tick.
     real: u32,
     snap: Option<usize>,
+    /// How long he has lain there while another player fights on.
+    down: u32,
 }
 
 impl GameOverRes {
@@ -387,6 +397,7 @@ impl GameOverRes {
             tour,
             real: 0,
             snap: None,
+            down: 0,
         }
     }
 
@@ -445,6 +456,45 @@ pub fn setup(
     );
 }
 
+/// Another player stands: this game over goes no further. Before its list it
+/// is taken back (he lies there instead); on the list the other chose
+/// Continue, which brings everybody back.
+fn another_stands(rt: &mut Option<Rt>, game: &mut Game) {
+    match rt.as_mut() {
+        Some(r) if matches!(r.phase, Phase::Event | Phase::Load) => end(rt, game),
+        Some(r) if r.phase == Phase::Screen => r.start_leaving(),
+        _ => {}
+    }
+}
+
+/// A tick of lying there (`DOWN_TICKS`).
+fn lie(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, down: &mut u32) {
+    let tick = game.tick;
+    // The room's own refill (`room_enemy`) waits.
+    game.sora.vitals.ko_ticks = 0;
+    if *down == 0 {
+        game.event(serde_json::json!({"event":"party_down","tick":tick}));
+        // Tinker Bell stands him up at once, as she does before a list.
+        if summon::tink_ready(game)
+            && let Err(e) = summon::start_reraise(game, gallery)
+        {
+            game.event(serde_json::json!({"event":"sora_reraise_failed","error":e}));
+        }
+    }
+    *down += if super::second_deck::battle(game) {
+        1
+    } else {
+        DOWN_QUICK
+    };
+    if *down >= DOWN_TICKS {
+        *down = 0;
+        let v = &mut game.sora.vitals;
+        v.hp = (v.target.max_hp / 2).max(1);
+        let hp = v.hp;
+        game.event(serde_json::json!({"event":"party_up","tick":tick,"hp":hp}));
+    }
+}
+
 /// One fixed tick: starts the game over when Sora falls, runs its phases
 /// and ends it with the reload.
 #[allow(clippy::too_many_arguments)]
@@ -462,6 +512,20 @@ pub fn tick(
         return;
     }
     let res = &mut *res;
+    let party = super::other_players::here(&game);
+    let stands = super::other_players::standing(&game);
+    if stands {
+        another_stands(&mut res.rt, &mut game);
+    }
+    // Healed before the list came (a menu that was open over the fall wrote
+    // its HP back): he is not down any more.
+    if party
+        && game.enemy.is_some()
+        && game.sora.vitals.hp > 0
+        && let Some(Phase::Event | Phase::Load) = res.rt.as_ref().map(|r| r.phase)
+    {
+        end(&mut res.rt, &mut game);
+    }
     // The death event (FUN_1403fc7a0 -> FUN_1403ad2d0, kind 0xf) is the
     // current event while it plays (current_event.rs).
     game.current_event.game_over = res.rt.as_ref().is_some_and(Rt::event_running);
@@ -476,7 +540,14 @@ pub fn tick(
     }
     let res_real = res.real;
     // `KH2RW_TOUR_DEFEAT=<tick>`: Sora falls then, in a tour of another kind.
-    if visual::env::var("KH2RW_TOUR_DEFEAT").is_some_and(|t| t.parse() == Ok(game.tick)) {
+    // `KH2RW_TOUR_FALL=<tick>[,<tick>..]` the same, without the first one's
+    // cheat and its defeat of the enemies (`area_enemies`), and with nobody
+    // topping him up (`enemy_battle_tour`).
+    let now = |name| {
+        visual::env::var(name)
+            .is_some_and(|t| t.split(',').any(|t| t.trim().parse() == Ok(game.tick)))
+    };
+    if now("KH2RW_TOUR_DEFEAT") || now("KH2RW_TOUR_FALL") {
         let Game { sora, clips, .. } = &mut *game;
         sora.vitals.hp = 0;
         sora.player.die(clips);
@@ -495,7 +566,14 @@ pub fn tick(
         // the fall (a form's KO is a different task, FUN_14040caa0).
         let hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
         let in_form = game.drive.as_ref().is_some_and(|d| d.shown != 0);
-        if hp == Some(0) && game.sora.player.dead() && !in_form && game.mission_state.no_gameover {
+        let fallen = hp == Some(0) && game.sora.player.dead() && !in_form;
+        // (In a mission as well: it goes on while another player stands.)
+        if fallen && stands {
+            lie(&mut game, &gallery, &mut res.down);
+            return;
+        }
+        res.down = 0;
+        if fallen && game.mission_state.no_gameover {
             // FUN_140403300: with no game over the fall raises 0x5a (a
             // Coliseum round's mission fails on it).
             if !game.mission_state.no_gameover_raised {
@@ -506,11 +584,13 @@ pub fn tick(
             }
             return;
         }
-        if hp == Some(0) && game.sora.player.dead() && !in_form {
+        if fallen {
             // FUN_1403fc7a0 mode 0: the roll for Mickey (mickey.rs); with it
             // the list is his prompt.
-            let mickey =
-                res.src.mickey.is_some() && super::mickey::roll(&mut game, area.as_deref());
+            // (He comes for one Sora, not for a party's.)
+            let mickey = !party
+                && res.src.mickey.is_some()
+                && super::mickey::roll(&mut game, area.as_deref());
             let mut r = Rt::new((game.sora.player.position, game.sora.player.yaw));
             r.mickey = mickey;
             // FUN_140155800 -> FUN_140155750: the ambient bed fades out over

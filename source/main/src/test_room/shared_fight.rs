@@ -44,10 +44,10 @@ const MAX_BLOWS: usize = 12;
 const MAX_REPORTS: usize = 6;
 const MAX_HOLDS: usize = 2;
 const SENDS: u8 = 12;
-/// The most bytes of [`outgoing`]: a blow's 106, a report's 37 and a held
+/// The most bytes of [`outgoing`]: whose enemies it is about, a blow's 106, a report's 37 and a held
 /// spell's 16 each.
 #[cfg(test)]
-pub const MAX_OUT: usize = 3 + MAX_BLOWS * 106 + MAX_REPORTS * 37 + MAX_HOLDS * 16;
+pub const MAX_OUT: usize = 4 + 3 + MAX_BLOWS * 106 + MAX_REPORTS * 37 + MAX_HOLDS * 16;
 /// Serials remembered, so what is said again is taken once.
 const TAKEN_KEPT: usize = 256;
 /// Blows and reports waiting for the host's room to tick, at most.
@@ -168,9 +168,19 @@ pub struct DrawnFight {
     pub class: u32,
     pub shapes: Vec<WorldShape>,
     pub targetable: bool,
+    /// It holds the battle state from anywhere, or while this Sora is near
+    /// (`Brain::keeps_battle`).
+    pub battle: [bool; 2],
     pub gate: HitGate,
     pub record: combat::HitRecord,
     pub previous: HashMap<(u64, usize), Vec3>,
+}
+
+impl DrawnFight {
+    /// `Brain::keeps_battle` for this Sora, of an enemy drawn at `at`.
+    pub fn keeps_battle(&self, at: Vec3, sora: [f32; 3], range: f32) -> bool {
+        self.battle[0] || self.battle[1] && (at.x - sora[0]).hypot(at.z - sora[2]) < range
+    }
 }
 
 impl Default for DrawnFight {
@@ -181,6 +191,7 @@ impl Default for DrawnFight {
             class: 0,
             shapes: Vec::new(),
             targetable: false,
+            battle: [false; 2],
             gate: HitGate::OPEN,
             record: combat::HitRecord::new(false),
             previous: HashMap::new(),
@@ -437,18 +448,31 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The game whose enemies this one shows (its [`run`]): what this Sora does to
+/// them is for that game alone, also when another takes the room over while
+/// it is on its way.
+static FOLLOWED: AtomicU32 = AtomicU32::new(0);
+
 /// The next serial of a hit, a blow or a report. A game started again counts
 /// from elsewhere, so the other games do not take its first ones for its last
 /// run's.
 pub fn next_serial() -> u32 {
-    static BASE: OnceLock<u32> = OnceLock::new();
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let base = *BASE.get_or_init(|| {
-        std::time::SystemTime::now()
+    run().wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// This run of the game: another number than any other game's of the party,
+/// or this one's before it was started again.
+pub fn run() -> u32 {
+    static RUN: OnceLock<u32> = OnceLock::new();
+    *RUN.get_or_init(|| {
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.as_millis() as u32)
-    });
-    base.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed))
+            .map_or(1, |d| d.as_nanos() as u64);
+        // (Two games on one PC may start in one clock step.)
+        let mixed = (now ^ u64::from(std::process::id()) << 40).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed >> 32) as u32
+    })
 }
 
 // The host's game.
@@ -504,8 +528,12 @@ static HEARD: Mutex<Heard> = Mutex::new(Heard {
 
 type Said = (Vec<Blow>, Vec<Report>, Vec<(u32, [f32; 3])>);
 
-fn read(b: &[u8]) -> Option<Said> {
+/// (None: not about the enemies of `run`'s game.)
+fn read(b: &[u8], run: u32) -> Option<Said> {
     let mut r = Reader::new(b);
+    if r.u32()? != run {
+        return None;
+    }
     let n = usize::from(r.u8()?);
     let blows = (0..n).map(|_| Blow::get(&mut r)).collect::<Option<_>>()?;
     let n = usize::from(r.u8()?);
@@ -523,7 +551,7 @@ pub fn hear(slot: u8, bytes: &[u8]) {
     if super::shared_enemies::following() {
         return;
     }
-    let (blows, reports, holds) = read(bytes).unwrap_or_default();
+    let (blows, reports, holds) = read(bytes, run()).unwrap_or_default();
     let mut h = lock(&HEARD);
     let h = &mut *h;
     let mut first = |serial: u32| {
@@ -650,6 +678,13 @@ pub fn forget() {
     lock(&INCOMING).clear();
 }
 
+/// The enemies shown are the game's of `run` now: nothing said of the last
+/// one's is for it.
+pub fn follow(run: u32) {
+    FOLLOWED.store(run, Ordering::Relaxed);
+    *lock(&OUT) = Out::NONE;
+}
+
 /// This game's blows, reports and holding spells to send: each with the
 /// states it has gone in.
 struct Out {
@@ -706,11 +741,12 @@ pub fn outgoing() -> Vec<u8> {
         *o = Out::NONE;
         return Vec::new();
     }
-    write(&mut o)
+    write(&mut o, FOLLOWED.load(Ordering::Relaxed))
 }
 
-fn write(o: &mut Out) -> Vec<u8> {
+fn write(o: &mut Out, run: u32) -> Vec<u8> {
     let mut w = Writer::default();
+    w.u32(run);
     let blows = due(&mut o.blows, MAX_BLOWS, SENDS);
     w.u8(blows.len() as u8);
     for b in blows {
@@ -876,27 +912,28 @@ pub mod tests {
             o.reports.push_back((0, reached(100 + n)));
         }
         o.holds = vec![(1, [0.; 3]), (2, [1.; 3])];
-        let first = write(&mut o);
+        let first = write(&mut o, 77);
         assert_eq!(first.len(), MAX_OUT);
-        let (blows, reports, holds) = read(&first).unwrap();
+        let (blows, reports, holds) = read(&first, 77).unwrap();
         assert_eq!((blows.len(), reports.len(), holds.len()), (12, 6, 2));
         assert_eq!(blows[3], blow(3));
         assert_eq!(reports[0], reached(100));
-        assert!(read(&first[..first.len() - 1]).is_none());
+        assert!(read(&first[..first.len() - 1], 77).is_none());
+        assert!(read(&first, 78).is_none(), "another game's enemies");
         let mut seen: HashMap<u32, u32> = HashMap::new();
         let mut told = HashMap::new();
         for bytes in std::iter::once(first)
-            .chain(std::iter::repeat_with(|| write(&mut o)))
+            .chain(std::iter::repeat_with(|| write(&mut o, 77)))
             .take(60)
             .enumerate()
             .map(|(state, bytes)| {
-                for b in read(&bytes).unwrap().0 {
+                for b in read(&bytes, 77).unwrap().0 {
                     told.entry(b.serial).or_insert(state);
                 }
                 bytes
             })
         {
-            for b in read(&bytes).unwrap().0 {
+            for b in read(&bytes, 77).unwrap().0 {
                 *seen.entry(b.serial).or_default() += 1;
             }
         }
@@ -912,7 +949,7 @@ pub mod tests {
             ..reached(1)
         };
         o.reports.push_back((0, turned));
-        assert_eq!(read(&write(&mut o)).unwrap().1, vec![turned]);
+        assert_eq!(read(&write(&mut o, 77), 77).unwrap().1, vec![turned]);
     }
 
     /// The host's side: said again, a blow is taken once; another player's
@@ -922,7 +959,9 @@ pub mod tests {
         let mut o = Out::NONE;
         o.blows.push_back((0, blow(5)));
         o.holds = vec![(8, [1., 2., 3.])];
-        let bytes = write(&mut o);
+        hear(9, &write(&mut o, run().wrapping_add(1)));
+        assert!(take_heard().0.is_empty(), "for another game's enemies");
+        let bytes = write(&mut o, run());
         for slot in [6, 6, 7] {
             hear(slot, &bytes);
         }
@@ -969,6 +1008,18 @@ pub mod tests {
         assert_eq!(q.len(), 2);
         hear_into(&mut q, 2, vec![], 12 + ATTACK_KEPT);
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn a_drawn_enemy_holds_the_battle_state_as_its_own_game_s_does() {
+        let mut f = DrawnFight::default();
+        let at = Vec3::new(1000., 50., 0.);
+        assert!(!f.keeps_battle(at, [0.; 3], 1200.));
+        f.battle = [false, true];
+        assert!(f.keeps_battle(at, [0.; 3], 1200.));
+        assert!(!f.keeps_battle(at, [-300., 0., 0.], 1200.));
+        f.battle = [true, true];
+        assert!(f.keeps_battle(at, [-9000., 0., 0.], 1200.));
     }
 
     #[test]

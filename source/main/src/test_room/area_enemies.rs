@@ -64,6 +64,12 @@ pub struct AreaEnemies {
     /// The counted serials whose actor has been made (a queued spawn is not
     /// down before it stood).
     unit_seen: std::collections::HashSet<u16>,
+    /// The room's enemies are another player's game's (`shared_enemies`), so
+    /// this game's own are still to be placed when it runs them itself.
+    owed: bool,
+    /// It takes the room over from that game this tick or soon: those that
+    /// fell meanwhile, which it does not place.
+    taken_over: Option<Vec<u16>>,
 }
 
 /// Signals the units raise (FUN_1403fed40): one point's enemies are all
@@ -252,6 +258,30 @@ impl enemy::env::Env for MapEnv<'_> {
     }
 }
 
+/// A fallen one stays on the room's list (FUN_1403ffd90): its spawn record's
+/// +0x30 (the required count) is below 100.
+fn stays_down(objects: &[::area::SpawnObject], serial: u16) -> bool {
+    objects
+        .iter()
+        .flat_map(|o| o.point.entities.iter())
+        .find(|e| e.serial == serial)
+        .is_none_or(|e| e.required_count < 100)
+}
+
+/// Whose walking into a point's zones called its enemies: this Sora, or
+/// another player's when only he stands in them.
+fn asker(game: &Game, zones: &[::area::zone::Zone]) -> [f32; 3] {
+    let within = |p: [f32; 3]| zones.iter().any(|z| z.contains([p[0], -p[1], -p[2]]));
+    let mine = game.sora.player.position;
+    if within(mine) {
+        return mine;
+    }
+    super::shared_enemies::other_soras(game)
+        .map(|r| r.fighter.player.position)
+        .find(|&p| within(p))
+        .unwrap_or(mine)
+}
+
 /// FUN_1403fe6f0's place for spawn arguments 1 and 2, in the scene: around
 /// Sora (the centre 200 above him, 150 to 450 out; in the air 100 below to
 /// 100 above the ring) or within the record's radius of its own place.
@@ -333,7 +363,8 @@ pub fn spawns_ready(
         gallery
             .actors
             .iter()
-            .filter(|a| a.spawn_serial != 0)
+            // (Another player's game's never fight here.)
+            .filter(|a| a.spawn_serial != 0 && !super::shared_enemies::is_drawn(a))
             .map(|a| a.id),
         &state.enabled,
     )
@@ -677,6 +708,30 @@ pub fn tick(
     }
     let here = (area.current.world, area.current.area);
     let load = area.loads;
+    if super::shared_enemies::following() {
+        if !state.owed {
+            state.owed = true;
+            // Its own enemies went without falling: no unit is cleared.
+            state.unit_of.clear();
+            state.unit_seen.clear();
+        }
+    } else if std::mem::take(&mut state.owed) {
+        // The player whose game ran them is gone from the room: this game
+        // runs it from here, with those that still stood. [rewrite design]
+        let mut fallen = super::shared_enemies::take_fallen(here);
+        fallen.retain(|&s| stays_down(&area.current.state.objects, s));
+        fallen.extend(state.kept.iter().copied());
+        let left_out = fallen.len();
+        state.taken_over = Some(fallen);
+        state.placed = None;
+        for o in area.current.state.objects.iter_mut() {
+            if matches!(o.point.kind, 2 | 9) {
+                (o.wave, o.timer, o.triggered) = (0, 0., false);
+            }
+        }
+        game.event(serde_json::json!({"event":"area_enemies_own","tick":tick,
+            "world":here.0,"area":here.1,"left_out":left_out}));
+    }
     if state.placed != Some((here.0, here.1, load)) {
         // The gallery clears its actors when it sees the room change
         // (`enemy_gallery::service`, which may run after this in the frame):
@@ -693,6 +748,15 @@ pub fn tick(
         let kept = std::mem::take(&mut state.kept);
         state.listed.keep_only(|s| kept.contains(&s));
         state.listed.enter(here.1, keep);
+        let taken_over = state.taken_over.take();
+        for &s in taken_over.iter().flatten() {
+            state.listed.add(s);
+            state.kept.insert(s);
+        }
+        if taken_over.is_none() {
+            // (Of a room left since.)
+            super::shared_enemies::take_fallen(here);
+        }
         state.units = vec![0; area.current.state.objects.len()];
         state.made = vec![0; area.current.state.objects.len()];
         // The scripts reach the units' walk paths through their objects.
@@ -745,9 +809,12 @@ pub fn tick(
             }
         }
         count_waiting(&mut state, &area.source, &area.current.state.objects);
-        // Port Royal's prize objects leave their medals (medal_scatter.rs).
-        super::medal_scatter::at_spawn(&mut game, &spawns, here.0, &area.source);
-        player_body(&mut game, &spawns, &area.source, tick);
+        // (A room taken over was entered long ago.)
+        if taken_over.is_none() {
+            // Port Royal's prize objects leave their medals (medal_scatter.rs).
+            super::medal_scatter::at_spawn(&mut game, &spawns, here.0, &area.source);
+            player_body(&mut game, &spawns, &area.source, tick);
+        }
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
             .iter()
@@ -1170,7 +1237,7 @@ pub fn tick(
         }
         let env = MapEnv {
             room: &game.world,
-            player: game.sora.player.position,
+            player: asker(&game, &area.current.state.objects[object].zones),
         };
         let mut placed = Vec::new();
         for g in &made {
@@ -1344,15 +1411,7 @@ pub fn tick(
         {
             continue;
         }
-        let required = area
-            .current
-            .state
-            .objects
-            .iter()
-            .flat_map(|o| o.point.entities.iter())
-            .find(|e| e.serial == a.spawn_serial)
-            .map_or(0, |e| e.required_count);
-        if required < 100 {
+        if stays_down(&area.current.state.objects, a.spawn_serial) {
             state.kept.insert(a.spawn_serial);
         }
     }
@@ -1364,12 +1423,15 @@ pub fn tick(
         game.event(serde_json::json!({"event":"area_actors_reaped","tick":tick,"actors":reaped}));
     }
     let mut signals = Vec::new();
-    units_tick(
-        &mut state,
-        &gallery,
-        &area.current.state.objects,
-        &mut signals,
-    );
+    // (Another player's game counts the enemies it runs.)
+    if !state.owed {
+        units_tick(
+            &mut state,
+            &gallery,
+            &area.current.state.objects,
+            &mut signals,
+        );
+    }
     for &(code, arg) in &signals {
         game.event(
             serde_json::json!({"event":"area_units_signal","tick":tick,"code":code,

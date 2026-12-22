@@ -1036,6 +1036,15 @@ fn field_after_step(
             !game.mission_state.mission_tried && !a.current.state.setup.missions.is_empty();
         let event_running = current_event::is_current(game) || mission_pending;
         let requests = area::requests(&mut a.current.state, &probe, event_running, is_blocked);
+        // The room's enemies come for each player who walks up to them, in
+        // the game that runs them.
+        let mut called = Vec::new();
+        if !event_running {
+            for r in super::shared_enemies::other_soras(game) {
+                let [x, y, z] = r.fighter.player.position;
+                called.extend(a.current.state.groups_at([x, -y, -z]));
+            }
+        }
         // The scripts read each unit's zone-hit bit (1:239).
         super::area_units::set_zone_hits(&a.current.state.objects);
         if let Some(words) = shut_door.into_inner() {
@@ -1135,6 +1144,7 @@ fn field_after_step(
                         "point":id,"probe":probe.position}));
                 }
                 a.groups.push(object);
+                called.retain(|&o| o != object);
             } else if let ::area::Request::Stream { object } = request {
                 // The streaming points share the group list; `area_enemies`
                 // tells them by their kind.
@@ -1186,6 +1196,11 @@ fn field_after_step(
                         }
                     }
                 }
+            }
+        }
+        for object in called {
+            if !a.groups.contains(&object) {
+                a.groups.push(object);
             }
         }
     }

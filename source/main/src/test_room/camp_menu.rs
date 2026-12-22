@@ -114,6 +114,8 @@ pub struct CampRes {
     /// The kill counters by object key, and the reaction commands' use counts
     /// by counter.
     pub kills: HashMap<u16, u32>,
+    /// The field's side of the open camp's or shop's copy.
+    pub underneath: Option<Underneath>,
     pub command_uses: HashMap<u16, u16>,
 }
 
@@ -435,21 +437,134 @@ pub fn field_running(
     hud: Option<Res<Hud>>,
     area: Option<Res<AreaRes>>,
 ) -> bool {
-    // Another player in the room keeps playing: it never pauses.
+    // Another player in the room keeps playing: no menu of this one's pauses
+    // it (the enemies he fights are this game's, or fight this Sora too).
+    let menus = || {
+        camp.is_some_and(|c| c.menu_up())
+            || tutorial_pause.is_some_and(|p| p.up())
+            || mission_choice.is_some_and(|p| p.up())
+            || game_settings.is_some_and(|g| g.up())
+            // A big chest's window is a mode of its own, as the camp is
+            // (FUN_1401595b0 -> FUN_1402e4950(7)).
+            || hud.is_some_and(|h| h.treasure.event_up())
+    };
     game.battle_rules.field_step
         && (game.versus
             // An area change shows the frame it started on until the next
             // area is in (`Transition::holds_field`); `area_tick` goes on.
             || !super::room_area::field_held(area.as_deref())
-                && camp.is_none_or(|c| !c.menu_up())
-                && tutorial_pause.is_none_or(|p| !p.up())
-                && mission_choice.is_none_or(|p| !p.up())
-                && game_settings.is_none_or(|g| !g.up())
-                // A big chest's window is a mode of its own, as the camp is
-                // (FUN_1401595b0 -> FUN_1402e4950(7)).
-                && hud.is_none_or(|h| !h.treasure.event_up())
+                && (super::other_players::here(&game) || !menus())
                 && !debug.holds_field(&game)
                 && game_over.is_none_or(|g| g.field_runs()))
+}
+
+/// This player's own numbers as the field last had them, while a menu that
+/// took a copy of them is up: under another player's eyes the field goes on,
+/// so what it gave or took meanwhile is carried into the copy, which the
+/// menu's close writes back. [rewrite design]
+#[derive(Clone, Debug, Default)]
+pub struct Underneath {
+    hp: i32,
+    mp: i32,
+    munny: u32,
+    stock: std::collections::BTreeMap<u16, u8>,
+    slots: Vec<u16>,
+}
+
+impl Underneath {
+    pub fn of(game: &Game, stock: &std::collections::BTreeMap<u16, u8>) -> Self {
+        Underneath {
+            hp: game.sora.vitals.hp,
+            mp: game.sora.player.mp.cur,
+            munny: game.enemy.as_ref().map_or(0, |rt| rt.munny),
+            stock: game.items.as_ref().map_or(stock, |i| &i.stock).clone(),
+            slots: game
+                .items
+                .as_ref()
+                .map_or_else(Vec::new, |i| i.slots.clone()),
+        }
+    }
+
+    /// The hits and heals since the last look, on the menu's HP and MP. A
+    /// blow that fells him fells the copy too.
+    fn vitals(&mut self, now: &Underneath, hp: &mut i32, mp: &mut i32, most: [i32; 2]) {
+        if now.hp != self.hp {
+            *hp = match now.hp {
+                0 => 0,
+                n => (*hp + n - self.hp).clamp(1, most[0].max(1)),
+            };
+        }
+        if now.mp != self.mp {
+            *mp = (*mp + now.mp - self.mp).clamp(0, most[1].max(0));
+        }
+        (self.hp, self.mp) = (now.hp, now.mp);
+    }
+
+    /// What was picked up (or drawn by an item slot) since the menu opened,
+    /// on the menu's own stock.
+    pub fn stock(
+        &self,
+        now: &Underneath,
+        mut menu: std::collections::BTreeMap<u16, u8>,
+    ) -> std::collections::BTreeMap<u16, u8> {
+        let ids: std::collections::BTreeSet<u16> =
+            self.stock.keys().chain(now.stock.keys()).copied().collect();
+        for id in ids {
+            let count = |of: &Underneath| of.stock.get(&id).copied().unwrap_or(0);
+            let (was, is) = (count(self), count(now));
+            if was != is {
+                let to = menu.entry(id).or_insert(0);
+                *to = (*to + is.saturating_sub(was))
+                    .min(99)
+                    .saturating_sub(was.saturating_sub(is));
+            }
+        }
+        menu
+    }
+
+    /// The item slots filled by a drop or emptied by a use since the menu
+    /// opened, on the slots (and stock) the menu leaves.
+    fn slots(
+        &self,
+        now: &Underneath,
+        menu: &mut [u16],
+        stock: &mut std::collections::BTreeMap<u16, u8>,
+    ) {
+        for (k, (&was, &is)) in self.slots.iter().zip(&now.slots).enumerate() {
+            if was == is {
+                continue;
+            }
+            if was != 0 {
+                // Used: gone from where the menu has it now.
+                let at = if menu.get(k) == Some(&was) {
+                    Some(k)
+                } else {
+                    menu.iter().position(|&i| i == was)
+                };
+                match at {
+                    Some(at) => menu[at] = 0,
+                    None => {
+                        if let Some(n) = stock.get_mut(&was) {
+                            *n = n.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+            if is != 0 {
+                match menu.get_mut(k).filter(|i| **i == 0) {
+                    Some(slot) => *slot = is,
+                    None => {
+                        let n = stock.entry(is).or_insert(0);
+                        *n = n.saturating_add(1).min(99);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn munny(&self, now: &Underneath, menu: u32) -> u32 {
+        menu.saturating_add(now.munny.saturating_sub(self.munny))
+    }
 }
 
 /// An unattended run's own camp presses in place of `AUTOPLAY_CAMP`
@@ -529,7 +644,8 @@ pub fn camp_tick(params: CampTickParams) {
     // a world screen, the shop or the journal opens: mode 1 while an event
     // is current, else 2; FUN_1402eb790 pops it as the menu closes). The
     // menu's own sounds (bus 4) and, in mode 2, the music at half go on.
-    let pause = if c.menu_up() {
+    // (Not while the field goes on under it for another player.)
+    let pause = if c.menu_up() && !super::other_players::here(&game) {
         if super::current_event::is_current(&game) {
             1
         } else {
@@ -623,16 +739,30 @@ pub fn camp_tick(params: CampTickParams) {
                 }
                 continue;
             }
-            if !c.ability_slots.iter().any(|&s| s & 0x7fff == id)
-                && let Some(slot) = c.ability_slots.iter_mut().find(|s| **s == 0)
-            {
-                *slot = id;
+            // (Into the open camp's copy too: its close writes that back.)
+            let copy = c
+                .open
+                .as_mut()
+                .and_then(|m| m.data.abilities.members.first_mut())
+                .map(|m| &mut m.slots);
+            for slots in std::iter::once(&mut c.ability_slots).chain(copy) {
+                if !slots.iter().any(|&s| s & 0x7fff == id)
+                    && let Some(slot) = slots.iter_mut().find(|s| **s == 0)
+                {
+                    *slot = id;
+                }
             }
         }
     }
     let tick = game.tick;
     if game.unattended.autoplay.is_some() {
-        let logical = if let Some(tour) = &game.ability_tour {
+        let asked = camp_keys().filter(|_| super::other_players::here(&game));
+        let logical = if let Some(keys) = asked {
+            // [Test aid] The named presses, whatever the tour, in a party.
+            keys.iter()
+                .filter(|(at, _)| *at == tick)
+                .fold(0, |acc, &(_, b)| acc | b)
+        } else if let Some(tour) = &game.ability_tour {
             tour.logical(game.tick)
         } else if game.tours.save_point {
             reaction_command::save_tour_logical(tick)
@@ -720,9 +850,7 @@ pub fn camp_tick(params: CampTickParams) {
         // The HUD is drawn again with the window's step.
         h.updated = true;
         // Another player's room keeps stepping (and counting) under it.
-        if !game.versus {
-            game.tick += 1;
-        }
+        super::other_players::count_held_tick(&mut game);
         return;
     }
     if game.versus
@@ -755,6 +883,7 @@ pub fn camp_tick(params: CampTickParams) {
     }
     game.mod_ui.camp.tell();
     let mut sounds = Vec::new();
+    let fell = game.sora.player.dead() && super::other_players::here(&game);
     let layout = &c.source.menu.layout;
     // Built now while the camp or journal is open (their frames change what
     // it reads); a closed camp builds it only on the tick it opens.
@@ -764,6 +893,17 @@ pub fn camp_tick(params: CampTickParams) {
     // journal brings the curtain down over the camp's close; the journal
     // runs; then the camp is rebuilt as the curtain lifts.
     if let Some(menu) = c.open.as_mut() {
+        if let Some(under) = c.underneath.as_mut()
+            && game.enemy.is_some()
+            && let Some(p) = menu.data.panels.members.first_mut()
+        {
+            let now = Underneath {
+                hp: game.sora.vitals.hp,
+                mp: game.sora.player.mp.cur,
+                ..Underneath::default()
+            };
+            under.vitals(&now, &mut p.hp, &mut p.mp, [p.max_hp, p.max_mp]);
+        }
         // The images loaded so far (FUN_1403018e0's cache).
         menu.pictures.loaded = c
             .picture_sheets
@@ -797,7 +937,7 @@ pub fn camp_tick(params: CampTickParams) {
                 "state":format!("{:?}",menu.state),"sub":menu.substate,
                 "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
         }
-        game.tick += 1;
+        super::other_players::count_held_tick(&mut game);
         // [Rewrite] Steps on a code mod's settings page: the mod's values
         // change (and are kept), and the page shows them.
         if !menu.data.mod_steps.is_empty() {
@@ -845,6 +985,12 @@ pub fn camp_tick(params: CampTickParams) {
         {
             menu.kill_all();
         }
+        // A blow that fells him in another player's fight puts the menu away.
+        if fell && !menu.closed {
+            menu.journal = None;
+            c.curtain = None;
+            menu.kill_all();
+        }
         if menu.closed {
             settings.save_if_changed();
             // A screen's cursor places are not the player's own menu's.
@@ -854,6 +1000,13 @@ pub fn camp_tick(params: CampTickParams) {
             c.config_flags = menu.data.config_flags;
             game.config_flags = c.config_flags;
             c.stock = menu.data.items.counts.clone();
+            let carried = c.underneath.take().map(|under| {
+                let now = Underneath::of(&game, &under.stock);
+                (under, now)
+            });
+            if let Some((under, now)) = &carried {
+                c.stock = under.stock(now, std::mem::take(&mut c.stock));
+            }
             c.seen = menu.data.items.seen.clone();
             c.status_seen = menu.data.status_seen;
             // The obtained-order lists and seen bits stay with each
@@ -875,6 +1028,9 @@ pub fn camp_tick(params: CampTickParams) {
             c.shortcuts = menu.data.customize.shortcuts;
             if let Some(e) = menu.data.items.equipment.first() {
                 c.equipment = e.clone();
+            }
+            if let Some((under, now)) = &carried {
+                under.slots(now, &mut c.equipment.items, &mut c.stock);
             }
             // The Equip menu's form weapons (FUN_1402fc7c0) and the member's
             // Keyblade: a change replaces the weapon objects.
@@ -1116,8 +1272,8 @@ pub fn camp_tick(params: CampTickParams) {
             c.pad.held,
             stick,
         );
-        game.tick += 1;
-        if open.closed {
+        super::other_players::count_held_tick(&mut game);
+        if open.closed || fell {
             (c.seen_chars, c.seen_albums) = open.seen();
             c.seen_limits = open.seen_limits();
             (c.seen_quests, c.seen_minigames) = open.seen_lists();
@@ -1128,7 +1284,9 @@ pub fn camp_tick(params: CampTickParams) {
             take_journal_puzzles(open, &mut c.stock, &mut c.puzzles);
             c.journal = None;
             game.event(serde_json::json!({"event":"journal_close","tick":tick}));
-            if world_menu_room::journal_closed(&mut game) {
+            if fell {
+                c.curtain = None;
+            } else if world_menu_room::journal_closed(&mut game) {
                 // A world screen's journal: the screen comes back instead
                 // of the camp as the curtain lifts.
                 if let Some(cur) = c.curtain.as_mut() {
@@ -1147,6 +1305,7 @@ pub fn camp_tick(params: CampTickParams) {
                     c.memory,
                 );
                 c.open = Some(menu);
+                c.underneath = Some(Underneath::of(&game, &c.stock));
                 sounds.extend(s);
                 if let Some(cur) = c.curtain.as_mut() {
                     cur.uncover(&j.curtain.layout);
@@ -1165,6 +1324,8 @@ pub fn camp_tick(params: CampTickParams) {
         // (Nor while an area change holds the field: the pad is off.)
         && !super::room_area::field_held(area.as_deref())
         && (!game.versus || game.menu_asks.camp_request.is_some())
+        // (Nor while he lies beaten and another player fights on.)
+        && !(game.sora.player.dead() && super::other_players::here(&game))
     {
         let notice = if game.tick > NOTICE_AFTER {
             game.party_state.party_notice.take()
@@ -1241,8 +1402,9 @@ pub fn camp_tick(params: CampTickParams) {
             Camp::open(layout, data, c.memory)
         };
         c.open = Some(menu);
+        c.underneath = Some(Underneath::of(&game, &c.stock));
         sounds = s;
-        game.tick += 1;
+        super::other_players::count_held_tick(&mut game);
         game.event(serde_json::json!({"event":"camp_open","tick":tick}));
     }
     load_wanted_picture(c, &mut frame, &mut images);
@@ -2280,7 +2442,7 @@ pub fn save_menu_tick(
     if to_world_map {
         game_save::jump_to_world_map(game, c, area);
     }
-    game.tick += 1;
+    super::other_players::count_held_tick(game);
     for n in sounds {
         game.event(serde_json::json!({"event":"sound","tick":tick,"id":n,"cause":"file menu"}));
         let Audio { output, banks, .. } = audio;
@@ -2415,5 +2577,76 @@ pub fn camp_present(
                 frame.draws.push((slot, quads));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Underneath;
+
+    fn at(hp: i32, mp: i32, munny: u32, stock: &[(u16, u8)]) -> Underneath {
+        Underneath {
+            hp,
+            mp,
+            munny,
+            stock: stock.iter().copied().collect(),
+            slots: Vec::new(),
+        }
+    }
+
+    /// Under an open menu the field goes on for another player: its blows and
+    /// finds stay when the menu's copy is written back.
+    #[test]
+    fn the_field_under_a_menu_is_kept() {
+        let mut under = at(80, 40, 100, &[(1, 2), (5, 98)]);
+        // The menu healed 20 of his 80; a blow took 30, and MP came in.
+        let (mut hp, mut mp) = (100, 40);
+        under.vitals(&at(50, 60, 0, &[]), &mut hp, &mut mp, [100, 50]);
+        assert_eq!((hp, mp), (70, 50));
+        // Nothing new: the copy is the menu's to change.
+        hp = 90;
+        under.vitals(&at(50, 60, 0, &[]), &mut hp, &mut mp, [100, 50]);
+        assert_eq!((hp, mp), (90, 50));
+        // A blow that fells him leaves nothing of the menu's heal.
+        under.vitals(&at(0, 60, 0, &[]), &mut hp, &mut mp, [100, 50]);
+        assert_eq!(hp, 0);
+        // One of item 1 used in the menu; one of it, three of item 5 and a
+        // new one found meanwhile, and 30 munny.
+        let now = at(0, 0, 130, &[(1, 3), (5, 101), (9, 1)]);
+        let menu = [(1, 1), (5, 98)].into_iter().collect();
+        let stock = under.stock(&now, menu);
+        assert_eq!(
+            stock.into_iter().collect::<Vec<_>>(),
+            [(1, 2), (5, 99), (9, 1)]
+        );
+        assert_eq!(under.munny(&now, 60), 90);
+        // Drawn from the stock by an item slot meanwhile.
+        let menu = [(1, 2), (5, 98)].into_iter().collect();
+        let stock = under.stock(&at(0, 0, 100, &[(1, 1), (5, 98)]), menu);
+        assert_eq!(stock.into_iter().collect::<Vec<_>>(), [(1, 1), (5, 98)]);
+    }
+
+    /// An item used and one found under the menu, whatever it did to the slots.
+    #[test]
+    fn the_item_slots_under_a_menu_are_kept() {
+        let with = |slots: &[u16]| Underneath {
+            slots: slots.to_vec(),
+            ..Underneath::default()
+        };
+        let (under, now) = (with(&[1, 2, 0, 0]), with(&[0, 2, 7, 8]));
+        // The menu moved item 1 to the third slot and left the first empty.
+        let (mut menu, mut stock) = (vec![0, 2, 1, 0], Default::default());
+        under.slots(&now, &mut menu, &mut stock);
+        assert_eq!(menu, [0, 2, 7, 8]);
+        assert!(stock.is_empty());
+        // It filled the slots the finds went to, and put item 1 away.
+        let mut menu = vec![0, 2, 5, 6];
+        let mut stock = [(1, 1)].into_iter().collect();
+        under.slots(&now, &mut menu, &mut stock);
+        assert_eq!(menu, [0, 2, 5, 6]);
+        assert_eq!(
+            stock.into_iter().collect::<Vec<_>>(),
+            [(1, 0), (7, 1), (8, 1)]
+        );
     }
 }

@@ -111,7 +111,10 @@ pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool
             a.battle.as_ref().is_some_and(|b| {
                 let character = gallery.catalog.entries[a.entry].character;
                 b.brain.keeps_battle(character, p, BATTLE_DISTANCE)
-            })
+            }) || a
+                .drawn_fight
+                .as_ref()
+                .is_some_and(|f| f.keeps_battle(a.position, p, BATTLE_DISTANCE))
         })
 }
 

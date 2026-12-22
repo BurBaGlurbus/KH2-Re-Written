@@ -125,6 +125,12 @@ pub fn note(actor: u64, at: [f32; 3], what: What) {
     ));
 }
 
+/// This game shows another's enemies now: what its own left is not said
+/// again when it next runs them.
+pub fn forget() {
+    FELL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Those the next message carries.
 pub fn due() -> Vec<Reward> {
     let mut q = FELL.lock().unwrap_or_else(|e| e.into_inner());

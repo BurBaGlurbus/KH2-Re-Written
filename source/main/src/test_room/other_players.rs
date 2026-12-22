@@ -45,7 +45,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-pub(super) const FORMAT: u8 = 7;
+pub(super) const FORMAT: u8 = 8;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -527,6 +527,29 @@ impl OtherPlayers {
             });
         }
         out
+    }
+}
+
+/// Another player's Sora is in this room outside a duel: the field goes on
+/// under this player's menus, as his does under theirs. [rewrite design]
+pub fn here(game: &Game) -> bool {
+    !game.versus && game.rivals.iter().any(|r| r.control == Control::Remote)
+}
+
+/// One of them is on his feet.
+pub fn standing(game: &Game) -> bool {
+    here(game)
+        && game
+            .rivals
+            .iter()
+            .any(|r| r.control == Control::Remote && r.fighter.vitals.hp > 0)
+}
+
+/// The field's tick for a menu that holds it still (its clock goes on). Under
+/// another player's eyes the field runs and counts for itself.
+pub fn count_held_tick(game: &mut Game) {
+    if !game.versus && !here(game) {
+        game.tick += 1;
     }
 }
 

@@ -344,6 +344,7 @@ pub fn open(
     };
     let (screen, sounds) = Shop::open(&art.menu.layout, data);
     c.shop = Some(screen);
+    c.underneath = Some(super::camp_menu::Underneath::of(&game, &c.stock));
     // FUN_14029baf0: each member's face.
     c.shop_faces.clear();
     if let Some(source) = c.picture_source.clone() {
@@ -399,7 +400,7 @@ pub fn tick(
         .collect();
     screen.held = c.pad.held;
     let sounds = screen.frame(&art.menu.layout, c.pad.pressed, c.pad.repeat);
-    game.tick += 1;
+    super::other_players::count_held_tick(game);
     play(audio, game, &sounds);
     // The log follows synthesis' states, so a tour can tell a recipe made
     // and a level gained from the screen's own state.
@@ -425,7 +426,9 @@ pub fn tick(
         };
         c.picture_sheets.insert(id, sheet);
     }
-    if screen.done() {
+    // (A blow that fells him in another player's fight puts the shop away.)
+    let fell = game.sora.player.dead() && super::other_players::here(game);
+    if screen.done() || fell {
         let Some(screen) = c.shop.take() else {
             return false;
         };
@@ -436,7 +439,12 @@ pub fn tick(
 
 /// The stock, munny and marks go back (FUN_1403c3fe0, FUN_1403c4a40 wrote them
 /// as they happened).
-fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
+fn close(c: &mut CampRes, game: &mut Game, mut data: shop::Data) {
+    if let Some(under) = c.underneath.take() {
+        let now = super::camp_menu::Underneath::of(game, &c.stock);
+        data.stock = under.stock(&now, data.stock);
+        data.munny = under.munny(&now, data.munny);
+    }
     let before = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
     match game.items.as_mut() {
         Some(i) => i.stock = data.stock,
