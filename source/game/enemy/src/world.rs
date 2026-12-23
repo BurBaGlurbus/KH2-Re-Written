@@ -2121,8 +2121,20 @@ impl World {
     /// holder's bone when the host knows it, else the holder's origin. `me` is
     /// the object the host runs itself, outside the list.
     pub fn follow_attachments(&mut self, env: &dyn Env, me: Option<&mut Object>) {
+        // FUN_1403b50f0's matrix of one of the holder's own bones: where it
+        // is, and the way what hangs on it faces. FUN_1403ccb90 turns the
+        // second and third axis of such a bone round for it, as FUN_1401a7af0
+        // turned the skeleton's, so its model stands along the bone's own
+        // axes and looks down the third. [I] Its lean is left out.
+        let on_bone = |holder: ObjId, bone: i32| {
+            let m = env.bone_matrix(holder, u32::try_from(bone).ok().filter(|b| *b < 0x4000)?)?;
+            Some(([m[12], -m[13], -m[14]], m[8].atan2(-m[10])))
+        };
         let place = |holder: ObjId, bone: i32, world: &World, own: Option<&Object>| {
             if let Some(p) = env.attach_point(holder, bone) {
+                return Some(p);
+            }
+            if let Some((p, _)) = on_bone(holder, bone).filter(|_| holder != PLAYER_OBJECT) {
                 return Some(p);
             }
             if holder == PLAYER_OBJECT {
@@ -2138,10 +2150,14 @@ impl World {
         // FUN_1403ccb90 on its holder's own frame: moved by where its own
         // motion's root is now, turned with the holder (FUN_1403c7b20: by
         // nothing while it blends), and without flag bit 1 it faces as the
-        // holder does. [U] A bone's own turn is not read here, and what Sora
-        // holds is placed by the host.
+        // holder does, or as the bone it hangs on. What Sora holds is placed
+        // by the host.
         let carry = |object: &mut Object, a: crate::sysobj::Attach, holder_yaw: Option<f32>| {
-            let Some(yaw) = holder_yaw.filter(|_| matches!(a.bone, 0x4000 | 0x4002)) else {
+            let yaw = holder_yaw.and_then(|yaw| match a.bone {
+                0x4000 | 0x4002 => Some(yaw),
+                bone => on_bone(a.to, bone).map(|(_, yaw)| yaw),
+            });
+            let Some(yaw) = yaw else {
                 return;
             };
             let sys = &mut object.sys;
