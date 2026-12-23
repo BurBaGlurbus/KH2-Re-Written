@@ -1832,6 +1832,12 @@ fn tour_press(
     if super::story_drive::takes(c.target.owner, tick, talker, game.mission.is_none()) {
         return true;
     }
+    // [Test aid] A fight of `KH2RW_STORY_FIGHTS`: a player takes them.
+    if c.target.owner != TALK
+        && let Some(taken) = super::story_fights::press(c.command, tick)
+    {
+        return taken;
+    }
     // The crowd tour's sweep aid takes the crowd's enemies' commands.
     if game.tours.crowd
         && super::crowd::sweep_aid()

@@ -202,7 +202,7 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
                 } else {
                     stick
                 },
-                jump,
+                jump || super::story_fights::jump(game, tick),
                 attack || super::story_drive::attack(game, tick),
             )
         } else {
@@ -368,6 +368,9 @@ pub fn casts(
             1460 => Some(1),
             _ => menu_item,
         };
+    }
+    if super::story_fights::on() {
+        (cast, menu_item) = super::story_fights::heal(game, tick);
     }
     if game.tours.party_items {
         // [Tour setup] Sora's slots hold the three items before each use.

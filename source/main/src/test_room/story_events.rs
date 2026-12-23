@@ -295,7 +295,8 @@ pub fn tick(
             }
         }
     }
-    if !enabled() {
+    // [Test aid] `KH2RW_STORY_FIGHTS`: the story's fights one by one.
+    if super::story_fights::tick(&mut game, a) || !enabled() {
         return;
     }
     // (The arrival's screen, if `screen` has not seen this load yet.)
@@ -557,6 +558,9 @@ fn run_entry(
     door: Option<(u8, u8, u8)>,
     skip: bool,
 ) -> bool {
+    if super::story_fights::answers(game, a, index, signal) {
+        return true;
+    }
     let tick = game.tick;
     let here = (a.current.world, a.current.area);
     let entry = a.current.state.setup.events[index].clone();

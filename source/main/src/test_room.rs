@@ -156,6 +156,7 @@ pub mod status_forms;
 pub mod story_checkpoint;
 pub mod story_drive;
 pub mod story_events;
+pub mod story_fights;
 pub mod summon;
 pub mod summon_picture;
 pub mod summon_tour;

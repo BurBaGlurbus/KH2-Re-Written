@@ -999,6 +999,8 @@ impl ScheduledTour {
                 (Some((_, end)), _) => *end,
                 (None, Some(t)) => t.end,
                 (None, None) if talk_room => AUTOPLAY_TALK_END,
+                // (A fight has its own end, `story_fights::tick`.)
+                (None, None) if super::story_fights::on() => u64::MAX,
                 (None, None) => capture_at
                     .and_then(|c| c.last())
                     .map_or(AUTOPLAY_END, |last| last + 2),

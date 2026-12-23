@@ -2146,6 +2146,7 @@ pub fn simulate(
             || game.tours.enemy_battle
                 && enemy_battle_tour::guard_pressed(tick)
                 && !ride_tour_holds(tick)
+            || super::story_fights::guard(tick)
     } else {
         std::mem::take(&mut game.input_queues.guard_queued)
     } && !talking;

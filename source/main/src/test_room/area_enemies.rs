@@ -113,6 +113,59 @@ fn tour_defeat() -> Option<(u64, u64)> {
     Some((from, every))
 }
 
+/// [Test aid] The fighter Sora is after in a fight the drive plays
+/// (`story_fights`): the one his target stands on, else the nearest that can
+/// be struck, else the nearest.
+fn fight_foe(
+    game: &Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    sora: Vec3,
+) -> Option<super::story_fights::Foe> {
+    let target = game.target_state.selected_target.map(Vec3::from_array);
+    gallery
+        .actors
+        .iter()
+        .filter(|a| {
+            matches!(
+                gallery.catalog.entries[a.entry].object_type,
+                3 | 4 | 12 | 0x15
+            )
+        })
+        .filter_map(|a| {
+            let b = a.battle.as_ref().filter(|b| b.brain.alive())?;
+            let at = Vec3::from_array(b.brain.position());
+            // (The target is the middle of a shape, some way over the feet.)
+            let near = target.map_or(f32::MAX, |t| (t - at).length());
+            let given_up = super::story_fights::given_up(a.id, game.tick);
+            let rank = if near < 400. && !given_up {
+                near
+            } else {
+                let far = (at - sora).length();
+                1000.
+                    + far
+                    + if b.brain.targetable() { 0. } else { 1e6 }
+                    + if given_up { 1e5 } else { 0. }
+            };
+            let act = b.brain.description().to_lowercase();
+            let attacks = ["attack", "atk", "claw"].iter().any(|n| act.contains(n));
+            let away = match target.filter(|_| near < 400. && !given_up) {
+                Some(t) => t - sora,
+                None => at - sora,
+            };
+            Some((
+                rank,
+                super::story_fights::Foe {
+                    id: a.id,
+                    hp: b.brain.hp(),
+                    away,
+                    attacks,
+                },
+            ))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, f)| f)
+}
+
 fn units_tick(
     state: &mut AreaEnemies,
     gallery: &enemy_gallery::EnemyGallery,
@@ -1383,6 +1436,16 @@ pub fn tick(
             .iter()
             .map(|&(_, d)| [d.x, d.z])
             .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        let nearest = if super::story_fights::on() {
+            let foe = fight_foe(&game, &gallery, sora);
+            let way = super::story_fights::after(foe, game.tick);
+            if super::story_fights::lets_go() && game.target_state.target_locked {
+                game.input_queues.lock_queued = true;
+            }
+            way
+        } else {
+            nearest
+        };
         super::story_drive::foes(standing.iter().map(|&(id, _)| id).collect(), nearest);
     }
     // `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` [Tour aid]: an unattended story run

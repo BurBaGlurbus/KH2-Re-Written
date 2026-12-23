@@ -1,0 +1,508 @@
+//! `KH2RW_STORY_FIGHTS=<list>` [Test aid], with `KH2RW_STORY_DRIVE=1` and
+//! `KH2RW_CHAIN=1`: the story's fights one after another, each started at its
+//! own story step, played and written down (`story_fight` in the logs). It
+//! finds the fights a player could not win.
+//!
+//! The list is a JSON array of `{"step", "image", "level", "ticks"}`: the
+//! story walk's step (counted from 1, as the drive logs them), a save image
+//! with Sora as he would be there (his kit, items, gauges), the level he is
+//! brought to and the most ticks the fight gets. The room is started on that
+//! image with the story as the walk has it on arriving at the step.
+//!
+//! Nothing is stood in for: no enemy is put down, no signal raised, and Sora
+//! can fall. He plays as a plain player would ([`stick`], [`attack`],
+//! [`press`]): he runs at the fighter he is locked on to and strikes, jumps
+//! at one above him, guards, takes the reaction commands offered, heals with
+//! Cure or an item when low and goes into Valor Form in a long fight.
+use super::game_save::story_image;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use ::area::story_chain::Reach;
+use bevy::math::Vec3;
+use save::{data::SaveData, slots::field};
+use std::sync::Mutex;
+
+struct Fight {
+    step: usize,
+    image: std::path::PathBuf,
+    level: Option<u64>,
+    ticks: u64,
+}
+
+/// The fight under way.
+#[derive(Default)]
+struct Run {
+    /// Its place in the list; none before the first.
+    at: Option<usize>,
+    /// The room it is in and the signal (with its argument) that ends it.
+    place: (u8, u8),
+    ends_on: Option<(i32, i32)>,
+    /// The next room was asked for at this tick: the one it was asked in is
+    /// left as it is. The next one's ticks count from 0 again (it may stand
+    /// ready while this one still runs).
+    left_at: Option<u64>,
+    fell: bool,
+    lowest: Option<i32>,
+    used: u32,
+    cures: u32,
+    guards: u32,
+    healed_at: u64,
+    guarded_at: u64,
+    /// The fighter he strikes at, since when, and its HP then; the ones given
+    /// up on with the tick that ends at; and whether the lock on one is still
+    /// to be let go.
+    striking: Option<(u64, u64, i32)>,
+    lets_go: bool,
+    given_up: Vec<(u64, u64)>,
+    /// How often he fell in this fight before ([`TRIES`]).
+    tries: u32,
+    /// The Reversals taken in a row and when the last one was.
+    reversals: u32,
+    reversed_at: u64,
+}
+
+static RUN: Mutex<Option<Run>> = Mutex::new(None);
+
+/// A fighter standing in the room, as `area_enemies` last saw it: how it lies
+/// from Sora, and whether its running act is an attack.
+#[derive(Clone, Copy)]
+pub struct Foe {
+    pub id: u64,
+    pub hp: i32,
+    pub away: Vec3,
+    pub attacks: bool,
+}
+
+/// The fighter Sora is after.
+static FOE: Mutex<Option<Foe>> = Mutex::new(None);
+
+fn list() -> Option<&'static [Fight]> {
+    static LIST: std::sync::OnceLock<Option<Vec<Fight>>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let path = visual::env::var("KH2RW_STORY_FIGHTS")?;
+        let bytes = std::fs::read(path)
+            .map_err(|e| eprintln!("Story fights {path}: {e}"))
+            .ok()?;
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
+            .map_err(|e| eprintln!("Story fights {path}: {e}"))
+            .ok()?;
+        let fight = |r: &serde_json::Value| {
+            Some(Fight {
+                step: r["step"].as_u64().filter(|&n| n > 0)? as usize,
+                image: r["image"].as_str()?.into(),
+                level: r["level"].as_u64(),
+                ticks: r["ticks"].as_u64().unwrap_or(18000),
+            })
+        };
+        Some(rows.iter().filter_map(fight).collect())
+    })
+    .as_deref()
+}
+
+pub fn on() -> bool {
+    list().is_some()
+}
+
+fn run<T>(with: impl FnOnce(&mut Run) -> T) -> T {
+    let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    with(run.get_or_insert_with(Run::default))
+}
+
+/// The walk's index of the step whose fight is played (`story_drive::next`).
+pub fn step() -> Option<usize> {
+    let list = list()?;
+    run(|r| r.at).and_then(|i| list.get(i)).map(|f| f.step - 1)
+}
+
+/// The drive's step Sora fell on (`story_drive::fell`).
+pub fn fell() {
+    if on() {
+        run(|r| r.fell = true);
+    }
+}
+
+/// How often a fight he falls in is played, as a player tries again: each
+/// time with another rhythm of his blows, guarding from farther off and
+/// healing sooner.
+const TRIES: u32 = 3;
+
+/// Starts fight `at` (after `tries` falls), or ends the run after the last
+/// one.
+fn start(game: &mut Game, area: &AreaRes, at: usize, tries: u32) {
+    let tick = game.tick;
+    let Some(fight) = list().and_then(|l| l.get(at)) else {
+        game.event(serde_json::json!({"event":"story_fights_done","tick":tick}));
+        game.limits.limit = Some(tick);
+        run(|r| r.left_at = Some(tick));
+        return;
+    };
+    match request(game, area, fight) {
+        Ok((next, hop)) => {
+            super::story_events::choose_story();
+            let level = fight.level.map(|l| l.to_string());
+            visual::env::set("KH2RW_TOUR_SORA_LEVEL", level.as_deref());
+            *FOE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            run(|r| {
+                *r = Run {
+                    at: Some(at),
+                    place: (hop.world, hop.area),
+                    ends_on: match hop.reach {
+                        Reach::Raised(signal, arg) => Some((signal, arg)),
+                        _ => None,
+                    },
+                    left_at: Some(tick),
+                    tries,
+                    ..Run::default()
+                };
+            });
+            // (The room ends as at any hand-over, `game_save::jump_to_field`.)
+            game.limits.limit = Some(tick);
+            crate::save_files::start_part(next);
+        }
+        Err(e) => {
+            game.event(
+                serde_json::json!({"event":"story_fight","tick":tick,"step":fight.step,
+                "result":"not started","why":e}),
+            );
+            // (The next one at the next tick: `left_at` stays clear.)
+            run(|r| {
+                *r = Run {
+                    at: Some(at),
+                    ..Run::default()
+                }
+            });
+        }
+    }
+}
+
+/// The room of `fight`'s step on its image, the story as the walk has it on
+/// arriving there.
+fn request(
+    game: &Game,
+    area: &AreaRes,
+    fight: &Fight,
+) -> Result<(crate::host::Request, ::area::story_chain::Hop), String> {
+    let (walk, progress) = area
+        .source
+        .story_walk(Some(fight.step - 1))
+        .ok_or("no story walk")?;
+    let hop = walk.hops.last().cloned().ok_or("no such step")?;
+    let bytes = std::fs::read(&fight.image).map_err(|e| e.to_string())?;
+    let (base, _) = SaveData::from_bytes_lenient(&bytes).map_err(|e| e.to_string())?;
+    let mut image = story_image(&progress, &base);
+    image.set_u8(field::WORLD, hop.world);
+    image.set_u8(field::AREA, hop.area);
+    image.set_u8(field::ENTRANCE, hop.entrance);
+    image.seal();
+    let [root, manifest, arena, ..] = &game.save.args[..] else {
+        return Err("no room arguments".into());
+    };
+    let code = ::area::progress::world_code(hop.world).ok_or("no such world")?;
+    let place = (hop.area, hop.entrance);
+    let config = crate::launcher::landing_room_config(
+        arena,
+        code,
+        place.0,
+        place.1,
+        Some(hop.programs),
+        &[],
+    )?;
+    crate::save_files::write_handoff(&image).map_err(|e| e.to_string())?;
+    let next = crate::host::Request::Room(
+        crate::host::RoomKind::Room,
+        super::RoomOptions::on_save(
+            [root.clone(), manifest.clone(), config],
+            crate::save_files::handoff_path(),
+        ),
+    );
+    Ok((next, hop))
+}
+
+/// Writes the fight's result down and goes on to the next.
+fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Value) {
+    let Some(at) = run(|r| r.at) else { return };
+    let step = list().and_then(|l| l.get(at)).map(|f| f.step);
+    let (lowest, used, cures, guards) = run(|r| (r.lowest, r.used, r.cures, r.guards));
+    let tries = run(|r| r.tries) + 1;
+    let again = result == "fell" && tries < TRIES;
+    let name = if again {
+        "story_fight_try"
+    } else {
+        "story_fight"
+    };
+    let (tick, v) = (game.tick, &game.sora.vitals);
+    let party: Vec<_> = (game.party.iter().filter(|m| !m.away))
+        .map(|m| {
+            serde_json::json!({"character":m.kind.character,"hp":m.hp,"max_hp":m.max_hp,
+            "level":m.save.level,"strength":m.numbers()[0],"defense":m.target().defense})
+        })
+        .collect();
+    let record = serde_json::json!({"event":name,"tick":tick,"step":step,"result":result,"try":tries,
+        "world":area.current.world,"area":area.current.area,"level":v.level,
+        "hp":v.hp,"max_hp":v.target.max_hp,"lowest":lowest,"items":used,"cures":cures,
+        "guards":guards,"party":party,
+        "end":game.mission.as_ref().and_then(|m| m.end),"detail":detail});
+    game.event(record);
+    if again {
+        start(game, area, at, tries);
+    } else {
+        start(game, area, at + 1, 0);
+    }
+}
+
+/// Once per field tick, before the area's entries (`story_events::tick`).
+/// True while the room is being left for the next fight.
+pub fn tick(game: &mut Game, area: &AreaRes) -> bool {
+    let Some(list) = list() else { return false };
+    let (at, leaving, fell) = run(|r| {
+        if r.left_at.is_some_and(|t| game.tick < t) {
+            r.left_at = None;
+            r.fell = false;
+        }
+        (r.at, r.left_at.is_some(), r.fell)
+    });
+    if leaving {
+        return true;
+    }
+    if area.transition.is_some() || area.pending.is_some() {
+        return false;
+    }
+    let Some(at) = at else {
+        // (The first room settles first, as for `KH2RW_STORY_STEP`.)
+        if game.tick >= 30 {
+            start(game, area, 0, 0);
+        }
+        return false;
+    };
+    let hp = game.sora.vitals.hp;
+    run(|r| {
+        if game.tick > 30 {
+            r.lowest = Some(r.lowest.map_or(hp, |l| l.min(hp)));
+        }
+    });
+    let here = (area.current.world, area.current.area);
+    if run(|r| r.ends_on.is_none() && r.place == (0, 0)) {
+        start(game, area, at + 1, 0);
+    } else if fell {
+        finish(game, area, "fell", serde_json::Value::Null);
+    } else if run(|r| r.place) != here {
+        finish(
+            game,
+            area,
+            "left",
+            serde_json::json!({"to":[here.0, here.1]}),
+        );
+    } else if list.get(at).is_some_and(|f| game.tick >= f.ticks) {
+        finish(game, area, "time", serde_json::Value::Null);
+    }
+    run(|r| r.left_at.is_some())
+}
+
+/// An entry of the room is about to answer `signal` (`story_events`): the
+/// fight's own ends it won, and another that leaves the room ends it too.
+/// True when the entry is not to be carried out.
+pub fn answers(game: &mut Game, area: &AreaRes, index: usize, signal: i32) -> bool {
+    if !on() || run(|r| r.at).is_none() || signal == 0 {
+        return false;
+    }
+    if run(|r| r.left_at.is_some()) {
+        return true;
+    }
+    let entry = &area.current.state.setup.events[index];
+    let own = run(|r| r.ends_on).is_some_and(|(s, arg)| {
+        s == signal && (arg < 0 || arg == entry.spawn_id || entry.spawn_id < 0)
+    });
+    if !own && entry.event.is_none() && entry.jump.is_none() {
+        return false;
+    }
+    let detail = serde_json::json!({"signal":signal,"arg":entry.spawn_id,"flag":entry.flag});
+    finish(game, area, if own { "won" } else { "other entry" }, detail);
+    true
+}
+
+/// The fighter Sora is after (`area_enemies`, every few ticks): the one he is
+/// locked on to, else the nearest. One he has struck at from near for six
+/// seconds with nothing to show is left
+/// alone for a while ([`given_up`]). The way to him, across the floor.
+pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
+    let foe = foe.filter(|_| !leaving(tick));
+    let near = foe.filter(|f| on_ground(f.away) < STRIKE);
+    run(|r| {
+        if r.striking
+            .is_none_or(|(id, _, hp)| near.is_none_or(|f| f.id != id || f.hp != hp))
+        {
+            r.striking = near.map(|f| (f.id, tick, f.hp));
+        } else if let Some((id, since, _)) = r.striking
+            && tick >= since + 360
+        {
+            r.given_up.retain(|&(_, until)| until > tick);
+            r.given_up.push((id, tick + 900));
+            r.striking = None;
+            r.lets_go = true;
+        }
+    });
+    *FOE.lock().unwrap_or_else(|e| e.into_inner()) = foe;
+    foe.map(|f| [f.away.x, f.away.z])
+}
+
+/// Whether he makes for the door a fight ends at: with no fighter left, or
+/// after a minute with one that cannot be put down (Hades below the
+/// Underworld's entrance, whom a player runs from).
+pub fn walks_out(clear: bool, tick: u64) -> bool {
+    on() && (clear || tick >= 3600)
+}
+
+/// He makes for the door until this tick, whoever is after him.
+static LEAVING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn leave(until: u64) {
+    if on() {
+        LEAVING.store(until, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn leaving(tick: u64) -> bool {
+    // (A new room's ticks start again.)
+    (tick..tick + 200).contains(&LEAVING.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Whether the lock-on button is due, to let go of one he gave up on: a lock
+/// taken by hand stays on a fighter that cannot be struck.
+pub fn lets_go() -> bool {
+    run(|r| std::mem::take(&mut r.lets_go))
+}
+
+/// Whether he has given up on this fighter for now, for another if there is
+/// one.
+pub fn given_up(id: u64, tick: u64) -> bool {
+    run(|r| r.given_up.iter().any(|&(i, until)| i == id && tick < until))
+}
+
+fn foe() -> Option<Foe> {
+    *FOE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How near Sora strikes from, how high above him a fighter is jumped at and
+/// how near an attack is guarded.
+const STRIKE: f32 = 320.;
+const ABOVE: f32 = 130.;
+const GUARD: f32 = 420.;
+
+/// Sora strikes while a fighter is near, and now and then while he runs at
+/// one: a large one's middle is farther off than its body.
+pub fn attack(tick: u64) -> bool {
+    let Some(f) = foe() else {
+        return !leaving(tick) && tick.is_multiple_of(60);
+    };
+    let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
+    let every = if on_ground(f.away) < STRIKE { near } else { 45 };
+    tick.is_multiple_of(every)
+}
+
+/// He jumps at a fighter above him.
+pub fn jump(game: &Game, tick: u64) -> bool {
+    on() && tick.is_multiple_of(40)
+        && !game.sora.player.action.airborne()
+        && foe().is_some_and(|f| f.away.y > ABOVE && on_ground(f.away) < STRIKE * 1.5)
+}
+
+/// He guards as a near fighter attacks, for as long as the attack goes on.
+pub fn guard(tick: u64) -> bool {
+    if !on()
+        || !foe()
+            .is_some_and(|f| f.attacks && f.away.length() < GUARD + 150. * run(|r| r.tries) as f32)
+    {
+        return false;
+    }
+    run(|r| {
+        let due = tick >= r.guarded_at + 50 - 10 * u64::from(r.tries);
+        if due {
+            r.guarded_at = tick;
+            r.guards += 1;
+        }
+        due
+    })
+}
+
+/// Whether the reaction command offered in a fight is taken at `tick`: not
+/// with no fighter standing (a gate's, taken again and again, keeps him from
+/// walking on), and not a fourth Reversal in a row before he has struck for
+/// a while (the Twilight Thorn offers the next as the last one ends).
+/// None: not his to say (no fighter stands).
+pub fn press(command: u16, tick: u64) -> Option<bool> {
+    if !on() || foe().is_none() {
+        return None;
+    }
+    if !tick.is_multiple_of(6) || !REVERSALS.contains(&command) {
+        return Some(tick.is_multiple_of(6));
+    }
+    Some(run(|r| {
+        if tick >= r.reversed_at + 240 {
+            r.reversals = 0;
+        }
+        let take = r.reversals < 3;
+        if take && tick >= r.reversed_at + 30 {
+            r.reversals += 1;
+            r.reversed_at = tick;
+        }
+        take
+    }))
+}
+
+/// The Dusks' reaction command and the Twilight Thorn's of the same name.
+const REVERSALS: [u16; 2] = [0x45, 0x1aa];
+
+/// The spell or item slot of this tick: Cure below two fifths of his HP, or
+/// the first healing item while the MP charges.
+pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
+    if !on() {
+        return (None, None);
+    }
+    let v = &game.sora.vitals;
+    let part = 2 + run(|r| r.tries.min(1)) as i32;
+    let low = v.hp > 0 && v.hp * 5 < v.target.max_hp * part;
+    if !low || tick < run(|r| r.healed_at) + 60 {
+        return (None, None);
+    }
+    run(|r| r.healed_at = tick);
+    // Valor Form fills his HP, as well as making him stronger.
+    if drive(game) {
+        return (None, None);
+    }
+    let cure = usize::from(player::magic::CURE);
+    if game.magic.as_ref().is_some_and(|m| m.levels[cure] > 0)
+        && !game.sora.player.mp_charging
+        && game.sora.player.mp.cur > 0
+    {
+        run(|r| r.cures += 1);
+        return (Some(player::magic::CURE), None);
+    }
+    let slot = game.items.as_ref().and_then(|it| {
+        let heals = |i: &u16| matches!(i, 1 | 2 | 4 | 7);
+        it.slots.iter().position(heals)
+    });
+    if slot.is_some() {
+        run(|r| r.used += 1);
+    }
+    (None, slot)
+}
+
+/// Asks for Valor Form when it can be taken.
+fn drive(game: &mut Game) -> bool {
+    let gauge = game.sora.player.drive;
+    let Some(d) = game.drive.as_mut() else {
+        return false;
+    };
+    let ready = !d.active
+        && d.change.is_none()
+        && d.request.is_none()
+        && d.selectable(player::forms::VALOR, &gauge);
+    if ready {
+        d.request = Some(player::forms::VALOR);
+    }
+    ready
+}
+
+fn on_ground(v: Vec3) -> f32 {
+    v.x.hypot(v.z)
+}

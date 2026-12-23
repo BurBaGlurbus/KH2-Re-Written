@@ -203,6 +203,9 @@ pub fn defeating() -> bool {
 /// place and programs: a job board's choice, signal 0x3c, starts the job's
 /// programs in the same room).
 fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
+    if super::story_fights::on() {
+        return super::story_fights::step();
+    }
     let progress = area.source.progress();
     let flagged = |h: &Hop| h.flag.filter(|&f| f >= 0);
     // The first step whose flag is not set, never one before a step the
@@ -337,6 +340,7 @@ pub fn fell() {
     if !enabled() {
         return;
     }
+    super::story_fights::fell();
     let hop = STATE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -884,6 +888,7 @@ pub fn attack(game: &Game, tick: u64) -> bool {
         .filter(|&n| n > 0)
     {
         Some(n) => tick.is_multiple_of(n),
+        None if super::story_fights::on() => super::story_fights::attack(tick),
         // In a fight the drive plays he strikes once a fighter is near
         // (a swing at nothing stops his run at it).
         None if PLAY.load(std::sync::atomic::Ordering::Relaxed) => {
@@ -975,7 +980,9 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     };
-    open_chests(game, area, &walk.hops[..index], tick);
+    if !super::story_fights::on() {
+        open_chests(game, area, &walk.hops[..index], tick);
+    }
     {
         let hop = &walk.hops[index];
         *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = match hop.reach {
@@ -1121,7 +1128,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     }
     match hop.reach {
         Reach::Raised(signal, arg) => {
-            if fell && !drive.defeated {
+            if fell && !drive.defeated && !super::story_fights::on() {
                 drive.defeated = true;
                 PLAY.store(false, std::sync::atomic::Ordering::Relaxed);
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1143,17 +1150,23 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // (An entry any door answers comes after the room's fight:
                 // a mission's doors are shut while it runs.)
                 && (arg >= 0
+                    || super::story_fights::walks_out(drive.play_idle > 0, tick)
                     || drive.doors < 3
                         && (drive.defeated || game.mission.is_none())
                         && game.mission.as_ref().is_none_or(|m| m.end.is_some())
                         && !DOWN_LATELY.swap(false, std::sync::atomic::Ordering::Relaxed))
                 && let Some((id, [x, y, z], rot_y)) =
-                    door(area, &drive.tried, arg, walk.hops.get(index + 1))
+                    door(area, &drive.tried, arg, walk.hops.get(index + 1)).or_else(|| {
+                        // (In a fight he may be knocked back from it.)
+                        super::story_fights::on()
+                            .then(|| door(area, &[], arg, walk.hops.get(index + 1)))?
+                    })
             {
                 drive.doors += 1;
                 // A door's own signal: Sora walks through that door, as he
                 // does to reach another room.
                 drive.tried.push(id);
+                super::story_fights::leave(tick + 90);
                 let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
                 let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
                 game.sora.player.position = to;
@@ -1210,6 +1223,8 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 game.input_queues.lock_queued = true;
                 drive.lock_until = (signal != LOCK_SIGNAL).then_some(tick + LOCK_WAIT);
                 log(game, "lock", serde_json::Value::Null);
+            } else if super::story_fights::on() {
+                play_on(game, area, drive, tick);
             } else if !drive.defeated
                 && drive.play_waits < PLAY_WAITS
                 && drive.play_idle < PLAY_IDLE
@@ -1352,6 +1367,51 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         }
         _ => {}
     }
+}
+
+/// A fight of `KH2RW_STORY_FIGHTS`, a period on: it is played for as long as
+/// it lasts. With no fighter standing in this period and the last, Sora
+/// walks into the next place the room's enemies come out at (a group point),
+/// and then the zones, talks and gates of the step are tried again.
+fn play_on(game: &mut Game, area: &AreaRes, drive: &mut Drive, tick: u64) {
+    if !PLAY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        game.unattended.cheats.invincible = false;
+    }
+    let standing = FOES.lock().unwrap_or_else(|e| e.into_inner()).0.len();
+    if !game.target_state.target_locked && standing > 0 {
+        game.input_queues.lock_queued = true;
+    }
+    drive.play_idle = if standing == 0 {
+        drive.play_idle + 1
+    } else {
+        0
+    };
+    let mut at = None;
+    if drive.play_idle > 1 {
+        drive.play_idle = 0;
+        let groups: Vec<[f32; 3]> = area
+            .current
+            .state
+            .objects
+            .iter()
+            .filter(|o| o.point.kind == 2 && o.flags & 1 == 0)
+            .filter_map(|o| o.zones.first().map(|z| z.center))
+            .collect();
+        if let Some(&[x, y, z]) = groups.get(usize::from(drive.play_waits)) {
+            drive.play_waits += 1;
+            let to = on_floor(game, [x, -y, -z]);
+            game.sora.player.position = to;
+            at = Some(to);
+        } else {
+            drive.play_waits = 0;
+            drive.tried.clear();
+            drive.reactions.clear();
+        }
+    }
+    game.event(
+        serde_json::json!({"event":"story_drive","tick":tick,"how":"play","scripted":false,
+        "standing":standing,"group":at,"hp":game.sora.vitals.hp,"mp":game.sora.player.mp.cur}),
+    );
 }
 
 /// The chest rows the drive has opened (a row with no opened bit is kept
