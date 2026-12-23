@@ -113,6 +113,7 @@ pub fn retry(model: &str) {
 pub fn bare_entry(model: &str, label: &str, available: bool) -> Entry {
     Entry {
         flags: 0,
+        target_type: 0,
         object_id: 0,
         character: 0,
         object_type: 8,

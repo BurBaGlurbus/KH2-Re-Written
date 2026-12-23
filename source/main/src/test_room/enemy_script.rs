@@ -942,6 +942,8 @@ pub struct ScriptSetup {
     pub entry_weight: f32,
     /// The objentry's +0x48 word (bit 3: it flies, `obj_is_entry_fly`).
     pub entry_flags: u16,
+    /// The objentry's +0x4a (2: a large target).
+    pub target_type: u8,
     /// Its id in the engine's list ([`next_fighter_id`]); 0 for an object
     /// alone in its world.
     pub object_id: u32,
@@ -1483,6 +1485,7 @@ impl ScriptBrain {
             character: 0,
             entry_weight: 0.,
             entry_flags: 0,
+            target_type: 0,
             object_id: next_fighter_id(),
         };
         let clips = Arc::new(Clips::default());
@@ -1807,7 +1810,7 @@ impl ScriptBrain {
     ) -> Result<(), String> {
         let mut sys = Sysobj::new(0, position, yaw, stats, sstm);
         sys.appear_way = 2;
-        sys.set_class(self.setup.object_type);
+        sys.set_class(self.setup.object_type, self.setup.target_type);
         self.entry_fields(&mut sys);
         self.fresh_world();
         self.world.rng.0 = rng.0;

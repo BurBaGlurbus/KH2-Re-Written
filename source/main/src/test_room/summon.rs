@@ -2082,7 +2082,7 @@ fn prty_words(library: &mut data::path_lookup::Library, index: i32) -> Option<[u
 /// model script, its class from the entry's type byte, and its HIT spheres.
 pub struct Spawner {
     source: Arc<data::probe_source::ProbeSource>,
-    models: std::collections::HashMap<u32, (String, u8, u16, u16)>,
+    models: std::collections::HashMap<u32, (String, u8, u16, u16, u8)>,
     scripts: std::collections::HashMap<u32, Option<Vec<u8>>>,
     shapes: std::collections::HashMap<u32, Vec<([f32; 3], f32)>>,
     /// The ordinary enemies among the entries, and the friends (type 19:
@@ -2111,6 +2111,7 @@ impl Spawner {
                             o.object_type,
                             o.flags,
                             o.character,
+                            o.target_type,
                         ),
                     )
                 })
@@ -2165,8 +2166,8 @@ impl enemy::world::Spawner for Spawner {
         let mut sys = enemy::sysobj::Sysobj::bare();
         sys.appear_way = 2;
         sys.model = entry;
-        if let Some(&(_, kind, flags, character)) = self.models.get(&entry) {
-            sys.set_class(kind);
+        if let Some(&(_, kind, flags, character, target)) = self.models.get(&entry) {
+            sys.set_class(kind, target);
             sys.entry_part = character;
             // FUN_1403ba700: `obj_is_entry_fly`.
             sys.entry_fly = flags >> 3 & 1 != 0;

@@ -1200,9 +1200,16 @@ impl Sysobj {
     /// The object class an objentry's type byte (+4) builds
     /// (FUN_1403df930): type 3 BOSS (FUN_1403f8da0) and 0xc L_BOSS add the
     /// boss bit and the pattern bits {2, 10, 15} (`+0xd10 |= 0x8404`); type 4
-    /// ZAKO and 0x15 L_ZAKO the ordinary-enemy bit 11. [U] The f32 2000.0
-    /// the boss constructor stores at +0x8e0 has no reader found.
-    pub fn set_class(&mut self, objentry_type: u8) {
+    /// ZAKO and 0x15 L_ZAKO the ordinary-enemy bit 11. The large kinds have
+    /// a pattern of their own: L_BOSS (FUN_1404199f0) bit 1, whose `patn`
+    /// row leaves no reaction to any hit, and L_ZAKO (FUN_14041ab50) bit 7,
+    /// which on the ground makes a throw a flinch and a flinch a slide.
+    /// All four take bit 15 when the entry's target type (+0x4a) is 2, large
+    /// (FUN_1403db840): anyone but the leader does 1 at most with a plain
+    /// hit. Types 0xd (FUN_14041a210) and 0x17 (FUN_14041a800) take bit 2. [U]
+    /// The f32 2000.0 the boss constructor stores at +0x8e0 has no reader
+    /// found.
+    pub fn set_class(&mut self, objentry_type: u8, target_type: u8) {
         self.objentry_type = objentry_type;
         match objentry_type {
             3 | 0xc => {
@@ -1212,6 +1219,15 @@ impl Sysobj {
             4 | 0x15 => self.class_flags |= class_flag::ZAKO,
             0xd => self.class_flags |= class_flag::TYPE_13,
             _ => {}
+        }
+        self.pattern_mask |= match objentry_type {
+            0xc => 1 << 1,
+            0x15 => 1 << 7,
+            0xd | 0x17 => 1 << 2,
+            _ => 0,
+        };
+        if matches!(objentry_type, 3 | 4 | 0xc | 0x15) && target_type == 2 {
+            self.pattern_mask |= 1 << 15;
         }
     }
 

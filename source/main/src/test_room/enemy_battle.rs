@@ -1677,6 +1677,7 @@ impl BattleActor {
                     character: entry.character,
                     entry_weight: assets.weight,
                     entry_flags: entry.flags,
+                    target_type: entry.target_type,
                     object_id: adopted
                         .as_ref()
                         .map_or_else(super::enemy_script::next_fighter_id, |o| o.id),

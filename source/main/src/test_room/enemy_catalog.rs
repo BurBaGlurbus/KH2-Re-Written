@@ -39,6 +39,8 @@ impl Category {
 pub struct Entry {
     /// The objentry's +0x48 word.
     pub flags: u16,
+    /// Objentry +0x4a (2: a large target).
+    pub target_type: u8,
     pub object_id: u32,
     pub character: u16,
     pub object_type: u8,
@@ -461,6 +463,7 @@ fn entry(
         .unwrap_or_else(|| model_name.clone());
     Ok(Entry {
         flags: object.flags,
+        target_type: object.target_type,
         object_id: object.object_id,
         character: object.character,
         object_type: object.object_type,
