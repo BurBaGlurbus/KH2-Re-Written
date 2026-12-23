@@ -447,7 +447,10 @@ impl Object {
                 continue;
             }
             if flags & act::GATED != 0 {
-                if self.sys.air_blocked() || self.sys.no_control() {
+                // What is attached to another (+0x6a0, FUN_1403da520) need
+                // not stand on the ground.
+                let blocked = self.sys.attached.is_none() && self.sys.air_blocked();
+                if blocked || self.sys.no_control() {
                     return;
                 }
                 self.acts.flags &= !act::GATED;
