@@ -276,7 +276,7 @@ pub fn mesh_matrix(bone: i32, bones: &ActorBones, position: Vec3, yaw: f32) -> O
     // [`origin_offset`], a bone's through its matrix less the root its
     // position already carries.
     let local = match bone {
-        0x4000 => Mat4::from_diagonal(Vec4::new(-1., -1., 1., 1.)),
+        0x4000 => flip,
         b if b >= 0 => {
             Mat4::from_translation(-bones.removed_root) * *bones.matrices.get(b as usize)?
         }
@@ -866,11 +866,13 @@ fn reaction_shapes(entries: &[object_collision::Entry], bones: usize) -> Vec<(Hi
 }
 
 /// A shape on the actor's origin (FUN_1403b50f0 case 0x4000) is offset by the
-/// object's rotation (+0x40) in engine axes, where up is -y and the engine yaw
-/// is pi minus the scene's: in the frame a scene yaw turns, x and y change sign.
-/// [`attack_shapes`]'s `[0, -200, -281]` of B_BB100 stands above the floor.
+/// object's rotation (+0x40) in engine axes, where up is -y. That rotation is
+/// the heading plus pi: an object looks along its matrix's -z (FUN_1403b56e0
+/// reads an attached one's heading so, FUN_1403b7ca0 turns the motion's step
+/// by either). So the offset goes to the scene like any point of a model:
+/// `[0, -200, -281]` of B_BB100's attack is 200 over the floor, 281 ahead.
 pub fn origin_offset(offset: Vec3) -> Vec3 {
-    Vec3::new(-offset.x, -offset.y, offset.z)
+    Vec3::new(offset.x, -offset.y, -offset.z)
 }
 
 /// The kind-18 camera-collision spheres FUN_140167c20 collects through

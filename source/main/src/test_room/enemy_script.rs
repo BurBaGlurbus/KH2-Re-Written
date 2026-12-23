@@ -693,7 +693,8 @@ impl Env for BrainEnv<'_> {
     /// FUN_1403b50f0 for Sora: 0x4000 his origin, 0x4001 the centre of his
     /// first enabled OBJ shape, both with his rotation, in the script's
     /// (engine) frame: the scene's (x, -y, -z) and the engine heading
-    /// pi - yaw. [U] His skeleton's own bones are not handed over.
+    /// pi - yaw, plus pi (`enemy_combat::origin_offset`). [U] His
+    /// skeleton's own bones are not handed over.
     fn bone_matrix(&self, object: u32, bone: u32) -> Option<[f32; 16]> {
         // The object's own skeleton: its origin (0x4000) or a posed bone.
         // Another fighter's object brings its own pose.
@@ -724,7 +725,7 @@ impl Env for BrainEnv<'_> {
             (PLAYER_OBJECT, 0x4001) => self.facts.player_centre,
             _ => return None,
         };
-        let (s, c) = (std::f32::consts::PI - self.player_yaw).sin_cos();
+        let (s, c) = (-self.player_yaw).sin_cos();
         let p = self.player;
         Some([
             c,
