@@ -1079,6 +1079,7 @@ fn start_mission_state() -> super::room_state::MissionState {
         mission_damage_seen: HashMap::new(),
         mission_tried: false,
         mission_failed: false,
+        game_over_wanted: false,
         mission_cleared: false,
         no_gameover: false,
         no_gameover_raised: false,

@@ -742,6 +742,8 @@ pub struct MissionState {
     pub mission_tried: bool,
     /// `trap_mission_failed` ran: a boss fight's room ends (boss_fight.rs).
     pub mission_failed: bool,
+    /// The failure's end calls the game over (`boss::fail_over`).
+    pub game_over_wanted: bool,
     pub mission_cleared: bool,
     /// DAT_142a11400 bit 17 (`trap_status_no_gameover`, a Coliseum round's
     /// mission sets it): Sora's fall raises 0x5a instead of the game over

@@ -22,6 +22,9 @@ use visual::{field_command_menu, hud, menu_screen};
 
 /// The definition a repeat clear opens.
 pub const REPEAT_CLEAR_MENU: u16 = 0x1a;
+/// The definition a failed mission of the kinds 2, 0x1e and 0x23 opens
+/// (FUN_1403fc7a0 mode 3), with the same two rows.
+pub const FAILED_MENU: u16 = 0x21;
 
 /// `pause.2ld`, the definitions, sys.bar's texts for one, the font.
 pub struct Source {

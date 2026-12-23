@@ -15,6 +15,10 @@
 //!    (`FUN_140152990` type 1), restores the party's HP and reloads the room
 //!    at the last entrance (`FUN_1403a0660`'s record, `FUN_1403a5650`).
 //!
+//! A failed mission calls the same task in mode 1 (`FUN_1403fcb10`,
+//! `boss::fail_over`): sound 0x33, no death event (the mission's own failure
+//! overlay has left the white-out holding) and no roll for Mickey.
+//!
 //! With Mickey's roll passed (FUN_1403fc7a0 task byte +0x14) the task
 //! opens pause definition 10 over the field instead (its callback
 //! FUN_1403fcc50): result 9 brings Mickey (state 7, FUN_1404158c0), result 8
@@ -26,7 +30,7 @@ use super::room_area::AreaRes;
 use super::room_camera::camera_input;
 use super::room_spawn::SoraRig;
 use super::room_state::{CameraOnly, CameraRig, Game};
-use super::{enemy_gallery, summon};
+use super::{Stage, enemy_gallery, summon};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use data::path_lookup::Library;
@@ -46,7 +50,9 @@ use visual::sprite_player::Sheet as SpriteSheet;
 use visual::{field_command_menu, hud, menu_screen, pause_menu};
 
 /// se000 sound 0x13 (`FUN_1401dd170(0x13)`) at the task's creation.
-const GAME_OVER_SOUND: u32 = 0x13;
+pub const GAME_OVER_SOUND: u32 = 0x13;
+/// Mode 1's.
+const MISSION_SOUND: u32 = 0x33;
 /// The death event's game-speed ops (`SeqGameSpeed` 0x20): from event frame
 /// 4 the speed is 0.1, from 20 it is 1.
 const SLOW: (f32, f32) = (4., 0.1);
@@ -287,6 +293,17 @@ impl Rt {
         }
     }
 
+    /// A failed mission's: nothing but the load is left to wait for.
+    fn mission(fell_at: ([f32; 3], f32), white: Fade) -> Self {
+        Self {
+            phase: Phase::Load,
+            white,
+            wait: LOAD_TICKS,
+            steps: false,
+            ..Self::new(fell_at)
+        }
+    }
+
     /// The event frame (30 per second at speed 1).
     pub fn frame(&self) -> f32 {
         self.clock / UNITS_PER_FRAME
@@ -501,7 +518,7 @@ fn lie(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, down: &mut u32) {
 pub fn tick(
     res: Option<ResMut<GameOverRes>>,
     mut game: ResMut<Game>,
-    area: Option<Res<AreaRes>>,
+    mut area: Option<ResMut<AreaRes>>,
     mut rig: ResMut<CameraRig>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
 ) {
@@ -560,6 +577,24 @@ pub fn tick(
             sora.vitals.hp = 0;
             sora.player.die(clips);
         }
+    }
+    let failed = std::mem::take(&mut game.mission_state.game_over_wanted);
+    if res.rt.is_none() && failed {
+        // FUN_1403a3910: the mission is torn down first.
+        let white = game
+            .mission
+            .take()
+            .map_or_else(Fade::default, |m| m.fail_fade());
+        let mut r = Rt::mission((game.sora.player.position, game.sora.player.yaw), white);
+        r.ambient = game.sound_state.ambient.take();
+        res.rt = Some(r);
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"game_over_start","tick":tick,"mission":true}));
+        crate::mods::code::note(code_mods::frame::event::GAME_OVER, 0, 0);
+        game.sound_requests
+            .sound_queue
+            .push((MISSION_SOUND, "game_over"));
+        return;
     }
     if res.rt.is_none() {
         // Sora's HP is 0, his DEAD motion plays and no Drive form catches
@@ -643,7 +678,8 @@ pub fn tick(
         Phase::Load => {
             r.load_tick();
             // FUN_140404d60 chose the summon's revive at the fall.
-            if r.phase == Phase::Screen && summon::tink_ready(&game) {
+            // (He has not fallen in a failed mission.)
+            if r.phase == Phase::Screen && game.sora.vitals.hp <= 0 && summon::tink_ready(&game) {
                 r.phase = Phase::Reraise;
                 // [I] FUN_140155790 isn't read: the white comes off here.
                 r.white = Fade::default();
@@ -715,6 +751,16 @@ pub fn tick(
                     (a.current.player.0.to_array(), a.current.player.1)
                 });
                 continue_reload(&mut game, &mut rig, &mut gallery, (position, yaw));
+                // A mission's room loads again (FUN_1403fcbe0 ->
+                // FUN_140152990 with its last entrance, arrival mode 1), and
+                // its mission with it.
+                if let Some(a) = area.as_mut()
+                    && !a.current.state.setup.missions.is_empty()
+                {
+                    load_again(a);
+                    end(rt, &mut game);
+                    return;
+                }
                 r.start_reload();
             }
         }
@@ -743,6 +789,22 @@ fn end(rt: &mut Option<Rt>, game: &mut Game) {
     }
     let tick = game.tick;
     game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
+}
+
+/// The room Sora is in, loaded again at the entrance he came by under the
+/// programs it runs; the screen is black already.
+fn load_again(area: &mut AreaRes) {
+    let c = &area.current;
+    let (target, programs) = ((c.world, c.area, c.state.entrance), c.programs);
+    super::debug_menu::warp_with(area, target, programs);
+    if let Some(t) = area.transition.as_mut() {
+        t.stage = Stage::Black;
+        t.arrival = Some(1);
+        t.fade.fade_out(1, false);
+        while t.fade.state == FadeState::Out {
+            t.fade.update(1.);
+        }
+    }
 }
 
 /// Continue: `FUN_1403a5650` restores every member's HP and the room loads

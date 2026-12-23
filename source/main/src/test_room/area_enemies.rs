@@ -147,7 +147,9 @@ fn fight_foe(
                     + if given_up { 1e5 } else { 0. }
             };
             let act = b.brain.description().to_lowercase();
-            let attacks = ["attack", "atk", "claw"].iter().any(|n| act.contains(n));
+            let attacks = ["attack", "atk", "claw", "shock", "rush", "spin"]
+                .iter()
+                .any(|n| act.contains(n));
             let away = match target.filter(|_| near < 400. && !given_up) {
                 Some(t) => t - sora,
                 None => at - sora,
@@ -159,6 +161,7 @@ fn fight_foe(
                     hp: b.brain.hp(),
                     away,
                     attacks,
+                    slams: act.contains("shock"),
                 },
             ))
         })

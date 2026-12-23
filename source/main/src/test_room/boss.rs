@@ -1474,6 +1474,11 @@ pub struct Mission {
     /// mission +0xf8), which `trap_mission_failed` plays (FUN_1403a3800 ->
     /// FUN_1403fb000(+0xf8, +0x10, 0)): a current event like the others.
     fail_event: Option<Overlay>,
+    /// The failure overlay's fade-out. The fade object steps with the
+    /// unscaled frame (DAT_140717484), so it fills while the overlay is slow.
+    fail_fade: visual::fade::Fade,
+    /// The failure has been handed on ([`fail_over`]).
+    fail_done: bool,
     /// +0x08: the mission's kind (0x1e for the Coliseum's).
     pub kind: u8,
     /// The kind-5 records' counts (FUN_1403fc210: number, first value,
@@ -1762,6 +1767,15 @@ impl Overlay {
             }
         }
         out
+    }
+
+    /// The first fade-out it has reached at `frame`: its length and whether
+    /// it is white.
+    fn fade_out_by(&self, frame: f32) -> Option<(u32, bool)> {
+        self.timeline.fades.iter().find_map(|f| {
+            let (fade_in, white) = crate::cutscene::screen::kind(f.kind)?;
+            (!fade_in && f.frame as f32 <= frame).then_some((f.duration as u32, white))
+        })
     }
 
     fn read(bytes: &[u8]) -> Option<Self> {
@@ -2190,6 +2204,8 @@ impl Mission {
             clear_event,
             complete_event,
             fail_event,
+            fail_fade: Default::default(),
+            fail_done: false,
             kind: *rec.get(8)?,
             counts,
             combo,
@@ -2246,21 +2262,25 @@ impl Mission {
         .any(Overlay::running)
     }
 
+    /// The failure overlay's fade as it stands.
+    pub fn fail_fade(&self) -> visual::fade::Fade {
+        self.fail_fade
+    }
+
     /// The fade the running overlays draw (at their own event frames).
     pub fn fade(&self) -> Option<[f32; 4]> {
         let mut out = None;
-        for o in [
-            &self.start_event,
-            &self.boss_event,
-            &self.clear_event,
-            &self.fail_event,
-        ]
-        .into_iter()
-        .flatten()
+        for o in [&self.start_event, &self.boss_event, &self.clear_event]
+            .into_iter()
+            .flatten()
         {
             if let Some(c) = o.fade() {
                 out = Some(c);
             }
+        }
+        if self.fail_fade.state != visual::fade::State::Idle {
+            let v = if self.fail_fade.white { 1. } else { 0. };
+            out = Some([v, v, v, f32::from(self.fail_fade.alpha) / 128.]);
         }
         out
     }
@@ -2856,8 +2876,8 @@ pub fn mission_tick(
                     let tick = game.tick;
                     game.event(serde_json::json!({"event":"mission_exit","tick":tick,"arg":arg}));
                 }
-                // thunk_FUN_1403a3800: the record's +0x18 sound (bank 0).
-                // [U] Its game-over overlays and jump.
+                // thunk_FUN_1403a3800: the record's +0x18 sound (bank 0) and
+                // the failure overlay; [`fail_over`] goes on from its end.
                 enemy::world::MissionCall::Failed => {
                     let sound = game.mission.as_ref().map_or(0, |m| m.fail_sound);
                     if sound != 0 {
@@ -2902,7 +2922,13 @@ pub fn mission_tick(
                 // FUN_1403a3ec0: the failed state lifted (the crate cleared
                 // +4 bit 4 and the lock). [U] FUN_1403ab4a0's battle state
                 // and the status bit 1 the room does not keep.
-                enemy::world::MissionCall::Return => game.mission_state.mission_failed = false,
+                enemy::world::MissionCall::Return => {
+                    game.mission_state.mission_failed = false;
+                    if let Some(m) = game.mission.as_mut() {
+                        m.fail_fade = Default::default();
+                        m.fail_done = false;
+                    }
+                }
                 // [U] FUN_1403a3e90's pause menu entry: the room keeps no
                 // per-kind pause entries.
                 enemy::world::MissionCall::ResetPauseMode => {}
@@ -3008,6 +3034,16 @@ pub fn mission_tick(
                 blur = Some((w, o.frame.unwrap_or(0.).floor() as i32));
             }
         }
+        if let Some(o) = m.fail_event.as_ref()
+            && let Some(f) = o.frame
+        {
+            if m.fail_fade.state == visual::fade::State::Idle
+                && let Some((n, white)) = o.fade_out_by(f)
+            {
+                m.fail_fade.fade_out(n, white);
+            }
+            m.fail_fade.update(1.);
+        }
         if m.state == 3 {
             // The clear overlay starts once the boss one has four frames
             // (DAT_140623b90) or fewer left.
@@ -3087,6 +3123,7 @@ pub fn mission_tick(
             .sound_queue
             .push((0x1b68, "mission_repeat_clear"));
     }
+    fail_over(&mut game, area.as_deref());
     if done {
         game.mission_state.mission_cleared = true;
         let end = game.mission.as_ref().and_then(|m| m.end);
@@ -3571,6 +3608,74 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
     );
 }
 
+/// What a failed mission comes to once its overlay is over and the fade it
+/// began holds (FUN_1403a3800, then FUN_1403a35c0 state 4 with code 8, and the
+/// game-over task's own wait for the fade, FUN_1403fcec0 state 2). The area's
+/// entry for signal 8 takes over, or the menu of the kinds [`raise_end`] knows
+/// (FUN_1403a3540); with neither the mission is torn down for the game over
+/// (FUN_1403a3910): the ordinary list, or for the kinds 2, 0x1e and 0x23 the
+/// one with a mission's rows.
+fn fail_over(game: &mut Game, area: Option<&AreaRes>) {
+    // [rewrite design] A code mod's own mission is its mod's to end.
+    if !game.mission_state.mission_failed || game.mod_ui.progress.mission_by.is_some() {
+        return;
+    }
+    let Some(m) = game.mission.as_mut() else {
+        return;
+    };
+    let waits = m.fail_event.as_ref().is_some_and(Overlay::running)
+        || m.fail_fade.state == visual::fade::State::Out;
+    if m.fail_done || waits {
+        return;
+    }
+    m.fail_done = true;
+    let (kind, overlay) = (m.kind, m.fail_event.is_some());
+    let answered = story_events::enabled()
+        && area.is_some_and(|a| {
+            ::area::script::find_entry(&a.current.state.setup.events, FAILED, -1).is_some()
+        });
+    // (Without an overlay or an entry the game over comes at once.)
+    let menu = kind_menu(kind) && (overlay || answered);
+    let list = matches!(kind, 2 | 0x1e | 0x23);
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"mission_fail_over","tick":tick,"kind":kind,
+        "answered":answered,"menu":menu,"list":list}),
+    );
+    if menu || answered {
+        drop_fail_fade(game);
+        raise_end(game, kind, Some((FAILED, -1)));
+    } else if list {
+        // FUN_1403fcad0. [U] Sora's model and the game-over set behind its
+        // list are not made: it stands over the field.
+        drop_fail_fade(game);
+        game.sound_requests
+            .sound_queue
+            .push((super::game_over::GAME_OVER_SOUND, "game_over"));
+        game.mission_state.choice_wanted = Some((mission_choice::FAILED_MENU, kind == 0x1e));
+    } else {
+        // FUN_1403fcb10.
+        game.mission_state.game_over_wanted = true;
+    }
+    super::story_fights::failed();
+}
+
+/// The failure overlay's fade is let go: what comes next has its own.
+fn drop_fail_fade(game: &mut Game) {
+    if let Some(m) = game.mission.as_mut() {
+        m.fail_fade = Default::default();
+        m.fail_event = None;
+    }
+}
+
+/// The signal a failed mission raises (FUN_1403a3800's code).
+const FAILED: i32 = 8;
+
+/// FUN_1403a3540's mask: the mission kinds whose end opens a list.
+fn kind_menu(kind: u8) -> bool {
+    kind < 0x21 && 0x1_0200_0004u64 >> kind & 1 != 0
+}
+
 /// FUN_1403a3540: missions of kinds 2, 25 and 32 and a repeat clear open
 /// pause definition 0x1a (FUN_1403ad480 / FUN_1402e4c20, mission_choice.rs); any other
 /// end raises its code to the area's entries (FUN_1403aabe0).
@@ -3578,7 +3683,7 @@ fn raise_end(game: &mut Game, kind: u8, end: Option<(i32, i32)>) {
     let Some((code, arg)) = end else {
         return;
     };
-    let menu = (kind < 0x21 && 0x1_0200_0004u64 >> kind & 1 != 0) || code == REPEAT_CLEAR;
+    let menu = kind_menu(kind) || code == REPEAT_CLEAR;
     let tick = game.tick;
     if menu {
         game.event(

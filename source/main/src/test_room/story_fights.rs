@@ -42,6 +42,8 @@ struct Run {
     /// ready while this one still runs).
     left_at: Option<u64>,
     fell: bool,
+    /// The fight's mission failed since the last tick.
+    failed: bool,
     lowest: Option<i32>,
     used: u32,
     cures: u32,
@@ -71,6 +73,8 @@ pub struct Foe {
     pub hp: i32,
     pub away: Vec3,
     pub attacks: bool,
+    /// The one going on strikes the floor.
+    pub slams: bool,
 }
 
 /// The fighter Sora is after.
@@ -114,6 +118,16 @@ pub fn step() -> Option<usize> {
     run(|r| r.at).and_then(|i| list.get(i)).map(|f| f.step - 1)
 }
 
+/// The fight's mission failed (`boss::fail_over`). The try is over, unless
+/// `KH2RW_STORY_CONTINUE=1` has him go on from the game over by Continue.
+pub fn failed() {
+    let goes_on = visual::env::var("KH2RW_STORY_CONTINUE").is_some_and(|v| v == "1");
+    if on() && !goes_on {
+        // (A step the story reaches by losing ends on that very signal.)
+        run(|r| r.failed = r.ends_on.is_none_or(|(s, _)| s != 8));
+    }
+}
+
 /// The drive's step Sora fell on (`story_drive::fell`).
 pub fn fell() {
     if on() {
@@ -124,7 +138,7 @@ pub fn fell() {
 /// How often a fight he falls in is played, as a player tries again: each
 /// time with another rhythm of his blows, guarding from farther off and
 /// healing sooner.
-const TRIES: u32 = 3;
+const TRIES: u32 = 4;
 
 /// Starts fight `at` (after `tries` falls), or ends the run after the last
 /// one.
@@ -224,7 +238,7 @@ fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Val
     let step = list().and_then(|l| l.get(at)).map(|f| f.step);
     let (lowest, used, cures, guards) = run(|r| (r.lowest, r.used, r.cures, r.guards));
     let tries = run(|r| r.tries) + 1;
-    let again = result == "fell" && tries < TRIES;
+    let again = matches!(result, "fell" | "failed") && tries < TRIES;
     let name = if again {
         "story_fight_try"
     } else {
@@ -258,6 +272,7 @@ pub fn tick(game: &mut Game, area: &AreaRes) -> bool {
         if r.left_at.is_some_and(|t| game.tick < t) {
             r.left_at = None;
             r.fell = false;
+            r.failed = false;
         }
         (r.at, r.left_at.is_some(), r.fell)
     });
@@ -285,6 +300,8 @@ pub fn tick(game: &mut Game, area: &AreaRes) -> bool {
         start(game, area, at + 1, 0);
     } else if fell {
         finish(game, area, "fell", serde_json::Value::Null);
+    } else if run(|r| r.failed) {
+        finish(game, area, "failed", serde_json::Value::Null);
     } else if run(|r| r.place) != here {
         finish(
             game,
@@ -342,7 +359,9 @@ pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
         }
     });
     *FOE.lock().unwrap_or_else(|e| e.into_inner()) = foe;
-    foe.map(|f| [f.away.x, f.away.z])
+    // Away from a slam, whose wave reaches far across the floor.
+    let turn = |f: &Foe| if f.slams { -1. } else { 1. };
+    foe.map(|f| [f.away.x * turn(&f), f.away.z * turn(&f)])
 }
 
 /// Whether he makes for the door a fight ends at: with no fighter left, or
@@ -394,6 +413,11 @@ pub fn attack(tick: u64) -> bool {
     let Some(f) = foe() else {
         return !leaving(tick) && tick.is_multiple_of(60);
     };
+    // (A swing at one far off only stops him: he hardly got to Dark Thorn,
+    // who crosses the hall in a leap.)
+    if f.slams || on_ground(f.away) > STRIKE * 2. {
+        return false;
+    }
     let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
     let every = if on_ground(f.away) < STRIKE { near } else { 45 };
     tick.is_multiple_of(every)

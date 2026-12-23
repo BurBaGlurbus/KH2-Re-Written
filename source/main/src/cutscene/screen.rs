@@ -20,7 +20,7 @@ pub struct LayerColour {
 }
 
 /// `(fade-in?, white?)` for a `SeqFade` type.
-fn kind(kind: i16) -> Option<(bool, bool)> {
+pub fn kind(kind: i16) -> Option<(bool, bool)> {
     Some(match kind {
         0 | 3 => (true, false),
         1 | 4 => (false, false),

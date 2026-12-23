@@ -80,10 +80,27 @@ most he has.
 | --- | --- | --- |
 | 58 | Hits that do no damage were not counted, so the first Dusk's fight never ended | T1530 |
 | 240 | The living door swallowed Sora and never let him go | T1531 |
+| 241 | Dark Thorn's grab never let go of Sora, and its throw did not reach the wall | T1532 |
+| 282 | Out of time, Demyx's mission failed and nothing followed: the fight went on for good | T1533 |
 
 Not faults: the lock-on stays on the possessed chandelier of step 240 when it is out of reach (the
 original keeps it while any target shape of it is live); Hades cannot be hurt in step 254, where
 the goal is the exit.
+
+Dark Thorn (step 241) was lost in four tries out of four, so his numbers were checked against the
+exe's tables (`atkp`, `enmp`, `lvpm`, `lvup`), Standard difficulty, battle level 13, Sora level 12:
+
+| Number | Table | In play |
+| --- | --- | --- |
+| His HP | sheet 22: 1000 % of 39 = 390, no prizes | 390 |
+| His strength against Sora's defence | 15 against 9 + 1 (armour) = 5 | 5 a hit at power 100 (348, 349, 350, 412) |
+| Power 150 and 200 | 8 and 10 | 8 (535) and 10 (536) |
+| Sora's hit and finisher | 11 against 8: 3 and 6 | 3 and 6 |
+
+Hits in the time after a hit do nothing, in play as by the code traced before. Step Vault and Catch
+came up and were taken in every try (3 to 6 pairs), Donald cured and the party used potions. So the
+numbers are right. He lost by how the test player played the second half of the fight: it swung at
+the air 800 to 2600 away and hardly got near him. It now runs until it is near.
 
 ## What is left
 
