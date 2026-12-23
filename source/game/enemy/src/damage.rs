@@ -81,9 +81,34 @@ impl Sysobj {
         self.motion_start(Self::present(clips, first, other), 0., clips);
     }
 
-    /// FUN_1403d4960: the knock slide.
+    /// The knock slide along the damage record's direction.
     fn damage_knock(&mut self, strength: f32) {
-        self.knock = actor_physics::Knock::new(horizontal(self.damage_direction), strength, 0.);
+        self.push(horizontal(self.damage_direction), strength);
+    }
+
+    /// FUN_1403ba190: whether a hit can slide or throw the object. It needs
+    /// a body against the map (its model has a collision entry of kind 0 or
+    /// 4), map collision (+0x120 bit 0 clear) and nothing that carries it,
+    /// or +0x6c8 bit 27; and +0x120 bit 7 is off. The Hydra has no such
+    /// body: it stays where it stands.
+    pub fn can_be_pushed(&self) -> bool {
+        let meets_the_map =
+            self.map_body.is_some() && self.flags & 1 == 0 && self.attached.is_none();
+        (meets_the_map || self.class_flags >> 27 & 1 != 0) && self.flags >> 7 & 1 == 0
+    }
+
+    /// FUN_1403d4960: the slide, for an object that can be pushed. A battle
+    /// sheet's own addition (+0x1c8) goes onto every strength; a negative
+    /// strength turns the direction round.
+    pub fn push(&mut self, direction: Vec3, strength: f32) {
+        if self.can_be_pushed() {
+            let bonus = if self.sheet != 0 {
+                self.hitback_addition as f32
+            } else {
+                0.
+            };
+            self.knock = actor_physics::Knock::new(direction, strength, bonus);
+        }
     }
 
     /// FUN_1403ba9a0: a jump mode, a range with `+0x18c` bit 5 or 24, or
@@ -108,13 +133,16 @@ impl Sysobj {
             self.damage_knock(strength);
         } else if self.damage_in_air() {
             self.air_flinch(4, clips);
-            let speed = strength * self.sstm.hit_back_to_jump;
-            self.jump_motions = crate::sysobj::JumpMotions::default();
-            self.steer = None;
-            self.fly = None;
-            self.fly_blow = None;
-            self.airborne = true;
-            self.start_jump(horizontal(self.damage_direction), 50., speed);
+            // FUN_1403d4800 has the slide's gate too.
+            if self.can_be_pushed() {
+                let speed = strength * self.sstm.hit_back_to_jump;
+                self.jump_motions = crate::sysobj::JumpMotions::default();
+                self.steer = None;
+                self.fly = None;
+                self.fly_blow = None;
+                self.airborne = true;
+                self.start_jump(horizontal(self.damage_direction), 50., speed);
+            }
         } else {
             self.end_fly_blow();
             self.flinch(clips);
@@ -548,7 +576,7 @@ impl Object {
             .sstm
             .knock_strength(knockback[0], combat::reaction_class(orig), reaction);
         match class {
-            1 => sys.knock = actor_physics::Knock::new(horizontal(direction), kb, 0.),
+            1 => sys.push(horizontal(direction), kb),
             2 => sys.flinch(clips),
             3 => sys.exec_damage_small(kb, clips),
             4 => {
@@ -612,7 +640,7 @@ impl Object {
                     sys.damage_reaction as u8,
                 );
                 let yaw = sys.yaw + turn;
-                sys.knock = actor_physics::Knock::new([yaw.sin(), 0., yaw.cos()], kb, 0.);
+                sys.push([yaw.sin(), 0., yaw.cos()], kb);
                 motion
             }
             2 => CYCLE_CRASH,
@@ -647,11 +675,11 @@ impl Object {
         sys.motion_start(reflect_motion, 0., env.clips(sys.model));
         sys.reaction = Reaction::Flinch;
         let strength = if hit_back < 0. { 50. } else { hit_back };
-        sys.knock = if strength > 0. {
-            actor_physics::Knock::new([-sys.yaw.sin(), 0., -sys.yaw.cos()], strength, 0.)
-        } else {
-            None
-        };
+        // FUN_1403d4650: through the slide's own gate.
+        sys.knock = None;
+        if strength > 0. {
+            sys.push([-sys.yaw.sin(), 0., -sys.yaw.cos()], strength);
+        }
         let clear = self.acts.clear();
         self.apply_actions(Some((world, env)), clear);
         let start = self.acts.start(b"mode_revenge");

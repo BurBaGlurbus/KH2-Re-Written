@@ -555,15 +555,12 @@ fn set_jump_motion(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
 /// 1:146 FUN_14042b720 -> FUN_1403d4960: ask for a knock-back along a
 /// direction with a strength. A negative strength flips the direction; the
 /// slide is (strength + the sheet's hit-back addition) * 0.1 and decays.
-/// [U] The routine's first gate (FUN_1403ba190: the +0x9b8 bit 0 / +0x6c8 bit
-/// 27 conditions) is reduced to its last test, the "no knock" flag (+0x120
-/// bit 7).
 fn obj_hitback(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let direction = read_native(ctx, m, args[1].value)?;
     let strength = args[2].as_float();
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let sys = &mut ctx.object(id)?.sys;
-    if sys.flags >> 7 & 1 != 0 {
+    if !sys.can_be_pushed() {
         return Ok(());
     }
     let (mut d, mut s) = ([direction[0], direction[1], direction[2]], strength);
@@ -572,7 +569,7 @@ fn obj_hitback(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
         d = d.map(|c| -c);
     }
     sys.hitback = [d[0], d[1], d[2], s];
-    sys.knock = actor_physics::Knock::new(d, s, sys.hitback_addition as f32);
+    sys.push(d, s);
     Ok(())
 }
 
