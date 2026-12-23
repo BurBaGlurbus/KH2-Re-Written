@@ -746,6 +746,9 @@ impl enemy::env::Clips for Clips {
     fn root_delta(&self, slot: usize, tick: u32) -> [f32; 3] {
         dusk::Clips::root_delta(self, slot, tick)
     }
+    fn root_place(&self, slot: usize, tick: u32) -> [f32; 3] {
+        shadow::Clips::root(self, slot, tick)
+    }
     fn advance(&self, slot: usize, tick: u32) -> u32 {
         dusk::Clips::advance(self, slot, tick)
     }
@@ -2556,11 +2559,17 @@ pub fn tick(
                 if let Some(battle) = actor.battle.as_mut()
                     && let Brain::Script(s) = &mut battle.brain
                 {
+                    let groups = battle.assets.default_groups;
+                    let body = battle.pose.body.iter();
+                    let body = body
+                        .map(|b| (b.group, b.centre))
+                        .find(|b| s.group_on(b.0.into(), groups));
                     s.set_own_pose(super::enemy_script::OwnPose {
                         bones: battle.bones.clone(),
                         position: actor.position,
                         yaw: actor.yaw,
                         centres: battle.assets.centres,
+                        body: body.map(|b| b.1),
                     });
                 }
                 // FUN_14040a2b0 at the object's creation, then FUN_14040a380

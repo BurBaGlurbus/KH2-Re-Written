@@ -727,6 +727,25 @@ pub fn tick(
         &pooh,
         &minigames,
     );
+    // [Test aid] `KH2RW_AREA_DEBUG`: the commands attacks carry, and the
+    // state a chained one waits for.
+    if (!inputs.attacks.is_empty() || inputs.sora.state.is_some())
+        && tick.is_multiple_of(5)
+        && visual::env::var("KH2RW_AREA_DEBUG").is_some()
+    {
+        let carried: Vec<_> = (inputs.attacks.iter())
+            .map(|s| serde_json::json!([s.owner, s.command, s.centre, s.radius, s.height]))
+            .collect();
+        let stand: Vec<_> = (actors.iter())
+            .map(|a| serde_json::json!([a.id, a.entry, a.position.to_array()]))
+            .collect();
+        game.event(
+            serde_json::json!({"event":"attack_commands","tick":tick,"actors":stand,
+            "attacks":carried,"state":inputs.sora.state,"sora":inputs.sora.centre,
+            "disabled":inputs.sora.disabled,"no_shapes":inputs.sora.no_shapes,
+            "battle":inputs.sora.battle,"form":inputs.sora.form}),
+        );
+    }
     // [Test aid] What the search is given of the talk the story drive
     // stands Sora at, for a talk that is never offered.
     if super::story_drive::wants_talk(tick) && tick.is_multiple_of(60) {

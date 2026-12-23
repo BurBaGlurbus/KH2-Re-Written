@@ -12,6 +12,11 @@ pub trait Clips {
     fn loop_start(&self, slot: usize) -> u32;
     /// Root displacement over the step after `tick`, in model space.
     fn root_delta(&self, slot: usize, tick: u32) -> Vec3;
+    /// The root's place at `tick`, in model space (a carried object's own
+    /// motion moves it off its holder by this).
+    fn root_place(&self, _slot: usize, _tick: u32) -> Vec3 {
+        [0.; 3]
+    }
     /// Motion clock producer: the native 0 -> 2 first step, then +1.
     fn advance(&self, _slot: usize, tick: u32) -> u32 {
         tick.saturating_add(1)

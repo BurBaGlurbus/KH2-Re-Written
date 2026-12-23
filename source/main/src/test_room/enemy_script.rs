@@ -37,6 +37,8 @@ struct BrainEnv<'a> {
     own_collider: Option<u32>,
     /// The object and its posed bones, place and heading (`OwnPose`).
     own_pose: Option<(u32, &'a OwnPose)>,
+    /// The same of the other fighters' objects standing in its list.
+    lent_poses: &'a [(u32, OwnPose)],
 }
 
 /// A battle actor's bones as the host last posed them (one tick old when
@@ -51,6 +53,8 @@ pub struct OwnPose {
     /// from the root in its turned frame (the object's own collision
     /// centres, as `spell_fx` takes them for an actor).
     pub centres: [glam::Vec3; 2],
+    /// Its body centre in the scene, on its posed bone (FUN_1403c9c00).
+    pub body: Option<glam::Vec3>,
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -204,6 +208,9 @@ impl EnemyClips for ClipView<'_> {
     }
     fn root_delta(&self, slot: usize, tick: u32) -> Vec3 {
         EnemyClips::root_delta(self.base, slot, tick)
+    }
+    fn root_place(&self, slot: usize, tick: u32) -> Vec3 {
+        EnemyClips::root_place(self.base, slot, tick)
     }
     fn advance(&self, slot: usize, tick: u32) -> u32 {
         EnemyClips::advance(self.base, slot, tick)
@@ -678,8 +685,10 @@ impl Env for BrainEnv<'_> {
     /// pi - yaw. [U] His skeleton's own bones are not handed over.
     fn bone_matrix(&self, object: u32, bone: u32) -> Option<[f32; 16]> {
         // The object's own skeleton: its origin (0x4000) or a posed bone.
-        if let Some((own, pose)) = self.own_pose
-            && own == object
+        // Another fighter's object brings its own pose.
+        let lent = || self.lent_poses.iter().find(|(id, _)| *id == object);
+        let own = self.own_pose.filter(|&(own, _)| own == object);
+        if let Some(pose) = own.map(|(_, p)| p).or_else(|| lent().map(|(_, p)| p))
             && object != PLAYER_OBJECT
         {
             let code = i32::try_from(bone).ok()?;
@@ -690,6 +699,9 @@ impl Env for BrainEnv<'_> {
                 0x4009 => Some(pose.centres[1]),
                 _ => None,
             };
+            if let Some(at) = pose.body.filter(|_| code == 0x4001) {
+                return super::enemy_combat::mesh_matrix(0x4000, &pose.bones, at, pose.yaw);
+            }
             if let Some(c) = centre {
                 let at = pose.position + glam::Quat::from_rotation_y(pose.yaw) * c;
                 return super::enemy_combat::mesh_matrix(0x4000, &pose.bones, at, pose.yaw);
@@ -1219,6 +1231,8 @@ pub struct ScriptBrain {
     pub collider: Option<u32>,
     /// Its bones as the host last posed them (`set_own_pose`).
     own_pose: Option<OwnPose>,
+    /// Those of the other fighters' objects lent to it (`lend_objects`).
+    lent_poses: Vec<(u32, OwnPose)>,
     /// What the host last logged the object riding (obj+0x9d8).
     pub ride_seen: Option<enemy::env::Riding>,
     /// The mixer key of each `obj_play_se_loop` handle the script holds,
@@ -1563,6 +1577,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1626,6 +1641,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1686,6 +1702,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1795,6 +1812,7 @@ impl ScriptBrain {
             occ: Vec::new(),
             collider: None,
             own_pose: None,
+            lent_poses: Vec::new(),
             ride_seen: None,
             sound_loop_keys: std::collections::HashMap::new(),
         }
@@ -1817,6 +1835,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1940,6 +1959,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -2058,6 +2078,9 @@ impl ScriptBrain {
         };
         let mut own = std::mem::replace(&mut self.object, stub);
         own.sys.model |= own.sys.entry_id;
+        if let Some(pose) = &self.own_pose {
+            to.lent_poses.push((own.id, pose.clone()));
+        }
         put(&mut to.world.objects, own);
         for slot in &mut self.world.objects {
             if let Some(o) = slot.take() {
@@ -2069,6 +2092,7 @@ impl ScriptBrain {
 
     /// Back from `from`, after its tick.
     pub fn take_back_objects(&mut self, from: &mut Self) {
+        from.lent_poses.retain(|(id, _)| *id != self.object.id);
         let id = self.object.id as usize;
         if let Some(mut own) = from.world.objects.get_mut(id).and_then(Option::take) {
             own.lent = false;
@@ -2116,6 +2140,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2279,6 +2304,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2576,6 +2602,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3613,6 +3640,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -3639,6 +3667,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4033,6 +4062,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -4080,6 +4110,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4170,6 +4201,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4196,6 +4228,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4263,6 +4296,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4303,6 +4337,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4370,6 +4405,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -4430,6 +4466,7 @@ impl ScriptBrain {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            lent_poses: &self.lent_poses,
             room: None,
             clips: ClipView {
                 base: &self.clips,

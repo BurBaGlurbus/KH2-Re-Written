@@ -2135,6 +2135,34 @@ impl World {
                 .or(own.filter(|o| o.id == holder))
                 .map(|o| o.sys.position)
         };
+        // FUN_1403ccb90 on its holder's own frame: moved by where its own
+        // motion's root is now, turned with the holder (FUN_1403c7b20: by
+        // nothing while it blends), and without flag bit 1 it faces as the
+        // holder does. [U] A bone's own turn is not read here, and what Sora
+        // holds is placed by the host.
+        let carry = |object: &mut Object, a: crate::sysobj::Attach, holder_yaw: Option<f32>| {
+            let Some(yaw) = holder_yaw.filter(|_| matches!(a.bone, 0x4000 | 0x4002)) else {
+                return;
+            };
+            let sys = &mut object.sys;
+            if sys.motion.blend <= 0. {
+                let clips = env.clips(sys.model);
+                let root = clips.root_place(sys.motion.slot, sys.motion.tick);
+                let (sin, cos) = yaw.sin_cos();
+                sys.position[0] += root[0] * cos + root[2] * sin;
+                sys.position[1] += root[1];
+                sys.position[2] += root[2] * cos - root[0] * sin;
+            }
+            if a.flags & 2 == 0 {
+                sys.yaw = yaw;
+            }
+        };
+        let facing = |holder: ObjId, world: &World, own: Option<&Object>| {
+            let o = world.objects.get(holder as usize).and_then(|o| o.as_deref());
+            (o.or(own.filter(|o| o.id == holder)))
+                .filter(|_| holder != PLAYER_OBJECT)
+                .map(|o| o.sys.yaw)
+        };
         // Carried objects of the list (the holder may be `me`).
         for id in 0..self.objects.len() {
             let Some(a) = self.objects[id]
@@ -2144,10 +2172,12 @@ impl World {
             else {
                 continue;
             };
+            let yaw = facing(a.to, self, me.as_deref());
             if let Some(p) = place(a.to, a.bone, self, me.as_deref())
                 && let Some(o) = self.objects[id].as_mut()
             {
                 o.sys.position = p;
+                carry(o, a, yaw);
             }
         }
         // Sora carried by an object (a grab, FUN_1403d9fe0 on him): the host
@@ -2164,6 +2194,7 @@ impl World {
             && let Some(p) = place(a.to, a.bone, self, None)
         {
             object.sys.position = p;
+            carry(object, a, facing(a.to, self, None));
             // FUN_1403d9fe0 without flag bit 1 clears the carried object's
             // own offset and turn (+0x680..+0x68f), and FUN_1403ccb90 then
             // builds its matrix on its holder's: code 0x4002 is the
