@@ -130,14 +130,18 @@ fn fight_foe(
         })
         .count();
     let given = super::reaction_command::enemy_record(&gallery.actors, 0).is_some();
+    let fights = |a: &enemy_gallery::GalleryActor| {
+        let kind = gallery.catalog.entries[a.entry].object_type;
+        matches!(kind, 3 | 4 | 12 | 0x15)
+    };
+    let enemies = gallery.actors.iter().filter(|a| fights(a));
+    let health = enemies.filter_map(|a| Some(a.battle.as_ref()?.brain.hp()));
+    super::story_fights::note_health(health.sum(), game.tick);
     gallery
         .actors
         .iter()
         .filter_map(|a| {
-            let fighter = matches!(
-                gallery.catalog.entries[a.entry].object_type,
-                3 | 4 | 12 | 0x15
-            );
+            let fighter = fights(a);
             let b = a.battle.as_ref().filter(|b| b.brain.alive())?;
             let at = Vec3::from_array(b.brain.position());
             // (The target is the middle of a shape, some way over the feet;
@@ -201,6 +205,14 @@ fn fight_foe(
                     let radius = if wide { s.radius } else { 0. };
                     (s.centre - (sora + Vec3::Y * 85.), radius, first)
                 })
+                // (Hercules' ball carries its command itself.)
+                .chain(b.brain.script_attacks().into_iter().filter_map(|a| {
+                    let command = a.rc.as_ref()?.command;
+                    let first = super::story_fights::worth_any_way(command)
+                        && !super::story_fights::spent(command, game.tick);
+                    let to = Vec3::from_array(a.position) - (sora + Vec3::Y * 85.);
+                    first.then_some((to, 0., true))
+                }))
                 .min_by(|a, b| a.0.length().total_cmp(&b.0.length()))
                 .filter(|&(way, radius, first)| {
                     let far = way.length();

@@ -72,6 +72,9 @@ struct Run {
     round: Option<(u64, Vec<Vec3>)>,
     /// When the pot last came down on the Hydra (Phil One-Two's second press).
     stunned_at: Option<u64>,
+    /// The HP the enemies had together and when a blow last took of it.
+    health: i32,
+    hurt_at: Option<u64>,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -552,6 +555,9 @@ pub fn attack(tick: u64) -> bool {
     if f.given {
         return tick.is_multiple_of(10);
     }
+    if walled(&f) {
+        return tick.is_multiple_of(12);
+    }
     // (A swing at one far off only stops him: he hardly got to Dark Thorn,
     // who crosses the hall in a leap.)
     if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. || going_round() {
@@ -719,10 +725,10 @@ pub const ONE_TWO: [u16; 2] = [346, 420];
 
 /// The commands he goes any way for: Phil One-Two stuns the Hydra's heads,
 /// which grow back otherwise, the crane swung out over the bank (274) is the
-/// only way up to what Pete stole, and Space Paranoids' computers are won by
-/// their Freeze.
+/// only way up to what Pete stole, Space Paranoids' computers are won by
+/// their Freeze, and Hercules' ball (Aura Sphere, 463) lets Hades be hurt.
 pub fn worth_any_way(command: u16) -> bool {
-    command == ONE_TWO[0] || command == 274 || shown_far_off(command)
+    command == ONE_TWO[0] || matches!(command, 274 | 463) || shown_far_off(command)
 }
 
 /// Freeze (516, 517) shows from anywhere around a computer, dimmed until he
@@ -731,10 +737,26 @@ pub fn shown_far_off(command: u16) -> bool {
     matches!(command, 516 | 517)
 }
 
-/// Whether Phil One-Two is left alone at `tick`: the heads lie stunned, and
-/// he strikes them.
+/// Whether a command is left alone at `tick`: Phil One-Two while the heads
+/// lie stunned and Aura Sphere while Hades takes harm, for he strikes them.
 pub fn spent(command: u16, tick: u64) -> bool {
-    command == ONE_TWO[0] && run(|r| r.stunned_at).is_some_and(|at| (at..at + 1000).contains(&tick))
+    let within = |at: Option<u64>, n| at.is_some_and(|at| (at..at + n).contains(&tick));
+    match command {
+        c if c == ONE_TWO[0] => within(run(|r| r.stunned_at), 1000),
+        463 => within(run(|r| r.hurt_at), 240),
+        _ => false,
+    }
+}
+
+/// The enemies' HP together, each tick: less than the last tick's, one was
+/// hurt.
+pub fn note_health(health: i32, tick: u64) {
+    run(|r| {
+        if health < r.health {
+            r.hurt_at = Some(tick);
+        }
+        r.health = health;
+    });
 }
 
 /// The commands that let Sora out of Zexion's book (his script's TR11).
@@ -827,6 +849,13 @@ fn burn(game: &Game, tick: u64) -> Option<u8> {
 /// them, and Valor Form has none.
 fn water() -> bool {
     matches!(step(), Some(281 | 638))
+}
+
+/// Up against the wall round the MCP (step 690), who stands far behind it: a
+/// panel has HP of its own and offers its command once it is broken, but no
+/// lock takes hold of it.
+fn walled(f: &Foe) -> bool {
+    step() == Some(689) && (1700. ..2300.).contains(&on_ground(f.away)) && f.call.is_none()
 }
 
 /// Asks for Valor Form when it can be taken.
