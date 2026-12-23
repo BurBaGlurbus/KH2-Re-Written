@@ -566,11 +566,7 @@ impl Mixer {
             true
         });
         if let Some(reverb) = self.reverb.as_mut().filter(|r| r.wet > 0.) {
-            for (pair, &x) in sum.as_chunks_mut::<2>().0.iter_mut().zip(&send) {
-                let y = reverb.process(x) * reverb.wet;
-                pair[0] += y;
-                pair[1] += y;
-            }
+            reverb.add(&send, &mut sum);
         }
         self.send = send;
         let mut peak = 0u16;

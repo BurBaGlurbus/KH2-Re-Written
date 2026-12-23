@@ -21,6 +21,8 @@ const ALLPASSES: [usize; 2] = [556, 441];
 /// Preset 4's high frequencies die 20 times faster (DecayHFRatio 0.05):
 /// a strong one-pole damping in the combs [inference].
 const DAMPING: f32 = 0.6;
+/// A tail smaller than this is silence (`Reverb::add`).
+const STILL: f32 = 1e-20;
 
 /// FUN_140137c00: a row's reverb word as the level (−1 → 20).
 pub fn level(row: i16) -> f32 {
@@ -71,6 +73,9 @@ impl Allpass {
 pub struct Reverb {
     combs: Vec<Comb>,
     allpasses: Vec<Allpass>,
+    /// Nothing is left ringing: every cell is zero, so silence in gives
+    /// silence out and `add` has nothing to do.
+    still: bool,
     /// The wet return on left and right: presetWet × level.
     pub wet: f32,
 }
@@ -102,12 +107,54 @@ impl Reverb {
         Self {
             combs,
             allpasses,
+            still: true,
             wet: PRESET_WET * level(-1),
         }
     }
 
+    /// Adds the wet return of the mono `send` to the stereo `sum`.
+    ///
+    /// Once the last sending sound has died away the tail falls to the
+    /// smallest floats there are and stays there for good (rounding cancels
+    /// the decay), where every multiplication is many times slower. A tail
+    /// below `STILL` is let go instead: samples are whole numbers up to
+    /// 32767, which it is far too small to change.
+    pub fn add(&mut self, send: &[f32], sum: &mut [f32]) {
+        let silent = send.iter().all(|&x| x == 0.);
+        if silent && self.still {
+            return;
+        }
+        for (pair, &x) in sum.as_chunks_mut::<2>().0.iter_mut().zip(send) {
+            let y = self.process(x) * self.wet;
+            pair[0] += y;
+            pair[1] += y;
+        }
+        self.still = silent && self.settle();
+    }
+
+    /// Whether nothing above `STILL` is left; what is left is then cleared.
+    fn settle(&mut self) -> bool {
+        let quiet = |cells: &[f32]| cells.iter().all(|x| x.abs() < STILL);
+        if !self
+            .combs
+            .iter()
+            .all(|c| c.store.abs() < STILL && quiet(&c.buffer))
+            || !self.allpasses.iter().all(|a| quiet(&a.buffer))
+        {
+            return false;
+        }
+        for c in &mut self.combs {
+            c.store = 0.;
+            c.buffer.fill(0.);
+        }
+        for a in &mut self.allpasses {
+            a.buffer.fill(0.);
+        }
+        true
+    }
+
     /// One mono input sample to the wet output.
-    pub fn process(&mut self, x: f32) -> f32 {
+    fn process(&mut self, x: f32) -> f32 {
         let mut y = self.combs.iter_mut().map(|c| c.process(x)).sum::<f32>() * 0.25;
         for a in &mut self.allpasses {
             y = a.process(y);
