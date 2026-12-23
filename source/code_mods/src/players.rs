@@ -87,6 +87,8 @@ struct State {
     /// Host API 1.20 (`other_body`): the players whose body the game does
     /// not draw (a mod draws them).
     unseen: [bool; SLOTS],
+    /// Host API 1.21 (`players_fall_waits`).
+    fall_waits: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -102,6 +104,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     faces: [const { None }; SLOTS],
     poses: [const { None }; SLOTS],
     unseen: [false; SLOTS],
+    fall_waits: false,
 });
 
 /// The mod that last changed what is shown here or the duel (its
@@ -290,6 +293,16 @@ pub fn body_hidden(slot: u8) -> bool {
     with(|s| s.unseen.get(usize::from(slot)).copied()).flatten() == Some(true)
 }
 
+/// Host API 1.21: while another player of the party stands somewhere he will
+/// be taken to, a fallen Sora waits where he lies: no game over.
+pub fn set_fall_waits(on: bool) {
+    with(|s| s.fall_waits = on);
+}
+
+pub fn fall_waits() -> bool {
+    with(|s| s.fall_waits) == Some(true)
+}
+
 /// The mods stopped (or were reloaded).
 pub fn reset() {
     touch(0);
@@ -305,5 +318,6 @@ pub fn reset() {
         s.seat = None;
         s.poses = [const { None }; SLOTS];
         s.unseen = [false; SLOTS];
+        s.fall_waits = false;
     });
 }

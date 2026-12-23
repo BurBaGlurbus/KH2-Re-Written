@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 20;
+pub const API_MINOR: u32 = 21;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.20";
+pub const API: &str = "1.21";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -6415,6 +6415,15 @@ pub mod players {
     /// picks. It holds for that slot until changed.
     pub fn body(slot: u8, shown: bool) -> Result<(), Error> {
         done(crate::sys::other_body(i32::from(slot), i32::from(shown)))
+    }
+
+    /// Whether a fallen Sora waits where he lies (host API 1.21): with
+    /// `true` there is no game over while he lies, as when another player
+    /// stands in the room. A mod says it while the party's last standing
+    /// player is in another room and the fallen one will be taken there.
+    /// It holds until changed (or the mods stop).
+    pub fn set_fall_waits(on: bool) -> Result<(), Error> {
+        done(crate::sys::players_fall_waits(i32::from(on)))
     }
 
     /// Where the field shows another player's Sora, or the world map his

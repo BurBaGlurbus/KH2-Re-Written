@@ -33,6 +33,13 @@ pub fn travel(
     let Some(t) = session::take_travel(|_| true) else {
         return;
     };
+    // A fallen player goes along on his feet, as he gets up when a fight is
+    // over: the next room makes Sora anew, who would walk there with no HP.
+    if !game.versus && game.sora.vitals.hp == 0 {
+        let v = &mut game.sora.vitals;
+        let half = v.target.max_hp / 2;
+        super::game_over::stand(v, half);
+    }
     let tick = game.tick;
     game.event(
         serde_json::json!({"event":"mod_travel","tick":tick,"to":format!("{t:?}"),

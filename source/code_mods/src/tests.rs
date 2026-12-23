@@ -3824,6 +3824,32 @@ fn the_asks_of_1_20_reach_the_game() {
     players::set_body_hidden(2, false);
 }
 
+/// Host API 1.21: a fallen Sora of a party waits, until said otherwise.
+#[test]
+fn a_fallen_sora_waits_while_a_mod_says_so() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "players_fall_waits" (func $waits (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (i32.ne (call $waits (i64.eq (call $tick) (i64.const 1))) (i32.const 0))
+          (then unreachable))))"#;
+    let mut rt = Runtime::start(vec![start("asks121", wat, spec(&[Group::Players], 18, 18))]);
+    started(&mut rt);
+    for (tick, waits) in [(1, true), (2, false)] {
+        rt.tick(&Arc::new(Snapshot {
+            tick,
+            ..Default::default()
+        }));
+        assert!(
+            matches!(rt.slots[0].status, Status::Running { .. }),
+            "{:?}",
+            rt.slots[0].status
+        );
+        assert_eq!(players::fall_waits(), waits, "tick {tick}");
+    }
+}
+
 /// The C header (modding/c/kh2mod.h, written by tools/modding_c_header.py
 /// from the SDK's sys.rs) declares the host's functions, each once, and
 /// says the host's API version: run the script again when this fails.

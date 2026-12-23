@@ -793,4 +793,6 @@ unsafe extern "C" {
     pub safe fn camp_page_close() -> i32;
     /// 1.20
     pub safe fn other_body(slot: i32, shown: i32) -> i32;
+    /// 1.21
+    pub safe fn players_fall_waits(on: i32) -> i32;
 }

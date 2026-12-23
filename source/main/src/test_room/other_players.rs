@@ -38,7 +38,7 @@ const PRESS_WAIT: i64 = 30;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-pub(super) const FORMAT: u8 = 9;
+pub(super) const FORMAT: u8 = 10;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -79,6 +79,10 @@ pub struct State {
     pub uses: Vec<(u8, u8)>,
     /// The floor material under him (his footsteps' sounds).
     pub ground: u8,
+    /// His spells' levels by magic type (`MagicRt::levels`) and his Magic:
+    /// what he casts is as strong here as in his own game.
+    pub levels: [u8; 6],
+    pub magic: i32,
     /// His Wisdom bullets: key (his game's serial), position, direction
     /// (KHC `FighterState::bullets`).
     pub bullets: Vec<(u64, [f32; 3], [f32; 3])>,
@@ -232,6 +236,8 @@ impl State {
             }
         }
         w.push(self.ground);
+        w.extend_from_slice(&self.levels);
+        u16(&mut w, small(self.magic));
         let bullets = &self.bullets[..self.bullets.len().min(BULLETS)];
         w.push(bullets.len() as u8);
         for &(key, pos, dir) in bullets {
@@ -286,6 +292,11 @@ impl State {
         let casts = pairs()?;
         let uses = pairs()?;
         let ground = r.u8()?;
+        let mut levels = [0; 6];
+        for l in &mut levels {
+            *l = r.u8()?;
+        }
+        let magic = small_of(r.u16()?);
         let count = usize::from(r.u8()?).min(BULLETS);
         let mut bullets = Vec::with_capacity(count);
         for _ in 0..count {
@@ -317,6 +328,8 @@ impl State {
             casts,
             uses,
             ground,
+            levels,
+            magic,
             bullets,
             fight,
         })
@@ -396,6 +409,8 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             RoomWorld::Map(map) => map.floor_ground(),
             RoomWorld::Triangles(_) => 0,
         },
+        levels: game.magic.as_ref().map_or([0; 6], |m| m.levels),
+        magic: vitals.attacker.magic,
         bullets: game
             .drive
             .as_ref()
@@ -757,6 +772,14 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
         while remote.cast.len() > 16 {
             remote.cast.pop_first();
         }
+        // What he casts goes by his own levels and Magic, not by those this
+        // game's Sora has (`rival::own_from` copied them).
+        if let Some(r) = game.rivals.iter_mut().find(|r| r.slot == slot) {
+            r.fighter.vitals.attacker.magic = s.magic;
+            if let Some(m) = r.own.magic.as_mut() {
+                m.levels = s.levels;
+            }
+        }
         for (item, what) in begin {
             if item {
                 use_item(game, slot, what);
@@ -828,10 +851,16 @@ fn as_rival(game: &mut Game, slot: u8, f: impl FnOnce(&mut Game)) {
 }
 
 /// His game says he began spell `magic`: it begins here on his own magic
-/// (its cast effect, voice and sound), with the MP his state shows.
+/// (its cast effect, voice and sound). His game has taken the cast, so this
+/// one does not refuse it for MP: a charge the release began here would never
+/// run down (he has no tick of his own here), and refuse every cast after it.
+/// (`show` puts back the MP of his state.)
 fn cast(game: &mut Game, slot: u8, magic: u8) {
     let tick = game.tick;
     as_rival(game, slot, |game| {
+        let p = &mut game.sora.player;
+        p.mp = magic::Mp::new(p.mp.max);
+        p.mp_charging = false;
         let ok = magic_room::request(game, magic, tick);
         game.event(serde_json::json!({"event":"other_player_cast","tick":tick,
             "slot":slot,"magic":magic,"ok":ok}));
@@ -884,19 +913,30 @@ fn raised(game: &mut Game, by: u8, given: &[([f32; 3], f32, i32)]) {
     if game.versus || game.sora.vitals.hp > 0 || !game.sora.player.dead() {
         return;
     }
-    let at = game.sora.player.position;
+    let most = game.sora.vitals.target.max_hp;
+    let Some(hp) = raise_hp(game.sora.player.position, most, given) else {
+        return;
+    };
+    super::game_over::stand(&mut game.sora.vitals, hp);
+    let (tick, hp) = (game.tick, game.sora.vitals.hp);
+    game.event(serde_json::json!({"event":"party_raised","tick":tick,"by":by,"hp":hp}));
+}
+
+/// The HP a Sora down at `at`, with `most` at most, gets up with from these
+/// heals (centre, reach, HP); None when none of them reaches him.
+fn raise_hp(at: [f32; 3], most: i32, given: &[([f32; 3], f32, i32)]) -> Option<i32> {
     let near = |c: &[f32; 3], reach: f32| {
         reach.is_infinite() || (at[0] - c[0]).hypot(at[2] - c[2]) < reach
     };
     let heals = given.iter().filter(|(c, reach, _)| near(c, *reach));
-    let Some(heal) = heals.map(|g| g.2).max() else {
-        return;
-    };
-    let v = &mut game.sora.vitals;
-    let most = v.target.max_hp;
-    v.hp = heal.max(most / 2).clamp(1, most.max(1));
-    let (tick, hp) = (game.tick, v.hp);
-    game.event(serde_json::json!({"event":"party_raised","tick":tick,"by":by,"hp":hp}));
+    let heal = heals.map(|g| g.2).max()?;
+    Some(heal.max(most / 2).clamp(1, most.max(1)))
+}
+
+/// A fallen Sora lies there while a player of his party stands: no menu of
+/// his stays or comes up over it.
+pub fn lies_on(game: &Game) -> bool {
+    !game.versus && (here(game) || players::fall_waits())
 }
 
 /// His swings, voices, cloth sounds, footsteps on his own floor and ground
@@ -1590,6 +1630,8 @@ mod tests {
             casts: vec![(3, 1), (0, 2)],
             uses: vec![(5, 0)],
             ground: 7,
+            levels: [1, 2, 3, 0, 1, 2],
+            magic: 42,
             bullets: vec![((3 << 40) | 9, [1., 2., 3.], [0., 0.6, 0.8])],
             fight: vec![2, 0, 9],
         }
@@ -1604,6 +1646,7 @@ mod tests {
         assert_eq!(back.frame, 17);
         assert_eq!(back.items, s.items);
         assert_eq!(back.fight, s.fight);
+        assert_eq!((back.levels, back.magic), (s.levels, 42));
         // A bullet keeps its game's serial (not the slot bits) and its way.
         let (key, pos, dir) = back.bullets[0];
         assert_eq!((key, pos), (9, [1., 2., 3.]));
@@ -1614,6 +1657,28 @@ mod tests {
         );
         assert!((back.yaw - 0.5).abs() < 1e-3);
         assert!(State::decode(&s.encode()[..10]).is_none());
+    }
+
+    #[test]
+    fn a_cure_in_reach_or_an_item_for_all_raises_the_fallen() {
+        let cure = |x: f32, hp: i32| ([x, 0., 0.], 100., hp);
+        let up = |most, given: &[_]| raise_hp([0.; 3], most, given);
+        assert_eq!(up(100, &[cure(50., 80)]), Some(80), "what it heals");
+        assert_eq!(up(100, &[cure(50., 10)]), Some(50), "no less than half");
+        assert_eq!(up(100, &[cure(150., 80)]), None, "out of its reach");
+        assert_eq!(up(100, &[cure(150., 90), cure(50., 60)]), Some(60));
+        assert_eq!(up(60, &[([900.; 3], f32::INFINITY, 80)]), Some(60));
+        assert_eq!(up(1, &[cure(0., 0)]), Some(1));
+    }
+
+    /// Why `cast` fills his MP: a charge the release of a Cure begins on his
+    /// shown Sora runs down on no game, and a charging Sora is refused.
+    #[test]
+    fn a_shown_sora_s_charge_would_refuse_his_next_cast() {
+        let mut mp = magic::Mp::new(100);
+        mp.change(-255, magic::CHARGE_LENGTH);
+        assert!(mp.charging());
+        assert!(!magic::Mp::new(mp.max).charging());
     }
 
     #[test]

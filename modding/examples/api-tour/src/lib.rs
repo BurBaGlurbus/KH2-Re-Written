@@ -471,6 +471,8 @@ const NAMES: &[&str] = &[
     "camp_page_close",
     "event 46 camp page",
     "other_body",
+    // Host API 1.21.
+    "players_fall_waits",
 ];
 
 impl Tour {
@@ -2189,6 +2191,12 @@ impl Tour {
             "other_body",
             body.iter().all(Result::is_ok) && far == Err(Argument),
             format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
+        );
+        let waits = [players::set_fall_waits(true), players::set_fall_waits(false)];
+        self.judge(
+            "players_fall_waits",
+            waits.iter().all(Result::is_ok),
+            format!("on and off {waits:?}"),
         );
         let closed = hud::camp::close();
         self.judge(
