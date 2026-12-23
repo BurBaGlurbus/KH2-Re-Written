@@ -168,9 +168,21 @@ impl Camp {
         self.customize_member() != 0
     }
 
+    /// The place of `id` in a member's frequencies; a mod's new item has the
+    /// one of the item it is based on.
+    fn frequency_place(&self, id: u16) -> Option<usize> {
+        let item = self.info(id);
+        let id = if item.kind == 0 && item.id == id {
+            item.works_as
+        } else {
+            id
+        };
+        player::party_members::frequency_index(id)
+    }
+
     /// A party member's frequency of `id` (record +0xf5 + FUN_1401dc060).
     fn member_frequency(&self, m: usize, id: u16) -> u8 {
-        let k = player::party_members::frequency_index(id);
+        let k = self.frequency_place(id);
         self.data
             .abilities
             .members
@@ -182,7 +194,7 @@ impl Camp {
 
     fn set_member_frequency(&mut self, m: usize, id: u16, value: u8) {
         if let (Some(k), Some(a)) = (
-            player::party_members::frequency_index(id),
+            self.frequency_place(id),
             self.data.abilities.members.get_mut(m),
         ) && let Some(f) = a.frequency.get_mut(k)
         {

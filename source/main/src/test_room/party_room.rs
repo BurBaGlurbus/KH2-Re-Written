@@ -1310,6 +1310,7 @@ fn member_step(
         hp,
         mp_all,
         save: &m.save,
+        works_as: &crate::mods::works_as,
         actionable: &actionable,
         sstm: kind.sstm,
         rates: kind.rates,
@@ -2158,7 +2159,7 @@ fn items_due(
         else {
             continue;
         };
-        let slots: Vec<usize> = if heals_all(item) {
+        let slots: Vec<usize> = if heals_all(info.works_as) {
             (0..=party.len().min(2)).collect()
         } else {
             vec![target as usize]
@@ -2175,11 +2176,11 @@ fn items_due(
             } else {
                 continue;
             };
-            let heal_hp = match item {
+            let heal_hp = match info.works_as {
                 1 | 2 | 5 | 4 | 7 => hp_max.map_or(0, share),
                 _ => 0,
             };
-            let heal_mp = match item {
+            let heal_mp = match info.works_as {
                 3 | 6 | 4 | 7 => share(mp_max),
                 _ => 0,
             };

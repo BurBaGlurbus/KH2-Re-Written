@@ -290,6 +290,18 @@ impl Save {
             .count() as u32
     }
 
+    /// The item in the slots that works as `item`: that one itself first,
+    /// else a mod's new item based on it. [rewrite design]
+    pub fn held_as(&self, item: u16, works_as: &dyn Fn(u16) -> u16) -> Option<u16> {
+        if self.count(item) > 0 {
+            return Some(item);
+        }
+        self.items[..usize::from(self.item_slots)]
+            .iter()
+            .copied()
+            .find(|&v| v != 0 && works_as(v) == item)
+    }
+
     /// FUN_1403c49c0: the last item slot holding it empties.
     pub fn take(&mut self, item: u16) -> bool {
         let n = usize::from(self.item_slots);
@@ -780,6 +792,9 @@ pub struct Scene<'a, W: World> {
     /// The member's character record: its abilities, item slots and
     /// frequencies.
     pub save: &'a Save,
+    /// The item (1..7) an item's effect goes by: itself, or for a mod's new
+    /// item the one it is based on. [rewrite design]
+    pub works_as: &'a dyn Fn(u16) -> u16,
     /// The motion's range 2 start, the tick a reaction lets the member act
     /// again (`obj+0x18c` bits 2-4).
     pub actionable: &'a dyn Fn(u16) -> Option<u32>,
@@ -1058,8 +1073,11 @@ impl Follower {
             (ItemNeed::Mp, true) => &[6, 3, 7, 4],
         };
         let in_need = self.partner_in_need(&scene.hp).is_some();
-        let item = list.iter().copied().find(|&id| {
-            (scene.save.item_frequency(id) < frequency::RARE || in_need) && scene.save.count(id) > 0
+        let item = list.iter().copied().find_map(|id| {
+            if scene.save.item_frequency(id) >= frequency::RARE && !in_need {
+                return None;
+            }
+            scene.save.held_as(id, scene.works_as)
         })?;
         Some((item, target? as u8))
     }
@@ -2018,6 +2036,24 @@ mod tests {
         assert_eq!(others(1).collect::<Vec<_>>(), [2, 3]);
         assert_eq!(others(2).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(others(3).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    /// A member uses the game's own item first, else a mod's new one based
+    /// on it; the slots past the ones in use do not count.
+    #[test]
+    fn a_new_item_is_held_as_its_base() {
+        let works_as = |id: u16| if id == 700 { 1 } else { id };
+        let mut save = Save {
+            item_slots: 2,
+            ..Save::EMPTY
+        };
+        save.items[..3].copy_from_slice(&[700, 3, 1]);
+        assert_eq!(save.held_as(1, &works_as), Some(700));
+        assert_eq!(save.held_as(3, &works_as), Some(3));
+        assert_eq!(save.held_as(2, &works_as), None);
+        save.items[1] = 1;
+        assert_eq!(save.held_as(1, &works_as), Some(1));
+        assert_eq!(save.held_as(1, &|id| id), Some(1));
     }
 
     /// A third member heals itself and the others, and is healed by them;

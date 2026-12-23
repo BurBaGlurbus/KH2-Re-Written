@@ -535,6 +535,7 @@ pub fn load_camp_items(
             command: if r.kind == 0 { r.command } else { 0 },
             command_name: t[2].clone().unwrap_or_default(),
             id: r.id,
+            works_as: crate::mods::works_as(r.id),
             kind: r.kind,
             amount: r.amount,
             sell: r.sell,

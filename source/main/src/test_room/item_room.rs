@@ -27,6 +27,9 @@ pub struct ItemInfo {
     pub command: u16,
     /// +6: the system effect element it starts on the target (1..4).
     pub effect: u16,
+    /// The item number its effect goes by (`mods::works_as`): its own, or
+    /// for a mod's new item the one it is based on.
+    pub works_as: u16,
 }
 
 #[derive(Clone)]
@@ -50,6 +53,7 @@ pub fn load(system: &[u8]) -> Result<ItemSource, Box<dyn std::error::Error>> {
                     amount: r.amount,
                     command: r.command,
                     effect: r.weapon_stats,
+                    works_as: crate::mods::works_as(r.id),
                 },
             )
         })
@@ -288,7 +292,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         let share = |max: i32| (max * amount * pct + 9999) / 10000;
         let hp = share(e.target.max_hp);
         let mp = share(player.mp.max);
-        let (heal_hp, heal_mp) = match id {
+        let (heal_hp, heal_mp) = match info.works_as {
             1 | 2 | 5 => (hp, 0),
             3 | 6 => (0, mp),
             4 | 7 => (hp, mp),
@@ -308,11 +312,11 @@ pub fn tick(game: &mut Game, tick: u64) {
         // FUN_1403c4ab0: 5..7 and 0x83 heal every member of the party too
         // (no range), each by its own maxima with the user's Item Boost,
         // and start the item's element on each.
-        if matches!(id, 5..=7 | 0x83) {
+        if matches!(info.works_as, 5..=7 | 0x83) {
             rt.given = rt.given.max(Some(heal_hp).filter(|&hp| hp > 0));
             for (k, m) in party.iter_mut().enumerate() {
                 let (hp, mp) = (share(m.max_hp), share(m.mp.max));
-                let (heal_hp, heal_mp) = match id {
+                let (heal_hp, heal_mp) = match info.works_as {
                     5 => (hp, 0),
                     6 => (0, mp),
                     7 => (hp, mp),

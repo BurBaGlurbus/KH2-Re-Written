@@ -1379,6 +1379,15 @@ pub fn created_items() -> Vec<u16> {
         .collect()
 }
 
+/// The item whose effect `item` has. The game picks an item's effect by its
+/// number, so a new potion, ether or tent of a mod counts as the one of the
+/// game's (Potion 1 .. Megalixir 7, Tent 0x83) it is based on; its amount
+/// stays its own record's. Every other item is itself. [rewrite design]
+pub fn works_as(item: u16) -> u16 {
+    let base = CREATED.get().map_or(item, |set| set.works_as(item));
+    if matches!(base, 1..=7 | 0x83) { base } else { item }
+}
+
 /// A spell the enabled mods created, as the game's spell code needs it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreatedSpell {

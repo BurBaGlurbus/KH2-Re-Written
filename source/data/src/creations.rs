@@ -59,6 +59,15 @@ const MEMBER_SLOTS: usize = 32;
 /// A `magc` record's size and a command row's.
 const SPELL_ROW: usize = 0x38;
 const COMMAND_ROW: usize = 0x30;
+/// A new usable item's own command is its item number with this bit: past
+/// every command of the game's (their highest is 796) and of the new spells,
+/// so it changes only when the item's number does. [rewrite design]
+const ITEM_COMMAND: u16 = 0x4000;
+/// The item kind the battle's Items list and the shortcuts take
+/// (FUN_1403c41c0).
+const CONSUMABLE_KIND: u8 = 0;
+/// What a command that uses an item runs (its `execute`).
+const ITEM_EXECUTE: u16 = 3;
 const FLAG_AIR: u32 = 1;
 const FLAG_FINISHER: u32 = 4;
 
@@ -891,6 +900,10 @@ pub struct ItemNumbers {
     pub help: u16,
     /// The item number of the ability it gives.
     pub ability: Option<u16>,
+    /// A new consumable's own command, with its own name: the battle's Items
+    /// list and the shortcuts name an item by its command, and a save keeps
+    /// a shortcut as one.
+    pub command: Option<u16>,
 }
 
 /// The save's item counts: this many places, one byte each
@@ -1476,6 +1489,17 @@ impl Set {
         Some(self.numbers.get()?.as_ref().ok()?.2.as_slice())
     }
 
+    /// The game's item that item `id` works as: a new item's own base, once
+    /// the items have their numbers; any other item is itself.
+    /// [rewrite design]
+    pub fn works_as(&self, id: u16) -> u16 {
+        self.items
+            .iter()
+            .zip(self.numbered_items().unwrap_or_default())
+            .find(|(c, n)| c.new && n.item == id)
+            .map_or(id, |(c, _)| c.like)
+    }
+
     /// The same, given now if they are not yet.
     pub fn number_items(
         &self,
@@ -1734,6 +1758,7 @@ impl Set {
                     name: 0,
                     help: 0,
                     ability,
+                    command: None,
                 });
                 continue;
             }
@@ -1754,6 +1779,12 @@ impl Set {
                 next_stat += 1;
                 id
             });
+            // (A recipe that names another command keeps that one.)
+            let named = c.row.iter().rev().find(|(at, ..)| *at == 0x10);
+            let own = base.kind == CONSUMABLE_KIND
+                && base.command != 0
+                && named.is_none_or(|&(_, v, _)| v == base.command);
+            let command = (own && next_item < ITEM_COMMAND).then_some(next_item | ITEM_COMMAND);
             out.push(ItemNumbers {
                 item: next_item,
                 slot,
@@ -1761,6 +1792,7 @@ impl Set {
                 name: *next_message,
                 help: *next_message + 1,
                 ability,
+                command,
             });
             next_item += 1;
             *next_message += 2;
@@ -2122,6 +2154,7 @@ fn item_system_with(system: &[u8], c: &ItemCreation, n: &ItemNumbers) -> io::Res
             row[at..at + 2].copy_from_slice(&value.to_le_bytes());
         }
     }
+    let like_command = u16::from_le_bytes([row[0x10], row[0x11]]);
     let message =
         |old: usize, new: u16| (u16::from_le_bytes([row[old], row[old + 1]]) & 0x8000) | new;
     let (name, help) = (message(8, n.name), message(0xa, n.help));
@@ -2129,6 +2162,22 @@ fn item_system_with(system: &[u8], c: &ItemCreation, n: &ItemNumbers) -> io::Res
     row[8..10].copy_from_slice(&name.to_le_bytes());
     row[0xa..0xc].copy_from_slice(&help.to_le_bytes());
     row[0x12..0x14].copy_from_slice(&n.slot.to_le_bytes());
+    // Its command: the copied item's, with its own number and name. (A mod
+    // may have pointed the copied item at one that is not there or uses no
+    // item: then it keeps that number, as the copied item does.)
+    let own_command = match n.command {
+        Some(command) => command_rows(entry(&archive, b"cmd\0")?)?
+            .iter()
+            .find(|r| {
+                u16::from_le_bytes([r[0], r[1]]) == like_command
+                    && u16::from_le_bytes([r[2], r[3]]) == ITEM_EXECUTE
+            })
+            .map(|r| (command, *r)),
+        None => None,
+    };
+    if let Some((command, _)) = own_command {
+        row[0x10..0x12].copy_from_slice(&command.to_le_bytes());
+    }
     if let (Some(field), Some(stat)) = (stat_field, n.stat) {
         row[field..field + 2].copy_from_slice(&stat.to_le_bytes());
     }
@@ -2161,7 +2210,20 @@ fn item_system_with(system: &[u8], c: &ItemCreation, n: &ItemNumbers) -> io::Res
         let at = items_end + ITEM_ROW + 4;
         table_out[at..at + 4].copy_from_slice(&(stats_count as u32 + 1).to_le_bytes());
     }
-    Ok(with_entry(archive, Some(b"item"), table_out))
+    let commands = match own_command {
+        Some((command, mut row)) => {
+            let cmd = entry(&archive, b"cmd\0")?;
+            row[0..2].copy_from_slice(&command.to_le_bytes());
+            row[8..12].copy_from_slice(&u32::from(name).to_le_bytes());
+            Some(with_row(cmd, COMMAND_ROW, &row)?)
+        }
+        None => None,
+    };
+    let out = with_entry(archive, Some(b"item"), table_out);
+    Ok(match commands {
+        Some(cmd) => with_entry(bar::parse_bar(&out)?, Some(b"cmd\0"), cmd),
+        None => out,
+    })
 }
 
 /// `00battle.bin` with the creation's attack rows and its record.
@@ -3239,6 +3301,130 @@ mod tests {
         assert_eq!((stats[1].id, stats[1].strength, stats[1].magic), (8, 42, 1));
         assert_eq!(stats[1].ability, 400);
         assert_eq!(rows[0], item_table::read(table).unwrap()[0]);
+    }
+
+    /// New potions of two mods each work as the item they are based on, with
+    /// their own amount and command; the game's items work as themselves.
+    #[test]
+    fn a_new_potion_works_as_its_base() {
+        let mut items = vec![1, 0, 0, 0, 2, 0, 0, 0];
+        for (id, amount, slot) in [(1u8, 40u8, 1u8), (3, 25, 2)] {
+            let mut row = [0u8; ITEM_ROW];
+            row[0] = id;
+            row[4] = amount;
+            row[8..10].copy_from_slice(&(0x8000 | u16::from(id)).to_le_bytes());
+            row[0x10] = 20 + id;
+            row[0x12] = slot;
+            items.extend(row);
+        }
+        items.extend([0; 8]);
+        let mut cmd = vec![2, 0, 0, 0, 2, 0, 0, 0];
+        for id in [1u8, 3] {
+            let mut row = [0u8; COMMAND_ROW];
+            row[0] = 20 + id;
+            row[2] = 3;
+            row[4] = id;
+            row[8] = id;
+            row[9] = 0x80;
+            cmd.extend(row);
+        }
+        let system = bar::write_bar(&bar::Bar {
+            header_field_8: 0,
+            header_field_12: 0,
+            items: [(*b"item", items), (*b"cmd\0", cmd)]
+                .map(|(name_bytes, bytes)| BarItem {
+                    entry_type: 2,
+                    index: 0,
+                    name_bytes,
+                    data: BarData::Bytes(bytes),
+                })
+                .into(),
+            layout: None,
+        });
+        let creation = |owner: &str, like: u16, new: bool, amount: u16| ItemCreation {
+            name: format!("{owner}: {like}"),
+            owner: owner.into(),
+            system_file: "03system.bin".into(),
+            message_files: Vec::new(),
+            like,
+            new,
+            label: "Potion".into(),
+            help: String::new(),
+            row: vec![(4, amount, 1)],
+            stats: Vec::new(),
+            ability: None,
+        };
+        let set = Set::with_items(
+            Vec::new(),
+            Vec::new(),
+            vec![
+                creation("one", 3, true, 7),
+                creation("two", 1, true, 33),
+                creation("two", 3, true, 90),
+            ],
+        );
+        // Nothing is numbered before the game reads the table.
+        assert_eq!(set.works_as(4), 4);
+        let read = |_: &str| Ok(system.clone());
+        let out = set.apply("03system.bin", &system, &read).unwrap();
+        let out = bar::parse_bar(&out).unwrap();
+        let BarData::Bytes(table) = &out.items[0].data else {
+            panic!("no item table");
+        };
+        let rows: Vec<_> = item_table::read(table)
+            .unwrap()
+            .iter()
+            .map(|r| (r.id, set.works_as(r.id), r.amount))
+            .collect();
+        assert_eq!(
+            rows,
+            [(1, 1, 40), (3, 3, 25), (4, 3, 7), (5, 1, 33), (6, 3, 90)]
+        );
+        // Each has a command of its own, a copy of its base's under its own
+        // name; the game's items keep theirs.
+        let BarData::Bytes(cmd) = &out.items[1].data else {
+            panic!("no command table");
+        };
+        let commands = crate::command_table::read(cmd).unwrap();
+        let own: Vec<_> = item_table::read(table)
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let c = commands.iter().find(|c| c.id == r.command).unwrap();
+                assert_eq!(c.name, u32::from(r.name));
+                (r.command, c.execute, c.argument)
+            })
+            .collect();
+        assert_eq!(
+            own,
+            [
+                (21, 3, 1),
+                (23, 3, 3),
+                (0x4004, 3, 3),
+                (0x4005, 3, 1),
+                (0x4006, 3, 3)
+            ]
+        );
+        assert_eq!(commands.len(), 5);
+        // The copied item pointed by a mod at a command that is not there:
+        // the new item keeps that number, and nothing else is lost.
+        let mut bad = system.clone();
+        let at = bad
+            .windows(6)
+            .position(|w| w == [1, 0, 0, 0, 40, 0])
+            .unwrap();
+        bad[at + 0x10] = 99;
+        let out = set.apply("03system.bin", &bad, &read).unwrap();
+        let out = bar::parse_bar(&out).unwrap();
+        let BarData::Bytes(table) = &out.items[0].data else {
+            panic!("no item table");
+        };
+        let own: Vec<_> = item_table::read(table)
+            .unwrap()
+            .iter()
+            .map(|r| (r.id, r.command))
+            .collect();
+        assert_eq!(own, [(1, 99), (3, 23), (4, 0x4004), (5, 99), (6, 0x4006)]);
     }
 
     /// A hit's reaction, knockback, throw and interval are written into its

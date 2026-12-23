@@ -98,6 +98,9 @@ const DRIVE: [u16; 2] = [0x112, 0x113];
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemInfo {
     pub id: u16,
+    /// The item number its effect goes by: its own, or for a mod's new item
+    /// the one it is based on. [rewrite design]
+    pub works_as: u16,
     pub kind: u8,
     pub amount: u16,
     pub sell: u16,
@@ -320,7 +323,7 @@ fn restore(item: &ItemInfo, m: &mut Member, apply: bool) -> bool {
     let hp = m.hp < m.max_hp;
     // FUN_1403c4e50 [inferred: MP not full].
     let mp = m.mp < m.max_mp;
-    let (ok, dhp, dmp) = match item.id {
+    let (ok, dhp, dmp) = match item.works_as {
         1 | 2 | 5 => (hp, part(m.max_hp, item.amount), 0),
         3 | 6 => (mp, 0, part(m.max_mp, item.amount)),
         4 | 7 => (
@@ -1911,7 +1914,7 @@ impl Camp {
         );
         self.child(caption, t0);
         self.item_ui.caption = Some(caption);
-        let party_wide = PARTY_WIDE.contains(&info.id);
+        let party_wide = PARTY_WIDE.contains(&info.works_as);
         let drive = DRIVE.contains(&info.id);
         self.item_ui.party_wide = party_wide;
         let members = self.data.panels.members.len();
@@ -2065,5 +2068,40 @@ impl Camp {
         for g in dim {
             self.sprites.kill(g);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mod's new potion restores its own amount as the Potion does; the
+    /// Potion restores what it always did, and an item that works as
+    /// nothing known does nothing.
+    #[test]
+    fn a_new_potion_restores_its_own_amount() {
+        let hurt = Member {
+            hp: 10,
+            max_hp: 100,
+            mp: 5,
+            max_mp: 100,
+            name: Vec::new(),
+            level: 1,
+        };
+        let use_ = |id: u16, works_as: u16, amount: u16| {
+            let item = ItemInfo {
+                id,
+                works_as,
+                amount,
+                ..ItemInfo::default()
+            };
+            let mut m = hurt.clone();
+            let ok = restore(&item, &mut m, true);
+            (ok, m.hp, m.mp)
+        };
+        assert_eq!(use_(1, 1, 40), (true, 50, 5));
+        assert_eq!(use_(700, 1, 33), (true, 43, 5));
+        assert_eq!(use_(701, 3, 7), (true, 10, 12));
+        assert_eq!(use_(702, 702, 33), (false, 10, 5));
     }
 }

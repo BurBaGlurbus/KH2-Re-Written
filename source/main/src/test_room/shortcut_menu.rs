@@ -20,7 +20,6 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
     let record = mg.src.commands.get(&cmd);
     let drive = game.drive.as_ref();
     let (shown, colour) = match record {
-        None => (0, 5),
         Some(c) if c.execute == 3 => {
             let held = game
                 .items
@@ -35,7 +34,8 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
             };
             (cmd, colour)
         }
-        Some(_) if drive.is_some_and(|d| d.limit_form()) => {
+        // (Also a command that is not there: a new item's whose mod is off.)
+        _ if drive.is_some_and(|d| d.limit_form()) => {
             let time = game.sora.player.drive.time;
             let row = drive.and_then(|d| d.limit_rows(time).get(k).copied());
             row.unwrap_or((0, 5))
@@ -47,6 +47,7 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
                 None => (0, 5),
             }
         }
+        None => (0, 5),
         // Command 0 and anything else has no use from here.
         Some(_) => (cmd, 5),
     };

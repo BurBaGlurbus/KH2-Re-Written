@@ -47,11 +47,22 @@ pub const STAT_FIELDS: [&str; 14] = [
 ];
 
 /// The recipe's plain names for the numbers it can change, and the field.
-pub const STAT_NAMES: [(&str, &str, i64); 4] = [
+/// The seven resistances are the percent of the damage taken, as the game
+/// has them (`player::equipment_stats`: 100 changes nothing, 80 takes a
+/// fifth off, 0 lets none through).
+pub const STAT_NAMES: [(&str, &str, i64); 12] = [
     ("strength", "Attack", 255),
     ("magic", "Magic", 255),
+    ("defense", "Defense", 255),
     ("ability", "Ability", 65535),
     ("ap", "AbilityPoints", 255),
+    ("physical", "Unknown08", 255),
+    ("fire", "FireResistance", 255),
+    ("blizzard", "IceResistance", 255),
+    ("thunder", "LightningResistance", 255),
+    ("dark", "DarkResistance", 255),
+    ("neutral", "Unknown0d", 255),
+    ("general", "GeneralResistance", 255),
 ];
 
 /// The message files a text recipe can change (`msg/us/<file>.bar`).
@@ -90,7 +101,19 @@ pub const ENTRY_FIELDS: [(&str, usize, u8); 8] = [
 
 /// The numbers an item recipe's `stats` names, and their place in the
 /// numbers row (`data::item_table::Stats`).
-const STAT_OFFSETS: [(&str, usize); 4] = [("strength", 4), ("magic", 5), ("defense", 6), ("ap", 7)];
+const STAT_OFFSETS: [(&str, usize); 11] = [
+    ("strength", 4),
+    ("magic", 5),
+    ("defense", 6),
+    ("ap", 7),
+    ("physical", 8),
+    ("fire", 9),
+    ("blizzard", 0xa),
+    ("thunder", 0xb),
+    ("dark", 0xc),
+    ("neutral", 0xd),
+    ("general", 0xe),
+];
 
 /// What `item_creation` reads from an item recipe that makes a new item
 /// (`"new": true`) or gives an item an ability an attack of the mod makes
@@ -125,7 +148,8 @@ pub fn item_creation(
     {
         if key == "ability" {
             let id = whole(value, "stats.ability", 0x7fff)? as u16;
-            if ability.is_none() && id != 0 {
+            // (A new item copies its base's ability: 0 takes it away.)
+            if ability.is_none() && (id != 0 || change.new) {
                 ability = Some(GivenAbility::Game(id));
             }
             continue;
@@ -295,7 +319,7 @@ pub fn item(text: &[u8]) -> Result<ItemChange, Problem> {
                     return Err(problem(
                         &format!("stats.{key}"),
                         "is not a number the item editor knows",
-                        "strength, magic, ability or ap",
+                        "strength, magic, defense, ability, ap, physical, fire, blizzard, thunder, dark, neutral or general",
                     ));
                 };
                 let at = STAT_FIELDS.iter().position(|f| f == field).unwrap_or(0);
@@ -903,5 +927,48 @@ mod tests {
         assert_eq!(change.texts, vec![(300, "Brave \"Key\"".to_owned())]);
         assert!(messages_yaml(&change.texts).contains("en: \"Brave \\\"Key\\\"\""));
         assert!(stats_yaml(change.row.as_ref().unwrap()).starts_with("Stats:\n- Id: 1\n"));
+    }
+
+    /// A new item set to no ability is given none (0 over the one its copy
+    /// has); one whose recipe names no ability keeps its base's.
+    #[test]
+    fn new_item_without_an_ability() {
+        let made = |stats: Value| {
+            let recipe = serde_json::json!({ "name": "Plain Key", "item": 41, "new": true,
+                "stats": stats,
+                "game": { "stat": 0, "name_text": 300, "description_text": 301,
+                          "row": [0, 398, 3, 1, 0, 0, 100, 100, 100, 100, 100, 100, 100, 0] } });
+            item_creation("mod", "plain", recipe.to_string().as_bytes())
+                .unwrap()
+                .unwrap()
+                .ability
+        };
+        let none = Some(data::creations::GivenAbility::Game(0));
+        assert_eq!(made(serde_json::json!({ "ability": 0 })), none);
+        assert_eq!(made(serde_json::json!({ "strength": 5 })), None);
+    }
+
+    /// Defense and the resistances reach the row a change writes and the
+    /// bytes a new item is given, each in its own place.
+    #[test]
+    fn item_recipe_sets_defense_and_resistances() {
+        let recipe = |new: bool| {
+            serde_json::json!({ "name": "Guard", "item": 67, "new": new,
+                "stats": { "defense": 4, "physical": 90, "fire": 80, "general": 95 },
+                "game": { "stat": 0, "name_text": 300, "description_text": 301,
+                          "row": [0, 0, 0, 0, 1, 0, 100, 100, 100, 100, 100, 100, 100, 0] } })
+            .to_string()
+        };
+        let change = item(recipe(false).as_bytes()).unwrap();
+        assert_eq!(
+            change.row.unwrap(),
+            [0, 0, 0, 0, 4, 0, 90, 80, 100, 100, 100, 100, 95, 0]
+        );
+        let made = item_creation("mod", "guard", recipe(true).as_bytes())
+            .unwrap()
+            .unwrap();
+        let mut stats = made.stats;
+        stats.sort_unstable();
+        assert_eq!(stats, [(6, 4), (8, 90), (9, 80), (0xe, 95)]);
     }
 }
