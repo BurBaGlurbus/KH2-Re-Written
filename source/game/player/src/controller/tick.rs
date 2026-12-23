@@ -337,7 +337,8 @@ impl Player {
             self.was_floating = false;
         }
         self.on_ground_mode = false;
-        let held = self.ride_held || std::mem::take(&mut self.carried);
+        let carried = std::mem::take(&mut self.carried);
+        let held = self.ride_held || carried;
         // A script's motion on the ground mode under a no-gravity range.
         let floats = matches!(self.action, Action::Scripted(_))
             && !self.scripted_air
@@ -779,7 +780,12 @@ impl Player {
         // A script's motion under a no-gravity range is solved the same way.
         let hovering =
             !self.in_air() && (floats || self.gambler.is_some_and(|m| m.hover().is_some()));
-        let hover_ended = std::mem::replace(&mut self.card_hovered, hovering) && !hovering;
+        // Let go by what carried him, he is solved again as well: he is back in
+        // his own mode (FUN_1403da250), whose step runs every tick, moving or
+        // not, and one left above the floor falls (the Hydra's Pegasus sets
+        // him down in the air).
+        let kept_up = hovering || carried;
+        let hover_ended = std::mem::replace(&mut self.card_hovered, kept_up) && !kept_up;
         let airborne = self.in_air() || hovering;
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
