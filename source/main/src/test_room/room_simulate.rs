@@ -996,6 +996,11 @@ fn field_after_step(
             }
             let serial = i32::from(brain.spawn_serial());
             posted.extend(signals.iter().map(|&c| (c as i32, serial)));
+            // [Rewrite design] (Only the game that runs a party's enemies has
+            // them here.)
+            for &c in &signals {
+                super::shared_enemies::note_signal(tick, 0, c as i32, serial);
+            }
             tags.push((actor.id, tag));
         }
         game.world_signals.actor_zones = tags;

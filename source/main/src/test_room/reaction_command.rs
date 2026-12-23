@@ -2016,13 +2016,15 @@ fn carry_out(
                 && let Some(fight) = a.drawn_fight.as_ref()
             {
                 sora_executes(game, row, c.target.owner, selected);
-                super::shared_fight::note_press(Press {
+                let press = Press {
                     serial: 0,
+                    age: 0,
                     actor: fight.host,
                     command: c.command,
                     group: c.target.group,
                     attack: c.target.attack,
-                });
+                };
+                super::shared_fight::note_press(tick, press);
                 game.event(serde_json::json!({"event":"reaction_executed","tick":tick,
                     "command":c.command,"owner":c.target.owner,"host_actor":fight.host,
                     "drawn":true}));

@@ -8,16 +8,18 @@
 
 use super::duel_hits::{Reader, Writer};
 use super::shared_fight;
+use super::shared_said::{self, Queue, Said};
 use data::battle_tables::Prize;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// Rewards one message carries at most, and the messages each goes in: a
-/// second's, so a hitch of the network does not lose one. A guest takes each
-/// once, by its serial. (Those sent least go first, so a crowd's are all out
-/// in a few ticks, and their share stays small beside the enemies'.)
+/// Rewards one message carries at most, and the ticks each is said again for,
+/// so a drop of the network does not lose one: a crowd's take a while to go
+/// round. A guest takes each once, by its serial. (Those never said go first,
+/// so a crowd's are all out in a few ticks, and their share stays small beside
+/// the enemies'.)
 pub const MAX: usize = 6;
-const SENDS: u8 = 60;
+const SAID_FOR: u64 = 180;
 /// The most bytes of one: its head, and a prize row.
 #[cfg(test)]
 pub const ONE: usize = 21 + 21;
@@ -109,13 +111,13 @@ impl Reward {
     }
 }
 
-static FELL: Mutex<VecDeque<(u8, Reward)>> = Mutex::new(VecDeque::new());
+static FELL: Mutex<Queue<Reward>> = Mutex::new(VecDeque::new());
 
-/// The host's side: one of its enemies left this at `at`.
-pub fn note(actor: u64, at: [f32; 3], what: What) {
+/// The host's side: one of its enemies left this at `at`, on `tick`.
+pub fn note(tick: u64, actor: u64, at: [f32; 3], what: What) {
     let mut q = FELL.lock().unwrap_or_else(|e| e.into_inner());
-    q.push_back((
-        0,
+    q.push_back(Said::new(
+        tick,
         Reward {
             serial: shared_fight::next_serial(),
             actor: actor as u32,
@@ -131,10 +133,18 @@ pub fn forget() {
     FELL.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Those the next message carries.
-pub fn due() -> Vec<Reward> {
+/// This game's room is another one at `tick`: the prizes lie in the last one,
+/// but the EXP is theirs wherever they are.
+pub fn leave_room(tick: u64) {
     let mut q = FELL.lock().unwrap_or_else(|e| e.into_inner());
-    shared_fight::due(&mut q, MAX, SENDS)
+    shared_said::leave_room(&mut q, tick, |r| matches!(r.what, What::Defeat { .. }));
+}
+
+/// Those the message of `tick` carries.
+pub fn due(tick: u64) -> Vec<Reward> {
+    let mut q = FELL.lock().unwrap_or_else(|e| e.into_inner());
+    let due = shared_said::due(&mut q, tick, MAX, SAID_FOR);
+    due.into_iter().map(|(_, r)| r).collect()
 }
 
 #[cfg(test)]
@@ -182,13 +192,21 @@ pub mod tests {
     /// A crowd's worth goes a message's share at a time, all of it.
     #[test]
     fn every_reward_goes() {
-        let mut q: VecDeque<(u8, Reward)> = (0..40).map(|n| (0, reward(n, prize()))).collect();
+        let mut q: Queue<Reward> = (0..100)
+            .map(|n| Said::new(50, reward(n, prize())))
+            .collect();
         let mut heard = std::collections::HashSet::new();
-        for _ in 0..40usize.div_ceil(MAX) {
-            let now = shared_fight::due(&mut q, MAX, SENDS);
+        let mut after = std::collections::HashSet::new();
+        for tick in 50..230 {
+            let now = shared_said::due(&mut q, tick, MAX, SAID_FOR);
             assert!(now.len() <= MAX);
-            heard.extend(now.iter().map(|r| r.serial));
+            let now = now.iter().map(|(_, r)| r.serial);
+            if tick < 50 + 100u64.div_ceil(MAX as u64) {
+                heard.extend(now);
+            } else if tick >= 130 {
+                after.extend(now);
+            }
         }
-        assert_eq!(heard.len(), 40);
+        assert_eq!((heard.len(), after.len()), (100, 100));
     }
 }

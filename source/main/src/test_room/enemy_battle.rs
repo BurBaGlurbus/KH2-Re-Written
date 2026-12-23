@@ -2396,10 +2396,20 @@ pub fn tick(
             if max > 0 {
                 battle.brain.mod_set_hp(r.from.share(max));
             }
+            let mut worn = 0;
+            if let Brain::Script(a) = &mut battle.brain {
+                for (n, (_, max)) in a.part_pools().into_iter().enumerate() {
+                    if let Some(hp) = r.from.part(n, max) {
+                        a.set_part(n, hp);
+                        worn += 1;
+                    }
+                }
+            }
             let hp = battle.brain.hp();
             game.event(
                 serde_json::json!({"event":"shared_enemy_resumed","tick":tick,
-                "actor":actor.id,"serial":r.from.serial,"at":r.from.at,"hp":hp,"max_hp":max}),
+                "actor":actor.id,"serial":r.from.serial,"at":r.from.at,"hp":hp,"max_hp":max,
+                "worn_parts":worn}),
             );
         }
         match ticked {

@@ -898,6 +898,7 @@ fn actor_aim_and_prizes(
         for (kind, count, at) in std::mem::take(&mut a.prize_orbs) {
             if shared {
                 note_reward(
+                    tick,
                     actor.id,
                     at,
                     What::Orbs {
@@ -973,7 +974,7 @@ fn actor_aim_and_prizes(
     let rates = party_room::prize_rates(&player.abilities, party);
     for (prize, at) in scatter {
         if shared {
-            note_reward(actor.id, at, What::Prize(prize));
+            note_reward(tick, actor.id, at, What::Prize(prize));
         }
         let from = over_floor(world, at);
         // FUN_1403dc170 ends with the Coliseum prize's scoring and prizes.
@@ -1034,7 +1035,8 @@ fn actor_aim_and_prizes(
             .map_or(Vec3::from_array(battle.brain.position()), |s| s.centre);
         let (exp, character) = (battle.assets.exp, battle.assets.character);
         if shared {
-            note_reward(actor.id, at.to_array(), What::Defeat { exp, character });
+            let what = What::Defeat { exp, character };
+            note_reward(tick, actor.id, at.to_array(), what);
         }
         give_kill(
             (rt, vitals, drive, defeated_keys, log),
@@ -1498,6 +1500,7 @@ fn actor_takes_hit(
                     },
                     object: battle.assets.object_id,
                     damage: damage.unwrap_or(-1),
+                    age: 0,
                 },
             );
             hit_feedback(
@@ -1648,6 +1651,7 @@ fn actor_takes_blow(
             },
             object: battle.assets.object_id,
             damage: damage.unwrap_or(-1),
+            age: 0,
         };
         super::shared_enemies::strike_shown(
             &struck,
@@ -1685,6 +1689,9 @@ fn actor_takes_blow(
     );
 }
 
+/// Ticks after which what an attack did is no more for its owner to act on.
+const REPORT_LATE: u8 = 30;
+
 /// [Rewrite design] What another player's own game made of one of this
 /// actor's attacks on him (`shared_fight`), `from` where he (`seat`) is shown
 /// here: its spark and sound on him, and the actor hears of it as it does of
@@ -1702,6 +1709,18 @@ fn actor_hears(
         return;
     };
     let script_slot = super::shared_fight::slot_of(report);
+    // (Of one it hears of long after, as after a drop of the network, its
+    // script's attack still landed, but there is nothing to follow up.)
+    if report.age > REPORT_LATE {
+        match (report.met, script_slot) {
+            (Met::Reached { direct: false, .. }, Some(slot)) => {
+                battle.brain.mark_script_attack(slot);
+            }
+            (Met::Turned { .. }, Some(slot)) => battle.brain.mark_script_attack_reflected(slot),
+            _ => {}
+        }
+        return;
+    }
     let contact = from + Vec3::from_array(report.at);
     match report.met {
         Met::Reached {
@@ -1854,28 +1873,31 @@ fn drawn_takes_hit(
         return;
     }
     let holds = combat::reaction_class(rows[row].reaction) == 5;
-    let blow = super::shared_fight::note_blow(super::shared_fight::Blow {
-        serial: 0,
-        actor: fight.host,
-        atkp: v.atkp,
-        sub: v.sub,
-        row: row as u8,
-        high: target.high,
-        parts: target.parts,
-        member: v.member.is_some(),
-        container: match container_of(v, &rows[row]) {
-            HitContainer::Second => 1,
-            HitContainer::Own => 2,
-            _ => 0,
+    let blow = super::shared_fight::note_blow(
+        cx.tick,
+        super::shared_fight::Blow {
+            serial: 0,
+            actor: fight.host,
+            atkp: v.atkp,
+            sub: v.sub,
+            row: row as u8,
+            high: target.high,
+            parts: target.parts,
+            member: v.member.is_some(),
+            container: match container_of(v, &rows[row]) {
+                HitContainer::Second => 1,
+                HitContainer::Own => 2,
+                _ => 0,
+            },
+            direction: direction.to_array(),
+            contact: (contact - at).to_array(),
+            attacker: v.stats.unwrap_or(cx.vitals.attacker),
+            hold: v
+                .magic
+                .filter(|_| holds)
+                .map(|key| (key as u32, volume_centre.to_array())),
         },
-        direction: direction.to_array(),
-        contact: (contact - at).to_array(),
-        attacker: v.stats.unwrap_or(cx.vitals.attacker),
-        hold: v
-            .magic
-            .filter(|_| holds)
-            .map(|key| (key as u32, volume_centre.to_array())),
-    });
+    );
     event(
         cx.log,
         serde_json::json!({"event":"drawn_hit","tick":cx.tick,"actor":id,"host_actor":fight.host,"member":v.member,"atkp":v.atkp,"sub":v.sub,"step":row,"parts":target.parts}),
@@ -2813,6 +2835,8 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
         if !std::mem::take(&mut heard.fresh) || sheltered {
             continue;
         }
+        let was = heard.tested.replace(a.tick);
+        let skipped = was.is_some_and(|t| a.tick > t + 1);
         let shapes: Vec<Swung> = if a.direct {
             // It lands on his first body sphere without a sweep.
             let first = cx.sora_body.first().map(|b| b.0);
@@ -2824,8 +2848,9 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
             a.shapes
                 .iter()
                 .map(|s| {
-                    let prior = heard.previous.insert(s.ordinal, s.centre);
-                    let prior = s.before.or(prior).map(Vec3::from_array);
+                    let last = heard.previous.insert(s.ordinal, s.centre);
+                    let prior = shared_fight::sweep_from(skipped, last, s.before);
+                    let prior = prior.map(Vec3::from_array);
                     let centre = Vec3::from_array(s.centre);
                     (s.kind, centre, s.radius, s.height, prior)
                 })
@@ -2853,6 +2878,7 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
         let guard = meet_sora(cx, &rows[0], &shapes, (facing, toward), &mut body);
         let report = |at: Vec3, met: Met| Report {
             serial: 0,
+            age: 0,
             instance: a.instance,
             actor: a.actor,
             atkp: a.atkp,
@@ -2864,13 +2890,11 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
         if let Some((guard, contact)) = guard {
             let turner = (cx.volumes[guard].atkp, cx.volumes[guard].sub);
             let element = guard_turns(cx, guard, (ids.0, a.atkp, &rows[0]), &from, contact, toward);
-            shared_fight::note_report(report(
-                contact - cx.sora_at,
-                Met::Turned {
-                    guard: turner,
-                    element: element as u8,
-                },
-            ));
+            let met = Met::Turned {
+                guard: turner,
+                element: element as u8,
+            };
+            shared_fight::note_report(tick, report(contact - cx.sora_at, met));
         }
         if *cx.hero_hit_tick != Some(tick)
             && !player::debug_config::on(&player::debug_config::ENEMIES_IGNORE)
@@ -2887,17 +2911,15 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
                 a.strike,
             );
             if let Some(landed) = sora_is_hit(cx, &from, hit) {
-                shared_fight::note_report(report(
-                    centre - cx.sora_at,
-                    Met::Reached {
-                        counted: landed.counted,
-                        direct: a.direct,
-                        row: landed.row as u8,
-                        body: (body - cx.sora_at).to_array(),
-                        radius,
-                        direction: [landed.direction.x, landed.direction.z],
-                    },
-                ));
+                let met = Met::Reached {
+                    counted: landed.counted,
+                    direct: a.direct,
+                    row: landed.row as u8,
+                    body: (body - cx.sora_at).to_array(),
+                    radius,
+                    direction: [landed.direction.x, landed.direction.z],
+                };
+                shared_fight::note_report(tick, report(centre - cx.sora_at, met));
             }
         }
     }

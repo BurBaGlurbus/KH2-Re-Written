@@ -95,6 +95,12 @@ fn counted(source: &AreaSource, object: u32) -> bool {
         .is_some_and(|o| matches!(o.object_type, 4 | 0x15))
 }
 
+/// Whether an enemy the room would place stays out: an ordinary one on the
+/// room's list, or, in a room taken over, anyone beaten there.
+fn left_out(counted: bool, listed: bool, serial: u16, beaten: &[u16]) -> bool {
+    counted && listed || serial != 0 && beaten.contains(&serial)
+}
+
 /// FUN_1403fed40 for each counted enemy that went down since the last step:
 /// its unit's count drops (unless the unit is disabled); the unit's last
 /// raises 3, and the area's last 2. [U] The second condition on the
@@ -907,7 +913,16 @@ pub fn tick(
         let mut left = super::shared_left::take(here);
         left.fallen
             .retain(|&s| stays_down(&area.current.state.objects, s));
-        left.fallen.extend(state.kept.iter().copied());
+        // Those this game saw fall itself; but one that stood there in the
+        // other's game (which loaded the room again) stands.
+        let up: Vec<u16> = left.standing.iter().map(|s| s.serial).collect();
+        let kept: Vec<u16> = (state.kept.iter().copied())
+            .filter(|s| !up.contains(s))
+            .collect();
+        left.fallen.extend(&kept);
+        left.beaten
+            .retain(|&s| stays_down(&area.current.state.objects, s));
+        left.beaten.extend(kept);
         let (left_out, standing) = (left.fallen.len(), left.standing.len());
         state.taken_over = Some(left);
         state.placed = None;
@@ -966,13 +981,17 @@ pub fn tick(
             }
         }
         // FUN_1403ff550: an ordinary enemy (objentry type 4 / 0x15) whose
-        // serial the room's list holds is not made again (FUN_1403f5900).
+        // serial the room's list holds is not made again (FUN_1403f5900). In a
+        // room taken over nobody beaten there is: its boss's fight is won.
+        let beaten = taken_over.as_ref().map_or(&[][..], |l| &l.beaten);
         let spawns: Vec<_> = area
             .current
             .spawns
             .iter()
             .filter(|s| {
-                !(counted(&area.source, s.entity.object) && state.listed.contains(s.entity.serial))
+                let serial = s.entity.serial;
+                let counted = counted(&area.source, s.entity.object);
+                !left_out(counted, state.listed.contains(serial), serial, beaten)
             })
             .cloned()
             .collect();
@@ -1716,7 +1735,7 @@ pub fn tick(
     }
     for &(code, arg) in &signals {
         // (The other players' games in the room hear it too.)
-        super::shared_enemies::note_signal(tick, code, arg);
+        super::shared_enemies::note_signal(tick, 0, code, arg);
         game.event(
             serde_json::json!({"event":"area_units_signal","tick":tick,"code":code,
             "arg":arg}),
@@ -1798,4 +1817,22 @@ pub fn tour_walk(tick: u64) -> Option<[f32; 2]> {
         .unwrap_or_else(|e| e.into_inner())
         .filter(|&(until, _)| tick < until)
         .map(|(_, way)| way)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A room walked into again leaves out who was counted there as always; a
+    /// room taken over leaves out everyone beaten in it, a boss too.
+    #[test]
+    fn a_beaten_boss_stays_out_of_a_room_taken_over() {
+        let (heartless, boss) = (12, 40);
+        assert!(left_out(true, true, heartless, &[]));
+        assert!(!left_out(true, false, heartless, &[]));
+        assert!(!left_out(false, true, boss, &[]), "a boss fought again");
+        assert!(left_out(false, false, boss, &[boss]));
+        assert!(!left_out(false, false, boss, &[heartless]));
+        assert!(!left_out(false, false, 0, &[0]), "one with no serial");
+    }
 }

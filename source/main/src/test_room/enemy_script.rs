@@ -3876,6 +3876,11 @@ impl ScriptBrain {
             .map(|p| (p.hp, p.max))
             .collect()
     }
+    /// Part `n` of [`Self::part_pools`] has this much HP left (a fight another
+    /// player's game began goes on here).
+    pub fn set_part(&mut self, n: usize, hp: i32) {
+        self.object.sys.set_pool_hp(n + 1, hp);
+    }
     /// [Tour setup] Leave the first part pool that still has HP at 1, for
     /// one hit to break.
     pub fn wear_next_part(&mut self) -> Option<usize> {

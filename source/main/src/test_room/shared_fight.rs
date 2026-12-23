@@ -15,14 +15,15 @@
 //!   numbers.
 //!
 //! What a guest's game has to say rides on the end of his Sora's state
-//! (`other_players::State`), again for a few ticks, as one may be lost; the
-//! host's game takes each once. A duel's blows go the same way between two
+//! (`other_players::State`), again for a while (`shared_said`), as one may be
+//! lost; the host's game takes each once. A duel's blows go the same way between two
 //! Soras (`duel_hits.rs`). [rewrite design: the original has one player]
 
 use super::duel_hits::{Reader, Writer, get_stats, put_stats};
 use super::enemy_battle::HitGate;
 use super::enemy_combat::WorldShape;
 use super::shared_commands::{self, Press};
+use super::shared_said::{self, Queue, SAID_FOR, Said, Taken};
 use super::shared_taking::Taking;
 use bevy::math::Vec3;
 use player::combat::{self, StrikeFrom};
@@ -39,25 +40,26 @@ const AIMED_KEPT: u32 = 3;
 const ATTACK_KEPT: u64 = 30;
 /// Shapes one attack carries, and attacks kept, at most.
 const MAX_REACH: usize = 32;
-const MAX_AIMED: usize = 64;
-/// Blows, reports and held spells one state carries at most, and the states
-/// each blow and report goes in.
-const MAX_BLOWS: usize = 12;
-const MAX_REPORTS: usize = 6;
+const MAX_AIMED: usize = 128;
+/// Blows, reports, held spells and commands one state carries at most: so
+/// many that the state goes in one packet of the network's, as any piece of a
+/// longer one that is lost loses all of it.
+const MAX_BLOWS: usize = 4;
+const MAX_REPORTS: usize = 4;
 const MAX_HOLDS: usize = 2;
-const MAX_PRESSES: usize = 4;
-const SENDS: u8 = 12;
+const MAX_PRESSES: usize = 2;
+/// Ticks a command this Sora took is said for, and may come late: after them
+/// the enemy is long doing something else.
+const PRESS_FOR: u64 = 30;
 /// The most bytes of [`outgoing`]: whose enemies it is about, a blow's 106, a
-/// report's 37, a held spell's 16 and a command's each.
+/// report's 38, a held spell's 16 and a command's each.
 #[cfg(test)]
 pub const MAX_OUT: usize = 4
     + 4
     + MAX_BLOWS * 106
-    + MAX_REPORTS * 37
+    + MAX_REPORTS * 38
     + MAX_HOLDS * 16
     + MAX_PRESSES * shared_commands::PRESS;
-/// Serials remembered, so what is said again is taken once.
-const TAKEN_KEPT: usize = 256;
 /// Blows and reports waiting for the host's room to tick, at most.
 const WAITING: usize = 128;
 /// A report's kind byte when his guard turned the attack (below it, the bits
@@ -133,6 +135,9 @@ pub enum Met {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
     pub serial: u32,
+    /// Ticks since it was (at most 255): of an old one its owner's script
+    /// hears, but it is not played or followed up any more.
+    pub age: u8,
     pub instance: u32,
     pub actor: u32,
     pub atkp: u16,
@@ -227,8 +232,11 @@ pub struct Flinch {
 }
 
 /// Ticks a blow may stay unanswered (the host's enemy may be gone or out of
-/// reach by the time it is there).
-const ANSWER_WAIT: u64 = 60;
+/// reach by the time it is there): the answer to one of just before a second's
+/// drop is still waited for.
+const ANSWER_WAIT: u64 = 90;
+/// Ticks its motion is shown for without an answer.
+const FLINCH_WAIT: u64 = 60;
 /// Ticks after the answer for the host's enemy to be in the motion.
 const JOIN_WAIT: u64 = 4;
 /// The pace of a motion that waits for the host's, which began later.
@@ -247,7 +255,7 @@ impl Flinch {
         let same = choice == self.choice;
         let mut pace = 1.;
         match self.answered {
-            None if tick > self.tick + ANSWER_WAIT => return None,
+            None if tick > self.tick + FLINCH_WAIT => return None,
             None => {}
             Some(_) if same => {
                 self.joined = true;
@@ -472,6 +480,7 @@ impl Aimed {
 impl Report {
     fn put(&self, w: &mut Writer) {
         w.u32(self.serial);
+        w.u8(self.age);
         w.u32(self.instance);
         w.u32(self.actor);
         w.u16(self.atkp);
@@ -508,6 +517,7 @@ impl Report {
     fn get(r: &mut Reader) -> Option<Report> {
         Some(Report {
             serial: r.u32()?,
+            age: r.u8()?,
             instance: r.u32()?,
             actor: r.u32()?,
             atkp: r.u16()?,
@@ -611,7 +621,13 @@ pub fn run() -> u32 {
 
 /// How many attacks have held each hit id before the one that does.
 static GENERATION: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
-static AIMED: Mutex<VecDeque<Aimed>> = Mutex::new(VecDeque::new());
+/// One of them, and the tick it was last told on (0: never).
+struct Telling {
+    a: Aimed,
+    told: u32,
+}
+
+static AIMED: Mutex<VecDeque<Telling>> = Mutex::new(VecDeque::new());
 
 /// The attack hit id `aid` stands for now, in a number of its own.
 pub fn instance(aid: u8) -> u32 {
@@ -629,41 +645,87 @@ fn live(n: u32) -> bool {
 
 /// One of the enemies' attacks for the other players, as it is this tick.
 pub fn note_attack(a: Aimed) {
-    let mut q = lock(&AIMED);
-    q.retain(|b| b.tick + AIMED_KEPT > a.tick && (b.seat, b.instance) != (a.seat, a.instance));
-    if q.len() < MAX_AIMED {
-        q.push_back(a);
+    note_into(&mut lock(&AIMED), a);
+}
+
+fn note_into(q: &mut VecDeque<Telling>, a: Aimed) {
+    // (One of a tick past this one: the game's ticks began again.)
+    q.retain(|b| b.a.tick <= a.tick && b.a.tick + AIMED_KEPT > a.tick);
+    let same = |b: &Telling| (b.a.seat, b.a.instance) == (a.seat, a.instance);
+    let was = q.iter().position(same).and_then(|i| q.remove(i));
+    // (The one told last makes room.)
+    if q.len() >= MAX_AIMED
+        && let Some(last) = (0..q.len()).max_by_key(|&i| q[i].told)
+    {
+        q.remove(last);
+    }
+    let told = was.map_or(0, |b| b.told);
+    q.push_back(Telling { a, told });
+}
+
+/// The attacks for a message sent after `tick`, in the order they are to go:
+/// what a script strikes a player with directly, then those never told, then
+/// those told longest ago. A message may not hold all of them; each has its
+/// turn ([`told`]).
+pub fn attacks(tick: u32) -> Vec<Aimed> {
+    attacks_of(&mut lock(&AIMED), tick)
+}
+
+fn attacks_of(q: &mut VecDeque<Telling>, tick: u32) -> Vec<Aimed> {
+    q.retain(|b| b.a.tick <= tick && b.a.tick + AIMED_KEPT > tick);
+    let mut order: Vec<&Telling> = q.iter().rev().collect();
+    order.sort_by_key(|b| (!b.a.direct, b.told));
+    order.into_iter().map(|b| b.a.clone()).collect()
+}
+
+/// Those a message sent after `tick` had room for, by seat and instance.
+pub fn told(tick: u32, went: &[(u8, u32)]) {
+    told_of(&mut lock(&AIMED), tick, went);
+}
+
+fn told_of(q: &mut VecDeque<Telling>, tick: u32, went: &[(u8, u32)]) {
+    for b in q.iter_mut() {
+        if went.contains(&(b.a.seat, b.a.instance)) {
+            b.told = tick.max(1);
+        }
     }
 }
 
-/// The attacks a message sent after `tick` carries, the newest first.
-pub fn attacks(tick: u32) -> Vec<Aimed> {
-    let mut q = lock(&AIMED);
-    q.retain(|a| a.tick + AIMED_KEPT > tick);
-    q.iter().rev().cloned().collect()
+/// This game's room is another one (or its ticks began again) at `tick`: the
+/// last one's attacks are over.
+pub fn leave_room(tick: u32) {
+    lock(&AIMED).retain(|b| b.a.tick <= tick && b.a.tick + 1 >= tick);
 }
 
 /// What the guests' games said and the room has not taken yet.
 struct Heard {
-    taken: VecDeque<(u8, u32)>,
+    from: Vec<From>,
     blows: Vec<(u8, Blow)>,
     reports: Vec<(u8, Report)>,
     holds: Vec<(u8, u32, [f32; 3])>,
     presses: Vec<(u8, Press)>,
 }
 
+/// Another player's game: its slot, the serials taken from it, and the tick
+/// of the newest state its holds are of.
+struct From {
+    slot: u8,
+    taken: Taken,
+    newest: u64,
+}
+
 static HEARD: Mutex<Heard> = Mutex::new(Heard {
-    taken: VecDeque::new(),
+    from: Vec::new(),
     blows: Vec::new(),
     reports: Vec::new(),
     holds: Vec::new(),
     presses: Vec::new(),
 });
 
-type Said = (Vec<Blow>, Vec<Report>, Vec<(u32, [f32; 3])>, Vec<Press>);
+type State = (Vec<Blow>, Vec<Report>, Vec<(u32, [f32; 3])>, Vec<Press>);
 
 /// (None: not about the enemies of `run`'s game.)
-fn read(b: &[u8], run: u32) -> Option<Said> {
+fn read(b: &[u8], run: u32) -> Option<State> {
     let mut r = Reader::new(b);
     if r.u32()? != run {
         return None;
@@ -681,41 +743,52 @@ fn read(b: &[u8], run: u32) -> Option<Said> {
     r.done().then_some((blows, reports, holds, presses))
 }
 
-/// What another player's state carried after his Sora ([`outgoing`]): taken
-/// as it is heard, not when his Sora is shown at it. (`late`: it was long on
-/// its way, and a command he took is no longer there to take.)
-pub fn hear(slot: u8, bytes: &[u8], late: bool) {
+/// What another player's state of his tick `sent` carried after his Sora
+/// ([`outgoing`]): taken as it is heard, not when his Sora is shown at it.
+/// (`late`: the ticks it was longer on its way than most; a command he took is
+/// after a while no longer there to take.)
+pub fn hear(slot: u8, bytes: &[u8], sent: u64, late: i64) {
     if super::shared_enemies::following() {
         return;
     }
     let (blows, reports, holds, presses) = read(bytes, run()).unwrap_or_default();
     let mut h = lock(&HEARD);
     let h = &mut *h;
-    let mut first = |serial: u32| {
-        let new = !h.taken.contains(&(slot, serial));
-        if new {
-            h.taken.push_back((slot, serial));
-            if h.taken.len() > TAKEN_KEPT {
-                h.taken.pop_front();
-            }
-        }
-        new
+    if !h.from.iter().any(|f| f.slot == slot) {
+        h.from.push(From {
+            slot,
+            taken: Taken::new(),
+            newest: 0,
+        });
+    }
+    let Some(from) = h.from.iter_mut().find(|f| f.slot == slot) else {
+        return;
     };
+    let taken = &mut from.taken;
+    let age = |age: u8| (i64::from(age) + late.max(0)).min(255) as u8;
+    // (With no room for it now, it is taken when it comes again.)
     for b in blows {
-        if first(b.serial) && h.blows.len() < WAITING {
+        if h.blows.len() < WAITING && taken.first(b.serial) {
             h.blows.push((slot, b));
         }
     }
     for p in reports {
-        if first(p.serial) && h.reports.len() < WAITING {
-            h.reports.push((slot, p));
+        if h.reports.len() < WAITING && taken.first(p.serial) {
+            let age = age(p.age);
+            h.reports.push((slot, Report { age, ..p }));
         }
     }
     for p in presses {
-        if first(p.serial) && !late && h.presses.len() < WAITING {
+        if h.presses.len() < WAITING && taken.first(p.serial) && u64::from(age(p.age)) <= PRESS_FOR
+        {
             h.presses.push((slot, p));
         }
     }
+    // (An older state does not bring back a spell that ended.)
+    if sent < from.newest && from.newest - sent < super::shared_clock::RESTARTED {
+        return;
+    }
+    from.newest = sent;
     h.holds.retain(|(s, ..)| *s != slot);
     h.holds
         .extend(holds.into_iter().map(|(k, at)| (slot, k, at)));
@@ -727,10 +800,10 @@ pub fn gone(slot: u8) {
 }
 
 /// The guests' blows and reports, each with the host's slot for him.
-type Taken = (Vec<(u8, Blow)>, Vec<(u8, Report)>);
+type Landed = (Vec<(u8, Blow)>, Vec<(u8, Report)>);
 
 /// The room takes the guests' blows and reports.
-pub fn take_heard() -> Taken {
+pub fn take_heard() -> Landed {
     let mut h = lock(&HEARD);
     (std::mem::take(&mut h.blows), std::mem::take(&mut h.reports))
 }
@@ -777,9 +850,27 @@ pub struct Incoming {
     pub attack: Aimed,
     /// Its shapes are still to be tested.
     pub fresh: bool,
+    /// The host's tick whose shapes were tested last.
+    pub tested: Option<u32>,
     heard: u64,
     /// Where each shape was when it was last tested.
     pub previous: HashMap<u8, [f32; 3]>,
+}
+
+/// Where the sweep to a shape starts: where the attack says it was a tick
+/// before (`before`), or where it was when tested last (`last`), the first
+/// when none of its ticks was missed since (`skipped`: some were, in a message
+/// that was lost or had no room, and the way between them is his as well).
+pub fn sweep_from(
+    skipped: bool,
+    last: Option<[f32; 3]>,
+    before: Option<[f32; 3]>,
+) -> Option<[f32; 3]> {
+    if skipped {
+        last.or(before)
+    } else {
+        before.or(last)
+    }
 }
 
 static INCOMING: Mutex<Vec<Incoming>> = Mutex::new(Vec::new());
@@ -803,6 +894,7 @@ fn hear_into(q: &mut Vec<Incoming>, me: u8, attacks: Vec<Aimed>, tick: u64) {
             None => q.push(Incoming {
                 attack: a,
                 fresh: true,
+                tested: None,
                 heard: tick,
                 previous: HashMap::new(),
             }),
@@ -832,13 +924,12 @@ pub fn follow(run: u32) {
     *lock(&OUT) = Out::NONE;
 }
 
-/// This game's blows, reports and holding spells to send: each with the
-/// states it has gone in.
+/// This game's blows, reports, holding spells and commands to send.
 struct Out {
-    blows: VecDeque<(u8, Blow)>,
-    reports: VecDeque<(u8, Report)>,
+    blows: Queue<Blow>,
+    reports: Queue<Report>,
     holds: Vec<(u32, [f32; 3])>,
-    presses: VecDeque<(u8, Press)>,
+    presses: Queue<Press>,
 }
 
 impl Out {
@@ -852,21 +943,21 @@ impl Out {
 
 static OUT: Mutex<Out> = Mutex::new(Out::NONE);
 
-pub fn note_blow(mut b: Blow) -> u32 {
+pub fn note_blow(tick: u64, mut b: Blow) -> u32 {
     b.serial = next_serial();
-    lock(&OUT).blows.push_back((0, b));
+    lock(&OUT).blows.push_back(Said::new(tick, b));
     b.serial
 }
 
-pub fn note_report(mut r: Report) {
+pub fn note_report(tick: u64, mut r: Report) {
     r.serial = next_serial();
-    lock(&OUT).reports.push_back((0, r));
+    lock(&OUT).reports.push_back(Said::new(tick, r));
 }
 
 /// This Sora took a command of an enemy's another player's game runs.
-pub fn note_press(mut p: Press) {
+pub fn note_press(tick: u64, mut p: Press) {
     p.serial = next_serial();
-    lock(&OUT).presses.push_back((0, p));
+    lock(&OUT).presses.push_back(Said::new(tick, p));
 }
 
 /// This Sora's holding spells this tick.
@@ -874,44 +965,29 @@ pub fn set_holds(v: Vec<(u32, [f32; 3])>) {
     lock(&OUT).holds = v;
 }
 
-/// The next `most` to go, those sent least first; one that went `sends` times
-/// is done.
-pub fn due<T: Copy>(q: &mut VecDeque<(u8, T)>, most: usize, sends: u8) -> Vec<T> {
-    q.make_contiguous().sort_by_key(|(sent, _)| *sent);
-    let out = q
-        .iter_mut()
-        .take(most)
-        .map(|(sent, v)| {
-            *sent += 1;
-            *v
-        })
-        .collect();
-    q.retain(|(sent, _)| *sent < sends);
-    out
-}
-
-/// What goes on the end of this Sora's state: nothing but in a guest's game.
-pub fn outgoing() -> Vec<u8> {
+/// What goes on the end of this Sora's state of `tick`: nothing but in a
+/// guest's game.
+pub fn outgoing(tick: u64) -> Vec<u8> {
     let mut o = lock(&OUT);
     if !super::shared_enemies::following() {
         *o = Out::NONE;
         return Vec::new();
     }
-    write(&mut o, FOLLOWED.load(Ordering::Relaxed))
+    write(&mut o, FOLLOWED.load(Ordering::Relaxed), tick)
 }
 
-fn write(o: &mut Out, run: u32) -> Vec<u8> {
+fn write(o: &mut Out, run: u32, tick: u64) -> Vec<u8> {
     let mut w = Writer::default();
     w.u32(run);
-    let blows = due(&mut o.blows, MAX_BLOWS, SENDS);
+    let blows = shared_said::due(&mut o.blows, tick, MAX_BLOWS, SAID_FOR);
     w.u8(blows.len() as u8);
-    for b in blows {
+    for (_, b) in blows {
         b.put(&mut w);
     }
-    let reports = due(&mut o.reports, MAX_REPORTS, SENDS);
+    let reports = shared_said::due(&mut o.reports, tick, MAX_REPORTS, SAID_FOR);
     w.u8(reports.len() as u8);
-    for r in reports {
-        r.put(&mut w);
+    for (age, r) in reports {
+        Report { age, ..r }.put(&mut w);
     }
     let holds = &o.holds[..o.holds.len().min(MAX_HOLDS)];
     w.u8(holds.len() as u8);
@@ -919,10 +995,10 @@ fn write(o: &mut Out, run: u32) -> Vec<u8> {
         w.u32(key);
         put_v3(&mut w, at);
     }
-    let presses = due(&mut o.presses, MAX_PRESSES, SENDS);
+    let presses = shared_said::due(&mut o.presses, tick, MAX_PRESSES, PRESS_FOR);
     w.u8(presses.len() as u8);
-    for p in presses {
-        p.put(&mut w);
+    for (age, p) in presses {
+        Press { age, ..p }.put(&mut w);
     }
     w.into_bytes()
 }
@@ -1007,6 +1083,7 @@ pub mod tests {
     fn press(serial: u32) -> Press {
         Press {
             serial,
+            age: 0,
             actor: 9,
             command: 40,
             group: 1,
@@ -1017,6 +1094,7 @@ pub mod tests {
     fn reached(serial: u32) -> Report {
         Report {
             serial,
+            age: 0,
             instance: 0x305,
             actor: 9,
             atkp: 1234,
@@ -1074,45 +1152,42 @@ pub mod tests {
         }
     }
 
-    /// Each blow and report goes in `SENDS` states; with more than a state
-    /// holds, those not sent yet go before those sent again.
+    /// With more than a state holds, those not said yet go before those said
+    /// again; a state never outgrows a packet; what a second's drop swallowed
+    /// comes after it; and then each is done.
     #[test]
     fn blows_go_again_and_fit() {
         let mut o = Out::NONE;
         for n in 0..20 {
-            o.blows.push_back((0, blow(n)));
-            o.reports.push_back((0, reached(100 + n)));
-            o.presses.push_back((0, press(200 + n)));
+            o.blows.push_back(Said::new(100, blow(n)));
+            o.reports.push_back(Said::new(100, reached(100 + n)));
+            o.presses.push_back(Said::new(100, press(200 + n)));
         }
         o.holds = vec![(1, [0.; 3]), (2, [1.; 3])];
-        let first = write(&mut o, 77);
+        let first = write(&mut o, 77, 100);
         assert_eq!(first.len(), MAX_OUT);
+        // (A Sora's own part and what the mod puts before it take less than
+        // 450.)
+        const { assert!(MAX_OUT + 450 <= 1152) };
         let (blows, reports, holds, presses) = read(&first, 77).unwrap();
-        assert_eq!((blows.len(), reports.len(), holds.len()), (12, 6, 2));
-        assert_eq!(presses, [200, 201, 202, 203].map(press));
+        assert_eq!((blows.len(), reports.len(), holds.len()), (4, 4, 2));
+        assert_eq!(presses, [200, 201].map(press));
         assert_eq!(blows[3], blow(3));
         assert_eq!(reports[0], reached(100));
         assert!(read(&first[..first.len() - 1], 77).is_none());
         assert!(read(&first, 78).is_none(), "another game's enemies");
-        let mut seen: HashMap<u32, u32> = HashMap::new();
-        let mut told = HashMap::new();
-        for bytes in std::iter::once(first)
-            .chain(std::iter::repeat_with(|| write(&mut o, 77)))
-            .take(60)
-            .enumerate()
-            .map(|(state, bytes)| {
-                for b in read(&bytes, 77).unwrap().0 {
-                    told.entry(b.serial).or_insert(state);
-                }
-                bytes
-            })
-        {
-            for b in read(&bytes, 77).unwrap().0 {
-                *seen.entry(b.serial).or_default() += 1;
+        let mut told: HashMap<u32, Vec<u64>> = HashMap::new();
+        for tick in 101..180 {
+            let (blows, reports, _, presses) = read(&write(&mut o, 77, tick), 77).unwrap();
+            for b in blows {
+                told.entry(b.serial).or_default().push(tick);
             }
+            assert!(reports.iter().all(|r| u64::from(r.age) == tick - 100));
+            assert!(presses.is_empty() || tick < 100 + PRESS_FOR);
         }
-        assert!((0..20).all(|n| seen[&n] == u32::from(SENDS)));
-        assert!((12..20).all(|n| told[&n] == 1));
+        assert!((4..20).all(|n| told[&n][0] < 105));
+        assert!((0..20).all(|n| told[&n].iter().any(|&t| t >= 160)));
+        write(&mut o, 77, 180);
         assert!(o.blows.is_empty() && o.reports.is_empty());
         let turned = Report {
             met: Met::Turned {
@@ -1122,8 +1197,8 @@ pub mod tests {
             slot: None,
             ..reached(1)
         };
-        o.reports.push_back((0, turned));
-        assert_eq!(read(&write(&mut o, 77), 77).unwrap().1, vec![turned]);
+        o.reports.push_back(Said::new(200, turned));
+        assert_eq!(read(&write(&mut o, 77, 200), 77).unwrap().1, vec![turned]);
     }
 
     /// The host's side: said again, a blow is taken once; another player's
@@ -1131,21 +1206,110 @@ pub mod tests {
     #[test]
     fn a_blow_said_again_is_taken_once() {
         let mut o = Out::NONE;
-        o.blows.push_back((0, blow(5)));
+        o.blows.push_back(Said::new(50, blow(5)));
+        o.reports.push_back(Said::new(50, reached(6)));
         o.holds = vec![(8, [1., 2., 3.])];
-        hear(9, &write(&mut o, run().wrapping_add(1)), false);
+        hear(9, &write(&mut o, run().wrapping_add(1), 50), 50, 0);
         assert!(take_heard().0.is_empty(), "for another game's enemies");
-        let bytes = write(&mut o, run());
+        let bytes = write(&mut o, run(), 51);
         for slot in [6, 6, 7] {
-            hear(slot, &bytes, false);
+            hear(slot, &bytes, 51, 7);
         }
-        let slots: Vec<u8> = take_heard().0.iter().map(|(s, _)| *s).collect();
+        let (blows, reports) = take_heard();
+        let slots: Vec<u8> = blows.iter().map(|(s, _)| *s).collect();
         assert_eq!(slots, [6, 7]);
+        assert_eq!(reports[0].1.age, 8, "a tick when sent, and it came late");
         assert!(take_heard().0.is_empty());
-        assert!(holds().iter().any(|v| v.key == hold_key(6, 8)));
-        gone(6);
-        assert!(!holds().iter().any(|v| v.key == hold_key(6, 8)));
+        let held = |slot| holds().iter().any(|v| v.key == hold_key(slot, 8));
+        assert!(held(6));
+        // The spell ends; a state of before that comes after does not bring it
+        // back.
+        o.holds.clear();
+        let over = write(&mut o, run(), 52);
+        hear(6, &over, 52, 0);
+        hear(6, &bytes, 51, 1);
+        assert!(!held(6) && held(7));
         gone(7);
+        assert!(!held(7));
+        // A command taken too long ago is not.
+        for (serial, age, late) in [(900, 25, 5), (901, 25, 6), (902, 30, -4)] {
+            o.presses = VecDeque::from([Said::new(100, press(serial))]);
+            hear(6, &write(&mut o, run(), 100 + age), 60, late);
+        }
+        let taken: Vec<u32> = take_presses().iter().map(|(_, p)| p.serial).collect();
+        assert_eq!(taken, [900]);
+    }
+
+    /// With more attacks on than a message holds, each has its turn before it
+    /// is forgotten; a new one and a direct strike go at once.
+    #[test]
+    fn every_attack_has_its_turn() {
+        let mut q = VecDeque::new();
+        let mut last: HashMap<u32, u32> = HashMap::new();
+        for tick in 100..140u32 {
+            let on = |n: u32| Aimed {
+                tick,
+                direct: n == 90,
+                ..aimed(n)
+            };
+            (0..40).for_each(|n| note_into(&mut q, on(n)));
+            if tick >= 110 {
+                note_into(&mut q, on(50));
+            }
+            if tick == 120 {
+                note_into(&mut q, on(90));
+            }
+            let all = attacks_of(&mut q, tick);
+            let went: Vec<(u8, u32)> = all[..9].iter().map(|a| (a.seat, a.instance)).collect();
+            if tick == 110 {
+                assert_eq!(went[0].1, 50, "the new one");
+            }
+            if (120..120 + AIMED_KEPT).contains(&tick) {
+                assert_eq!(went[0].1, 90, "the direct one");
+            }
+            told_of(&mut q, tick, &went);
+            for (_, n) in went {
+                let was = last.insert(n, tick).unwrap_or(tick);
+                assert!(
+                    u64::from(tick - was) <= ATTACK_KEPT / 4,
+                    "{n}: {was} {tick}"
+                );
+            }
+        }
+        assert!((0..40).all(|n| last[&n] >= 133));
+        // More than are kept: the newest is among them.
+        for n in 0..=MAX_AIMED as u32 {
+            note_into(
+                &mut q,
+                Aimed {
+                    tick: 140,
+                    ..aimed(1000 + n)
+                },
+            );
+        }
+        assert_eq!(q.len(), MAX_AIMED);
+        assert_eq!(
+            q.back().map(|b| b.a.instance),
+            Some(1000 + MAX_AIMED as u32)
+        );
+        // The ticks began again.
+        note_into(
+            &mut q,
+            Aimed {
+                tick: 1,
+                ..aimed(7)
+            },
+        );
+        assert_eq!(attacks_of(&mut q, 1).len(), 1);
+    }
+
+    #[test]
+    fn a_shape_is_swept_from_where_it_was_tested_last_when_ticks_are_missed() {
+        let (last, before) = (Some([1.; 3]), Some([2.; 3]));
+        assert_eq!(sweep_from(false, last, before), before);
+        assert_eq!(sweep_from(true, last, before), last);
+        assert_eq!(sweep_from(true, None, before), before);
+        assert_eq!(sweep_from(false, last, None), last);
     }
 
     /// A blow worked out here comes off the HP until its game says of it, and

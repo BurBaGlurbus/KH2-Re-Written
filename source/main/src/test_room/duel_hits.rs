@@ -21,21 +21,21 @@
 use super::party_room;
 use super::rival::{Control, Rival};
 use super::room_state::Game;
+use super::shared_said::{self, Queue, Said, Taken};
 use super::{EffectRequest, HitContainer, ensure_attack_rows, magic_room, params_of};
 use bevy::prelude::*;
 use code_mods::duel::{self as api, Rules};
 use player::{Action, abilities, combat, magic};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 
 /// The bytes' first byte: their version.
-pub(super) const FORMAT: u8 = 1;
+pub(super) const FORMAT: u8 = 2;
 /// Ticks a blow is sent again for (a packet may be lost; the struck game
-/// takes each once).
-const HIT_RESENT: u64 = 12;
-/// Blows one message holds at most (`HIT_BYTES` holds them).
-const MAX_HITS: usize = 15;
-/// Blows taken lately, remembered so a resent one is taken once.
-const TAKEN_KEPT: usize = 128;
+/// takes each once), and may be old when it comes: after half a second its
+/// Sora is long doing something else.
+const HIT_RESENT: u64 = 30;
+/// Blows one message holds at most (one packet of the network's holds them).
+const MAX_HITS: usize = 8;
 /// The guard's invulnerability after it took a blow (KHC, as against the
 /// battle enemies).
 const GUARD_INVULNERABLE: f32 = 80.;
@@ -51,6 +51,8 @@ const CUP_BANK: &str = "se/se007.win32.scd";
 pub struct Blow {
     /// The striker's game numbers its blows.
     pub serial: u32,
+    /// Ticks since it landed.
+    pub age: u8,
     /// His guard took it (a guard window, or his Reflect when `barrier`),
     /// with the two rows' reactions to the clash (ATKP +0x13).
     pub guarded: bool,
@@ -75,10 +77,10 @@ pub struct Blow {
 }
 
 /// Bytes of one blow.
-/// (serial, flags and the two refacts, ATKP; the row: power, six bytes,
+/// (serial, age, flags and the two refacts, ATKP; the row: power, six bytes,
 /// knockback; the striker: fourteen numbers and his bits; the reaction:
 /// three bytes, direction, knockback; three places; sound, spark.)
-const ONE: usize = 4 + 3 + 2 + (2 + 6 + 4) + (14 * 4 + 1) + (3 + 8 + 4) + 36 + 4 + 2;
+const ONE: usize = 4 + 1 + 3 + 2 + (2 + 6 + 4) + (14 * 4 + 1) + (3 + 8 + 4) + 36 + 4 + 2;
 
 /// (`shared_fight` writes and reads its blows with these two as well.)
 #[derive(Default)]
@@ -218,6 +220,7 @@ pub(super) fn get_stats(r: &mut Reader) -> Option<combat::AttackerStats> {
 impl Blow {
     fn put(&self, w: &mut Writer) {
         w.0.extend(self.serial.to_le_bytes());
+        w.u8(self.age);
         w.u8(u8::from(self.guarded) | u8::from(self.barrier) << 1 | u8::from(self.spell) << 2);
         w.u8(self.guard_refact);
         w.u8(self.refact_other);
@@ -260,6 +263,7 @@ impl Blow {
 
     fn get(r: &mut Reader) -> Option<Blow> {
         let serial = r.i32()? as u32;
+        let age = r.u8()?;
         let flags = r.u8()?;
         let guard_refact = r.u8()?;
         let refact_other = r.u8()?;
@@ -286,6 +290,7 @@ impl Blow {
         };
         Some(Blow {
             serial,
+            age,
             guarded: flags & 1 != 0,
             barrier: flags & 2 != 0,
             spell: flags & 4 != 0,
@@ -306,7 +311,7 @@ impl Blow {
 }
 
 /// The bytes of a list of blows (`duel_hits`).
-pub fn encode(blows: &[&Blow]) -> Vec<u8> {
+pub fn encode(blows: &[Blow]) -> Vec<u8> {
     let blows = &blows[..blows.len().min(MAX_HITS)];
     let mut w = Writer(Vec::with_capacity(2 + blows.len() * ONE));
     w.u8(FORMAT);
@@ -334,11 +339,10 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Blow>> {
 pub struct DuelHits {
     /// Each swing sphere's centre last tick, for this tick's sweep.
     previous: HashMap<(u64, usize), Vec3>,
-    /// Blows landed lately: (tick, struck slot, blow).
-    sent: VecDeque<(u64, u8, Blow)>,
-    serial: u32,
-    /// Blows taken lately: (striker's slot, serial).
-    taken: VecDeque<(u8, u32)>,
+    /// Blows landed lately, by the slot of the one struck.
+    sent: BTreeMap<u8, Queue<Blow>>,
+    /// Blows taken lately, by the striker's slot.
+    taken: HashMap<u8, Taken>,
     /// A duel was on last tick.
     on: bool,
     /// The cups' bank: tried, and its reading.
@@ -682,14 +686,9 @@ pub fn tick(mut duel: ResMut<DuelHits>, mut game: ResMut<Game>) {
         match decode(&bytes) {
             Some(blows) => {
                 for b in blows {
-                    if duel.taken.contains(&(slot, b.serial)) {
-                        continue;
+                    if duel.taken.entry(slot).or_default().first(b.serial) {
+                        take(game, &rules, slot, &b, tick);
                     }
-                    duel.taken.push_back((slot, b.serial));
-                    while duel.taken.len() > TAKEN_KEPT {
-                        duel.taken.pop_front();
-                    }
-                    take(game, &rules, slot, &b, tick);
                 }
             }
             None => game.event(serde_json::json!({"event":"duel_hits_unread","tick":tick,
@@ -704,15 +703,11 @@ pub fn tick(mut duel: ResMut<DuelHits>, mut game: ResMut<Game>) {
     for r in game.rivals.iter_mut().filter(|r| against(r)) {
         r.fighter.vitals.record.tick(1., false);
     }
-    duel.sent
-        .retain(|(t, ..)| tick.saturating_sub(*t) <= HIT_RESENT);
     for slot in 1..code_mods::players::SLOTS as u8 {
-        let blows: Vec<&Blow> = duel
-            .sent
-            .iter()
-            .filter(|(_, s, _)| *s == slot)
-            .map(|(.., b)| b)
-            .collect();
+        let blows: Vec<Blow> = duel.sent.get_mut(&slot).map_or_else(Vec::new, |q| {
+            let due = shared_said::due(q, tick, MAX_HITS, HIT_RESENT);
+            due.into_iter().map(|(age, b)| Blow { age, ..b }).collect()
+        });
         api::set_out(slot, (!blows.is_empty()).then(|| encode(&blows)));
     }
 }
@@ -1061,6 +1056,7 @@ fn land(duel: &mut DuelHits, game: &mut Game, f: Found, tick: u64) {
     let (effect, random) = spark.unwrap_or((0, 0));
     let mut blow = Blow {
         serial: 0,
+        age: 0,
         guarded: f.guarded,
         barrier: f.barrier,
         guard_refact: f.guard_refact,
@@ -1229,9 +1225,11 @@ fn land(duel: &mut DuelHits, game: &mut Game, f: Found, tick: u64) {
 
 /// A blow for the struck player's game, numbered.
 fn send(duel: &mut DuelHits, _game: &mut Game, slot: u8, mut blow: Blow, tick: u64) {
-    duel.serial = duel.serial.wrapping_add(1).max(1);
-    blow.serial = duel.serial;
-    duel.sent.push_back((tick, slot, blow));
+    // (Numbered from another place each time the game starts, so that one who
+    // comes back is not taken for himself before.)
+    blow.serial = super::shared_fight::next_serial();
+    let queue = duel.sent.entry(slot).or_default();
+    queue.push_back(Said::new(tick, blow));
 }
 
 /// KHC `duel_hits::land`, the struck side, on this game's Sora: a guard's
@@ -1247,6 +1245,9 @@ fn take(game: &mut Game, rules: &Rules, slot: u8, b: &Blow, tick: u64) {
     };
     if game.sora.vitals.hp <= 0 {
         return refused(game, "down".into());
+    }
+    if u64::from(b.age) > HIT_RESENT {
+        return refused(game, format!("{} ticks old", b.age));
     }
     let contact = Vec3::from_array(b.contact);
     let away = Vec3::from_array(b.away);
@@ -1462,6 +1463,7 @@ mod tests {
     fn blow(serial: u32) -> Blow {
         Blow {
             serial,
+            age: 3,
             guarded: false,
             barrier: false,
             guard_refact: 1,
@@ -1517,7 +1519,7 @@ mod tests {
                 ..blow(2)
             },
         );
-        let bytes = encode(&[&a, &b]);
+        let bytes = encode(&[a.clone(), b.clone()]);
         assert_eq!(bytes.len(), 2 + 2 * ONE, "the size the cap is reckoned by");
         assert!(bytes.len() <= api::HIT_BYTES);
         assert_eq!(decode(&bytes), Some(vec![a, b]));
@@ -1526,12 +1528,9 @@ mod tests {
         other[0] = FORMAT + 1;
         assert_eq!(decode(&other), None, "another version");
         let many: Vec<Blow> = (0..40).map(blow).collect();
-        let refs: Vec<&Blow> = many.iter().collect();
-        let held = encode(&refs);
-        assert!(
-            held.len() <= api::HIT_BYTES,
-            "the most a message holds fits"
-        );
+        let held = encode(&many);
+        // (With what the mod puts before it, in one packet of the network's.)
+        assert!(held.len() <= 1152);
         assert_eq!(decode(&held).map(|v| v.len()), Some(MAX_HITS));
     }
 }

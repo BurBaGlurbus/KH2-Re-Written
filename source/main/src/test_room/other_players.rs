@@ -31,9 +31,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// States kept a player.
 const KEPT: usize = 32;
-/// A command of an enemy's he took this many ticks ago came too late: the
-/// enemy is long doing something else.
-const PRESS_WAIT: i64 = 30;
 /// Two Soras' bodies keep this far apart (twice the TARGET radius when the
 /// kit has none).
 const BODY: f32 = 40.;
@@ -416,7 +413,7 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             .as_ref()
             .map(|d| d.bullets.iter().map(|b| (b.key, b.pos, b.dir)).collect())
             .unwrap_or_default(),
-        fight: super::shared_fight::outgoing(),
+        fight: super::shared_fight::outgoing(game.tick),
     }
 }
 
@@ -713,7 +710,7 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
                 // His blows on this game's enemies land now, not when he is
                 // shown at this state.
                 let fight = std::mem::take(&mut s.fight);
-                super::shared_fight::hear(slot, &fight, clock.late(tick) > PRESS_WAIT);
+                super::shared_fight::hear(slot, &fight, tick, clock.late(tick));
                 let remote = others.remotes.entry(slot).or_default();
                 // A game that started again counts from 0: start over.
                 if again {
