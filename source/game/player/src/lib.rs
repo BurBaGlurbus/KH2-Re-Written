@@ -209,7 +209,7 @@ impl Clip {
             ..Self::default()
         }
     }
-    fn within(ranges: &[(u32, u32)], frame: u32) -> bool {
+    pub fn within(ranges: &[(u32, u32)], frame: u32) -> bool {
         ranges.iter().any(|&(a, b)| (a..=b).contains(&frame))
     }
     /// Frame shown for a running counter: FUN_1403c6740 wraps the time to
@@ -226,6 +226,20 @@ impl Clip {
     }
     pub fn held_frame(&self, frame: u32) -> u32 {
         frame.min(self.end)
+    }
+    /// How far a looping motion's root has come by `frame`: a wrap goes on
+    /// from where the last pass ended (FUN_1403c6740 adds the two parts).
+    pub fn looped_root(&self, root: &[[f32; 3]], frame: u32) -> Option<[f32; 3]> {
+        let at = |f: u32| root.get(f as usize).copied();
+        let now = at(self.looped_frame(frame))?;
+        if frame < self.end || self.loop_start >= self.end {
+            return Some(now);
+        }
+        let passes = (frame - self.end) / (self.end - self.loop_start) + 1;
+        let (first, last) = (at(self.loop_start)?, at(self.end)?);
+        Some(std::array::from_fn(|k| {
+            now[k] + (last[k] - first[k]) * passes as f32
+        }))
     }
 }
 
@@ -749,6 +763,9 @@ pub struct Player {
     pub queued: Vec<(u16, f32)>,
     /// A scripted motion started in the air keeps the airborne physics.
     scripted_air: bool,
+    /// A script put him back on the ground mode this tick (`obj_idle`): the
+    /// captured motion that follows plays there, wherever he was caught.
+    pub on_ground_mode: bool,
     /// The ledge hang (action 2), while it lasts.
     pub hang: Option<Hang>,
     /// An outside pull on the next tick's movement (a vacuum, FUN_1403f9130
@@ -768,6 +785,9 @@ pub struct Player {
     /// plays on the carpet's place. [rewrite seam: the ride runs outside the
     /// controller]
     pub ride_held: bool,
+    /// An object carries him (`obj_attach`, physics mode 3): the same, for
+    /// one tick; the host says it again on each tick it places him.
+    pub carried: bool,
     /// The ridden mesh's carry for the next tick (FUN_14040a0a0, the fourth
     /// argument of FUN_1403b9090): kept apart from the move and the push so
     /// that it joins the move after the floor projection and stays out of
@@ -967,10 +987,12 @@ impl Player {
             shoot: false,
             queued: Vec::new(),
             scripted_air: false,
+            on_ground_mode: false,
             hang: None,
             push: [0.; 3],
             move_hover: false,
             ride_held: false,
+            carried: false,
             ride_carry: [0.; 3],
             on_object: false,
             lion_tuning: None,

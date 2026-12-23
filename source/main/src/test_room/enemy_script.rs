@@ -1020,6 +1020,8 @@ pub struct ScriptBrain {
     clips: Arc<Clips>,
     /// Lengths of the captured motions (see [`ClipView`]).
     captured: std::collections::HashMap<usize, u32>,
+    /// The ones of them that keep him from harm from their first frame.
+    captured_star: std::collections::HashSet<usize>,
     /// Frame trigger 7 of the motions it captures for Sora, by slot.
     capture_events: CaptureEvents,
     payload: Vec<u8>,
@@ -1152,6 +1154,11 @@ pub struct ScriptBrain {
     /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
     /// puts him at the arena's centre before its capture).
     pub sora_placed: Option<Vec3>,
+    /// What carries him this tick: the frame his motion's root is in.
+    pub sora_carried: Option<glam::Mat4>,
+    /// Where the holder stood the last tick it carried him: his way out of
+    /// its hold starts there (FUN_1403da250).
+    pub sora_carried_from: Option<Vec3>,
     /// Party members the script placed (`obj_set_pos` and the like on a
     /// member's stand-in): party list entry and place, for the host to
     /// stand the member there.
@@ -1734,6 +1741,7 @@ impl ScriptBrain {
             motion_events: Default::default(),
             reported: Default::default(),
             captured: Default::default(),
+            captured_star: Default::default(),
             capture_events: Default::default(),
             strikes: Vec::new(),
             laser_attacks: Vec::new(),
@@ -1758,6 +1766,8 @@ impl ScriptBrain {
             sora_steer: None,
             sora_request: None,
             sora_placed: None,
+            sora_carried: None,
+            sora_carried_from: None,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
             members_motions: Vec::new(),
@@ -1985,6 +1995,7 @@ impl ScriptBrain {
                 Some((n, id, o.sys.motion.serial))
             })
             .collect();
+        self.object.hold_or_let_go_of_player(&mut self.world, &env);
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -2441,6 +2452,31 @@ impl ScriptBrain {
     /// for Sora.
     pub fn set_captured(&mut self, lengths: std::collections::HashMap<usize, u32>) {
         self.captured = lengths;
+    }
+
+    /// The frame a body carried at `bone` of `holder` stands in, in the scene
+    /// (FUN_1403ccb90 on FUN_1403b50f0's matrix): the holder's own for the
+    /// codes 0x4000 and up, its posed bone else. [U] Another object's bones
+    /// are not posed here: its own frame.
+    fn carrying_frame(&self, holder: u32, bone: i32) -> Option<glam::Mat4> {
+        let place = |at: Vec3, yaw: f32| {
+            glam::Mat4::from_rotation_translation(glam::Quat::from_rotation_y(yaw), at.into())
+        };
+        if holder != self.object.id {
+            let o = self.world.objects.get(holder as usize)?.as_deref()?;
+            return Some(place(o.sys.position, o.sys.yaw));
+        }
+        let own = place(self.object.sys.position, self.object.sys.yaw);
+        let posed = usize::try_from(bone).ok().zip(self.own_pose.as_ref());
+        let local = posed.and_then(|(b, p)| {
+            Some(glam::Mat4::from_translation(-p.bones.removed_root) * *p.bones.matrices.get(b)?)
+        });
+        Some(own * local.unwrap_or(glam::Mat4::IDENTITY))
+    }
+
+    /// The captured motions whose first frame has range 27 (no damage).
+    pub fn set_captured_star(&mut self, slots: std::collections::HashSet<usize>) {
+        self.captured_star = slots;
     }
 
     /// Whether it knows none of its captured motions' lengths yet.
@@ -3147,6 +3183,11 @@ impl ScriptBrain {
                     ..
                 } if victim == PLAYER_OBJECT => {
                     self.sora_captures.push((motion, blend));
+                    // He plays it from this call on (FUN_1403c6cc0), so its
+                    // first frame's range 27 already holds when this frame's
+                    // hits are told to the script.
+                    self.facts.player_star |=
+                        usize::try_from(motion).is_ok_and(|m| self.captured_star.contains(&m));
                     self.sora_capture_clock = Some((motion, 0));
                 }
                 Event::MotionCapture { .. } => {
@@ -3676,8 +3717,10 @@ impl ScriptBrain {
                     .push((n, o.sys.motion.slot, o.sys.motion.blend));
             }
         }
+        let carried = self.world.player_carried.take();
         if let Some(p) = self.world.player_placed.take() {
             self.sora_placed = Some(p);
+            self.sora_carried = carried.and_then(|(to, bone)| self.carrying_frame(to, bone));
         }
         if let Some(y) = self.world.player_faced.take() {
             self.sora_faced = Some(y);

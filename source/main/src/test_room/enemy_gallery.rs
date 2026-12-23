@@ -1081,6 +1081,7 @@ pub fn service(params: ServiceParams) {
                 if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
                     let object = gallery.catalog.entries[actor.entry].object_id;
                     a.set_captured(super::boss::capture_lengths(&game.clips, object));
+                    a.set_captured_star(super::boss::capture_star(&game.clips, object));
                     a.set_capture_events(super::boss::capture_script_events(object));
                 }
                 let params = super::enemy_prepare::target_params(&gallery.source)?;

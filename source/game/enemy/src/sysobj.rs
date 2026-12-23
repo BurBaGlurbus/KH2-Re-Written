@@ -722,6 +722,8 @@ pub struct Sysobj {
     /// The slot of the captured motion that played out last: `motion_is_capture`
     /// stays on only while the host still shows him in it.
     pub capture_ended_slot: Option<u32>,
+    /// That capture's token.
+    pub capture_ended_token: i32,
     /// +0x184 for a motion of a limit file's set: the token
     /// `limit_motion_start` handed out (FUN_1403c64a0), and whether that
     /// motion still counts as playing for the limit (+0x1b0).
@@ -1073,6 +1075,7 @@ impl Sysobj {
             capture: None,
             capture_held: None,
             capture_ended_slot: None,
+            capture_ended_token: 0,
             limit_token: 0,
             limit_motion: false,
             hook: None,

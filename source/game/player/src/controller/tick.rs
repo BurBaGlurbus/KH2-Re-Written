@@ -336,6 +336,13 @@ impl Player {
         if !was_in_air {
             self.was_floating = false;
         }
+        self.on_ground_mode = false;
+        let held = self.ride_held || std::mem::take(&mut self.carried);
+        // A script's motion on the ground mode under a no-gravity range.
+        let floats = matches!(self.action, Action::Scripted(_))
+            && !self.scripted_air
+            && !held
+            && Clip::within(&self.clip(clips).no_gravity, self.motion_frame(clips));
         let magnitude = input.direction[0].hypot(input.direction[1]).min(1.);
         // Any stick past the pad's dead zone moves (FUN_1403a8fa0: speed is
         // set whenever the stick magnitude is above 0).
@@ -530,12 +537,20 @@ impl Player {
                     None => (&clips.idle, &empty),
                 };
                 self.face_target(clip, input);
-                let at = |f: u32| root.get(clip.held_frame(f) as usize).copied();
+                let at = |f: u32| clip.looped_root(root, f);
                 if let (Some(now), Some(before)) = (at(self.frame), at(self.prior_frame)) {
                     let (s, c) = self.yaw.sin_cos();
                     let (dx, dz) = (now[0] - before[0], now[2] - before[2]);
                     disp[0] += dx * c + dz * s;
                     disp[2] += -dx * s + dz * c;
+                    // The root's rise counts too (FUN_1403b7ca0). [I] Only
+                    // under a no-gravity range, which keeps him off the floor:
+                    // Dark Thorn's throw. [U] A start clears the stored root
+                    // (FUN_1403c73c0), so where the root starts is moved as
+                    // well; not added here, no motion seen needs it.
+                    if floats {
+                        disp[1] += now[1] - before[1];
+                    }
                 }
                 if self.frame >= clip.end && !self.queued.is_empty() {
                     let (next, blend) = self.queued.remove(0);
@@ -761,7 +776,9 @@ impl Player {
         // The hovering card is solved as a body in the air that never lands
         // (`gambler`); the tick after it ends, the body is solved once more,
         // so a card left above the floor drops from there.
-        let hovering = !self.in_air() && self.gambler.is_some_and(|m| m.hover().is_some());
+        // A script's motion under a no-gravity range is solved the same way.
+        let hovering =
+            !self.in_air() && (floats || self.gambler.is_some_and(|m| m.hover().is_some()));
         let hover_ended = std::mem::replace(&mut self.card_hovered, hovering) && !hovering;
         let airborne = self.in_air() || hovering;
         // FUN_1403b89a0 clears the head bump before each move.
@@ -770,7 +787,7 @@ impl Player {
         // vertically as well; a still body on an object's mesh is solved
         // all the same (FUN_1403b9090 runs every tick), which starts the
         // ride the tick after a landing.
-        if !self.ride_held
+        if !held
             && (airborne
                 || hover_ended
                 || disp[0] != 0.

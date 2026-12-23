@@ -1715,6 +1715,10 @@ pub struct World {
     /// (`obj_set_dir`), for the host to carry out after the tick. Until then
     /// his stand-in keeps them instead of taking the host's again.
     pub player_placed: Option<crate::sysobj::Vec3>,
+    /// What carries Sora this tick (`obj_attach` of him): the holder and its
+    /// bone code. `player_placed` is then the holder's place; the host adds
+    /// where his motion's root is in the holder's frame (FUN_1403ccb90).
+    pub player_carried: Option<(ObjId, i32)>,
     /// The same for the party members' stand-ins: list entry and place.
     pub members_placed: Vec<(u32, crate::sysobj::Vec3)>,
     /// And their headings (`obj_set_dir` on a member's stand-in).
@@ -1842,6 +1846,7 @@ impl Default for World {
             mission: MissionState::default(),
             player_scripted: false,
             player_placed: None,
+            player_carried: None,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
             player_faced: None,
@@ -2082,6 +2087,7 @@ impl World {
                     return;
                 }
                 sys.capture_ended_slot = u32::try_from(capture.motion).ok();
+                sys.capture_ended_token = capture.token;
                 sys.capture = None;
                 sys.capture_held = Some(u32::MAX);
                 sys.motion.flags.word &= !(1 << 14);
@@ -2151,6 +2157,7 @@ impl World {
             && let Some(p) = place(a.to, a.bone, self, me.as_deref())
         {
             self.place_player(PLAYER_OBJECT, p);
+            self.player_carried = (!self.player_scripted).then_some((a.to, a.bone));
         }
         if let Some(object) = me
             && let Some(a) = object.sys.attached

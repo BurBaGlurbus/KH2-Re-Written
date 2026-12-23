@@ -911,11 +911,20 @@ fn motion_capture(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
 }
 
 /// 1:238 FUN_14042d3b0: the token of the captured motion that plays (+0x184),
-/// 0 when none does.
+/// 0 when none does. Only a motion start writes it (FUN_1403c8a40,
+/// FUN_1403c64a0): a captured motion that has played its length wraps or
+/// holds with its token, so Sora keeps it for as long as the host still
+/// shows him in it (bit 14). Dark Thorn's throw steers him on it.
 fn motion_capture_id(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let sys = &ctx.object(id)?.sys;
-    let token = sys.capture.map_or(sys.limit_token, |c| c.token);
+    let token = match sys.capture {
+        Some(c) => c.token,
+        None if sys.limit_token == 0 && sys.motion.flags.word >> 14 & 1 != 0 => {
+            sys.capture_ended_token
+        }
+        None => sys.limit_token,
+    };
     int(args, token);
     Ok(())
 }

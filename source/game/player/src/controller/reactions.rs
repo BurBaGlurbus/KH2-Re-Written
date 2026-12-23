@@ -358,7 +358,12 @@ impl Player {
     /// and replaces what was queued.
     pub fn capture_motion(&mut self, motion: u16, blend: f32, clips: &Clips) -> bool {
         self.queued.clear();
-        self.start_motion_id(motion, blend, clips)
+        let grounded = std::mem::take(&mut self.on_ground_mode);
+        let started = self.start_motion_id(motion, blend, clips);
+        if started && grounded {
+            self.scripted_air = false;
+        }
+        started
     }
 
     /// An ANB range 27 is active (obj+0x18c bit 22): no damage.

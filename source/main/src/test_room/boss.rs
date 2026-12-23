@@ -547,6 +547,17 @@ pub fn capture_lengths(clips: &player::Clips, object: u32) -> HashMap<usize, u32
         .collect()
 }
 
+/// The captured motions that keep Sora from harm from their first frame.
+pub fn capture_star(clips: &player::Clips, object: u32) -> std::collections::HashSet<usize> {
+    let slots = capture_lengths(clips, object).into_keys();
+    let star = |&slot: &usize| {
+        capture_clip(object, slot as i32)
+            .and_then(|c| clips.scripted_clip(c))
+            .is_some_and(|g| player::Clip::within(&g.1.invulnerable, 0))
+    };
+    slots.filter(star).collect()
+}
+
 /// What a boss's script did to Sora this tick: the captures start his
 /// motion (the queue behind it is cleared), then the motions it pushed
 /// behind them (`sysobj_motion_push`, FUN_1403c8310) queue up.
@@ -561,9 +572,18 @@ pub fn play_on_sora(
         let started =
             clip.is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
         let tick = game.tick;
+        let span = clip.and_then(|c| game.clips.scripted_clip(c)).map(|g| {
+            (
+                g.1.end,
+                g.1.loop_start,
+                g.2.iter().step_by(4).copied().collect::<Vec<_>>(),
+                &g.1.no_gravity,
+            )
+        });
         game.event(serde_json::json!({"event":"boss_capture","tick":tick,
             "object":object,"slot":slot,"blend":blend,"played":started,"clip":clip,
-            "in_kit":clip.is_some_and(|c| game.clips.scripted_clip(c).is_some())}));
+            "in_kit":span.is_some(),"end":span.as_ref().map(|s| s.0),"loop_start":span.as_ref().map(|s| s.1),
+            "no_gravity":span.as_ref().map(|s| s.3),"root":span.map(|s| s.2)}));
     }
     for &(motion, blend) in pushed {
         if let Ok(m) = u16::try_from(motion) {
@@ -695,7 +715,10 @@ pub fn answer(game: &mut Game, actor: u64, object: u32, ask: Ask, requested: &mu
         }
         // `obj_idle` on Sora: FUN_1403a7330 clears the held command
         // (+0xdd8), so the shape's command is offered again (BB08's push).
-        Ask::LetGo => game.reaction.hold = None,
+        Ask::LetGo => {
+            game.reaction.hold = None;
+            game.sora.player.on_ground_mode = true;
+        }
         Ask::Capture {
             object,
             slots,
@@ -866,6 +889,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             let lengths = capture_lengths(&game.clips, object);
             if !lengths.is_empty() {
                 a.set_captured(lengths);
+                a.set_captured_star(capture_star(&game.clips, object));
                 a.set_capture_events(capture_script_events(object));
             }
         }
@@ -892,7 +916,35 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         if let Some((direction, speed)) = a.sora_request.take() {
             asks.push(Ask::Move(direction.map(|d| d * speed)));
         }
-        let placed = a.sora_placed.take();
+        let mut placed = a.sora_placed.take();
+        let mut carried = None;
+        // Carried, he stands where his motion's root is in the holder's
+        // frame, turned with it (FUN_1403ccb90). Let go, he gets there from
+        // the holder's place, as far as the walls let him (FUN_1403da250,
+        // FUN_14016fec0).
+        if let Some(frame) = a.sora_carried.take() {
+            let first = captures.last().and_then(|&(slot, _)| {
+                let (_, _, roots) = game.clips.scripted_clip(capture_clip(object, slot)?)?;
+                roots.first().copied()
+            });
+            let root = first.unwrap_or_else(|| game.sora.player.root_offset(&game.clips));
+            a.sora_carried_from = placed.or(Some(game.sora.player.position));
+            placed = Some(frame.transform_point3(root.into()).into());
+            let ahead = frame.transform_vector3(glam::Vec3::Z);
+            carried = Some(ahead.x.atan2(ahead.z));
+            game.sora.player.carried = true;
+        } else if let Some(from) = a.sora_carried_from.take()
+            && placed.is_none()
+        {
+            let to = game.sora.player.position;
+            let way = std::array::from_fn(|k| to[k] - from[k]);
+            let body = player::Body {
+                radius: game.params.radius,
+                height: game.params.height,
+                step: game.params.step_height,
+            };
+            placed = Some(player::World::collide(&game.world, from, way, true, &body).position);
+        }
         let members_placed = std::mem::take(&mut a.members_placed);
         let members_faced = std::mem::take(&mut a.members_faced);
         let members_motions = std::mem::take(&mut a.members_motions);
@@ -918,7 +970,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             );
         }
         let held = a.partner_held;
-        let faced = a.sora_faced.take();
+        let faced = carried.or(a.sora_faced.take());
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         let starts = std::mem::take(&mut a.sora_motion_starts);
         if std::mem::take(&mut a.sora_idle) {

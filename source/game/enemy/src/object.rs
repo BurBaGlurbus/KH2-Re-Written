@@ -500,6 +500,28 @@ impl Object {
         }
     }
 
+    /// [`Object::hold_or_let_go`] for Sora, carried by this world's scripts
+    /// (Dark Thorn's grab: the throw waits until its motion's range 13 ends).
+    /// This object is the one the host runs itself, outside the list.
+    pub fn hold_or_let_go_of_player(&mut self, world: &mut World, env: &dyn Env) {
+        let sora = world.player_proxy.as_deref();
+        let Some(a) = sora.and_then(|p| p.sys.attached) else {
+            return;
+        };
+        if a.flags & 1 == 0 || a.to == crate::world::PLAYER_OBJECT {
+            return;
+        }
+        let holder = if a.to == self.id {
+            Some(&self.sys)
+        } else {
+            let o = world.objects.get(a.to as usize);
+            o.and_then(|o| o.as_deref()).map(|o| &o.sys)
+        };
+        if !holder.is_some_and(|s| !s.gone && s.motion.flags.word & 0x8000 != 0) {
+            self.let_go_of_player(world, env);
+        }
+    }
+
     /// The attach test at the head of every class's pre-update
     /// (FUN_1403b4980): an attachment made with flag bit 0 lasts only while
     /// its holder is there and the holder's motion has range 13 (+0x18c bit
