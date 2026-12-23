@@ -522,6 +522,16 @@ fn sora_owns(assets: &super::enemy_combat::EnemyCombat, atkp: u16) -> bool {
     })
 }
 
+/// Whether the mask of a motion window's attack holds Sora's team: not for
+/// one he owns, nor for an ally's (team 1).
+fn reaches_sora(battle: &super::enemy_battle::BattleActor, atkp: u16) -> bool {
+    let row_team = (battle.assets.attack_steps(atkp, 0).ok())
+        .and_then(|rows| rows.first().map(|r| r.team))
+        .unwrap_or(0);
+    let mask = attack_mask(row_team, battle.brain.team());
+    team_in(mask, super::enemy_script::SORA_TEAM.into())
+}
+
 /// The open motion windows of the battle actors whose attack Sora owns:
 /// they strike the other actors as his own volumes do, with his numbers,
 /// and never him. The final ride's gauge enemies take this way into the
@@ -531,7 +541,7 @@ fn sora_owns(assets: &super::enemy_combat::EnemyCombat, atkp: u16) -> bool {
 /// strikes any object whose team its mask holds: FUN_1403cf830 gives a row of
 /// team 0 its owner's team (+0x4dc, 3 read as 4) and the mask leaves team 0
 /// and that team out. The battle objects are team 2 (FUN_140411700), so their
-/// windows pass over each other; Lock, Shock and Barrel's toys (team 0) in
+/// windows pass over each other; Lock, Shock and Barrel's toys (team 1) in
 /// Halloween Town's Wrapping Room strike the presents (team 2), whose
 /// OBJ_DAMAGE takes ATKP 268, 272 and 277 as `hit_trio`. [I] Such a window
 /// strikes with the owner's ENMP numbers through Sora's hit path, as the
@@ -605,6 +615,19 @@ fn enemy_window_volumes(
             });
         }
     }
+}
+
+/// Whether the volume strikes an object of `team` (FUN_1403d2060: the
+/// attack's mask holds the object's team, except for the healing types 5 and
+/// 6). Sora and the members are team 1, and no mask holds team 0: the allies
+/// of the battle rooms (objentry type 9: Hercules, Leon, Tron) have it, so
+/// nothing of Sora's hurts them. What a script strikes itself with
+/// (`only_actor`) asks no team.
+fn reaches_team(v: &Volume, row: &battle_tables::Attack, team: i32) -> bool {
+    let mask = v
+        .teams
+        .unwrap_or_else(|| attack_mask(row.team, super::enemy_script::SORA_TEAM.into()));
+    v.only_actor.is_some() || matches!(row.kind, 5 | 6) || team_in(mask, team)
 }
 
 /// FUN_1403cf830's team mask (+0x39) for an ATKP row of `row_team` its owner
@@ -1240,7 +1263,7 @@ fn outgoing_contact(
                 || is_friend(v)
                 || v.from_actor == Some(actor)
                 || v.only_actor.is_some_and(|only| only != actor)
-                || v.teams.is_some_and(|m| !team_in(m, battle.brain.team()))
+                || !reaches_team(v, &rt.steps[&(v.atkp, v.sub)][0], battle.brain.team())
                 || !battle.brain.strikable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
@@ -2140,7 +2163,7 @@ fn placed_attacks(battle: &super::enemy_battle::BattleActor) -> Vec<Candidate> {
         .windows
         .iter()
         .enumerate()
-        .filter(|(_, w)| w.active(battle.frame) && !sora_owns(&battle.assets, w.id))
+        .filter(|(_, w)| w.active(battle.frame) && reaches_sora(battle, w.id))
         .map(|(window, w)| Candidate {
             window: keys[window],
             atkp: w.id,

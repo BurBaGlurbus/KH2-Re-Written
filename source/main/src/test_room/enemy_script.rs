@@ -1908,14 +1908,18 @@ impl ScriptBrain {
             sys.medal = self.setup.carried.medals;
         }
         sys.entry_fly = self.setup.entry_flags >> 3 & 1 != 0;
-        // FUN_140411700, which every battle object's constructor starts
-        // with (types 3, 4, 12, 13, 21): team 2 (+0x4dc) unless
-        // FUN_1403baa60 (character 0x417 to 0x423).
-        if matches!(self.setup.object_type, 3 | 4 | 12 | 13 | 21)
-            && !(0x417..0x424).contains(&self.setup.character)
-        {
-            sys.team = 2;
-        }
+        // The team (+0x4dc) of the class the engine makes for the objentry's
+        // type (FUN_1403df930): 1 for the allies' (9, BTLNPC,
+        // FUN_140406940); 2 for the enemies' (ENEMYBASE, FUN_140411700)
+        // unless FUN_1403baa60 (character 0x417 to 0x423); 3 for the
+        // field's (FIELDOBJ, FUN_140419640) and the gimmicks' (13,
+        // GIMMICKOBJ, FUN_14041a210).
+        sys.team = match self.setup.object_type {
+            9 => SORA_TEAM.into(),
+            3 | 4 | 12 | 21 | 23 if !(0x417..0x424).contains(&self.setup.character) => 2,
+            2 | 5 | 6 | 8 | 11 | 13 | 14 => 3,
+            _ => sys.team,
+        };
     }
 
     fn fresh_world(&mut self) {
