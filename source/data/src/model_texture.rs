@@ -2,7 +2,6 @@
 //! HD routing, installed materials and animation remain unqualified.
 //! Adapted from OpenKH ModelTexture/Tm2/Ps2 at the pin recorded in NOTICE.
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io;
 pub const PROFILE: &str = "openkh_model_texture_layout_clut_v1";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -92,7 +91,7 @@ fn range(bytes: &[u8], offset: usize, length: usize) -> io::Result<&[u8]> {
         .ok_or_else(|| invalid("texture range outside payload"))
 }
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::report_hash::of(bytes)
 }
 fn bits(word: u64, position: usize, length: usize) -> u32 {
     ((word >> position) & ((1 << length) - 1)) as u32

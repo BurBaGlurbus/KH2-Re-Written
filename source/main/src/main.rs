@@ -89,6 +89,13 @@ fn main() -> ExitCode {
         crash_report::set_dialog(false);
     }
     let program = args.first().map(|p| p.to_string_lossy().into_owned());
+    // Only the viewers report hashes of what they decode.
+    if !matches!(
+        program.as_deref(),
+        Some("model_inspector" | "image_inspector")
+    ) {
+        data::report_hash::skip();
+    }
     crash_report::set_detail("Program", program.as_deref().unwrap_or("launcher"));
     // A double-clicked launcher that fails has nowhere else to say so.
     crash_report::run(program.is_none(), move || {

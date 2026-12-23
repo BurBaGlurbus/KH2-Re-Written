@@ -361,7 +361,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         joints,
         root,
         external_effectors,
-        extra_sha256: format!("{:x}", Sha256::digest(extra)),
+        extra_sha256: crate::report_hash::of(extra),
         extra_size: extra.len(),
         attachments,
         eval_plan: Default::default(),

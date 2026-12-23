@@ -1,7 +1,6 @@
 //! Type-one skeletal motion records. Layout follows pinned OpenKH Motion.cs;
 //! playback is an explicit stored-matrix inspection profile, not native timing.
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io;
 pub type Matrix = [[f32; 4]; 4];
 pub type Sample = (Vec<Matrix>, [f32; 3]);
@@ -106,7 +105,7 @@ pub fn read(bytes: &[u8]) -> io::Result<RawMotion> {
             .iter()
             .map(|b| words::<16>(b))
             .collect(),
-        extra_sha256: format!("{:x}", Sha256::digest(extra)),
+        extra_sha256: crate::report_hash::of(extra),
         extra_size: extra.len(),
     })
 }

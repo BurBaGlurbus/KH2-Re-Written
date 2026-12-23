@@ -3,7 +3,6 @@
 //! ModelCommon.cs at that pin interprets the first 16 bone bytes differently;
 //! both raw views survive. No transform convention or installed meaning is chosen.
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io};
 
 pub const PROFILE: &str = "mdlx_legacy_3_4_structure_v1";
@@ -203,7 +202,7 @@ pub fn read_model_structure(bytes: &[u8]) -> io::Result<ModelStructure> {
                 .iter()
                 .map(|r| words::<8>(r))
                 .collect(),
-            unknown_data_sha256: format!("{:x}", Sha256::digest(unknown)),
+            unknown_data_sha256: crate::report_hash::of(unknown),
             legacy_hierarchy: hierarchy(&bones),
             bones,
         });

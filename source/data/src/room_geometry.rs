@@ -2,7 +2,6 @@
 //! Raw draw flags and coordinates are retained; installed materials are separate.
 use crate::{vif::Unpacker, vpu};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io;
 
 #[derive(Debug, Serialize)]
@@ -174,7 +173,7 @@ pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
             }
             packets.push(RoomPacket {
                 program_counter: unpacker.output.program_counter,
-                memory_sha256: format!("{:x}", Sha256::digest(unpacker.output.memory)),
+                memory_sha256: crate::report_hash::of(&unpacker.output.memory[..]),
                 data,
             });
         }
@@ -183,7 +182,7 @@ pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
             texture_index,
             transparency_flag,
             dma_tags,
-            vif_code_sha256: format!("{:x}", Sha256::digest(&code)),
+            vif_code_sha256: crate::report_hash::of(&code),
             packets,
             vertices,
             indices,

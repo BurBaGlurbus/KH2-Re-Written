@@ -6,7 +6,6 @@ use crate::{
     replacement_payload::ReplacementSample,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::io;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -124,7 +123,7 @@ impl TextureLevel {
         Self {
             width,
             height,
-            pixels_rgba_sha256: format!("{:x}", Sha256::digest(&pixels_rgba)),
+            pixels_rgba_sha256: crate::report_hash::of(&pixels_rgba),
             pixels_rgba,
         }
     }

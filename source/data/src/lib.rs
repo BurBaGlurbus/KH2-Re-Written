@@ -81,6 +81,7 @@ pub mod probe_source;
 pub mod ptya;
 pub mod raw_motion;
 pub mod replacement_payload;
+pub mod report_hash;
 pub mod retarget;
 pub mod room_collision;
 pub mod room_geometry;

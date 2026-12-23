@@ -1,7 +1,6 @@
 //! Bounded legacy DMA selection and first-run VIF memory observations.
 use crate::{model_skeleton::read_model_structure, vif};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io;
 
 pub const PROFILE: &str = "openkh_legacy_dma_vif_first_run_v1";
@@ -136,9 +135,9 @@ pub fn read_packet_groups(bytes: &[u8]) -> io::Result<Vec<PacketGroup>> {
                     code_offset,
                     code_length,
                     base_address,
-                    code_sha256: format!("{:x}", Sha256::digest(code)),
+                    code_sha256: crate::report_hash::of(code),
                     tags,
-                    memory_sha256: format!("{:x}", Sha256::digest(unpacked.memory)),
+                    memory_sha256: crate::report_hash::of(&unpacked.memory[..]),
                     program_counter: unpacked.program_counter,
                     stop_state: unpacked.stop_state,
                     vpu_data,

@@ -3,7 +3,6 @@
 //! only bounded footer records are considered, never whole-payload tag scans.
 use crate::{model_geometry::Geometry, model_texture, replacement_payload::ReplacementMetadata};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{collections::HashSet, io};
 pub const PROFILE: &str = "openkh_egs_raw_bounded_footer_links_v1";
 fn invalid(message: &str) -> io::Error {
@@ -133,7 +132,7 @@ pub fn read_links(
             header_i32: i32s,
             sprite_data_offset: start + offset,
             sprite_data_length: length,
-            sprite_data_sha256: format!("{:x}", Sha256::digest(sprite)),
+            sprite_data_sha256: crate::report_hash::of(sprite),
         });
     }
     let modifier = layout
