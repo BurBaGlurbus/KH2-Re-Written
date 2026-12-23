@@ -860,6 +860,8 @@ fn cast(game: &mut Game, slot: u8, magic: u8) {
         let p = &mut game.sora.player;
         p.mp = magic::Mp::new(p.mp.max);
         p.mp_charging = false;
+        // (He casts on his feet: this game may still show him lying there.)
+        p.revive();
         let ok = magic_room::request(game, magic, tick);
         game.event(serde_json::json!({"event":"other_player_cast","tick":tick,
             "slot":slot,"magic":magic,"ok":ok}));

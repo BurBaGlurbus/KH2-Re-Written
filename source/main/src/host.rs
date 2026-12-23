@@ -709,7 +709,7 @@ fn fade_out(world: &mut World) {
 /// (`bevy_winit`'s `despawn_windows` closes every window on an `AppExit`),
 /// and the part changes at the end of the frame (`swap`). Any other exit
 /// goes on to the runner.
-fn catch_exit(world: &mut World) {
+pub(crate) fn catch_exit(world: &mut World) {
     if matches!(world.resource::<Host>().stage, Stage::Loading { .. }) {
         return;
     }
