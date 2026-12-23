@@ -526,12 +526,13 @@ pub fn decode_ms_adpcm(format: &[u8], channels: usize, data: &[u8]) -> io::Resul
         }
         out.extend((0..channels).map(|c| s2[c] as i16));
         out.extend((0..channels).map(|c| s1[c] as i16));
-        let nibbles = block[header..]
-            .iter()
-            .flat_map(|&byte| [byte >> 4, byte & 15])
-            .take((per_block - 2) * channels);
-        for (k, n) in nibbles.enumerate() {
-            let c = k % channels;
+        // The channels take turns, counted rather than divided out: this is
+        // the loop every sound's first play waits for.
+        let mut c = 0;
+        let nibbles = (per_block - 2) * channels;
+        for k in 0..nibbles {
+            let byte = block[header + k / 2];
+            let n = if k % 2 == 0 { byte >> 4 } else { byte & 15 };
             let signed = if n >= 8 { n as i32 - 16 } else { n as i32 };
             let predicted = (s1[c] * coef[c].0 + s2[c] * coef[c].1) >> 8;
             let value = (predicted + signed * delta[c]).clamp(-32768, 32767);
@@ -539,6 +540,10 @@ pub fn decode_ms_adpcm(format: &[u8], channels: usize, data: &[u8]) -> io::Resul
             s2[c] = s1[c];
             s1[c] = value;
             delta[c] = ((ADAPT[n as usize] * delta[c]) >> 8).max(16);
+            c += 1;
+            if c == channels {
+                c = 0;
+            }
         }
     }
     Ok(out)
