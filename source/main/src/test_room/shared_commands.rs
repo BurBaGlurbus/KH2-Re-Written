@@ -381,7 +381,7 @@ impl Ask {
             }
             2 => Ask::Menu(Some(r.u8()?).filter(|&n| usize::from(n) < MENU.len())?),
             3 => Ask::Group(flag(r.u8()?)?, r.u32()?),
-            4 => Ask::Move(r.v3()?),
+            4 => Ask::Move(step(r.v3()?)),
             5 => Ask::LetGo,
             6 => {
                 let object = r.u32()?;
@@ -402,10 +402,10 @@ impl Ask {
             }
             7 => Ask::Motion(r.u16()?, r.f32()?),
             8 => Ask::Face(r.f32()?),
-            9 => Ask::Place(r.v3()?),
-            10 => Ask::Jump(r.v3()?, r.f32()?, r.f32()?),
-            11 => Ask::Steer(r.v3()?, r.f32()?),
-            12 => Ask::Rise(r.f32()?),
+            9 => Ask::Place(r.v3()?.map(|c| within(c, WORLD))),
+            10 => Ask::Jump(r.v3()?, within(r.f32()?, WORLD), within(r.f32()?, FURTHEST)),
+            11 => Ask::Steer(r.v3()?, within(r.f32()?, FURTHEST)),
+            12 => Ask::Rise(within(r.f32()?, FURTHEST)),
             13 => Ask::Hp(r.i32()?),
             14 => Ask::Fall(r.i32()?, r.i32()?),
             15 => Ask::Charge(r.f32()?),
@@ -472,8 +472,29 @@ static OUT: Mutex<Out> = Mutex::new(Out {
 });
 
 /// The scripts' move requests on this game's Sora that came from the other
-/// game, for his next move.
+/// game, for this tick's move.
 static MOVE: Mutex<[f32; 3]> = Mutex::new([0.; 3]);
+/// The furthest another game moves this Sora in a tick, and the furthest from
+/// the middle of a room it puts him: the walls are swept in steps of his own
+/// width, so a length from a broken or made-up message would take for ever.
+const FURTHEST: f32 = 1000.;
+const WORLD: f32 = 100_000.;
+
+fn within(v: f32, most: f32) -> f32 {
+    v.clamp(-most, most)
+}
+
+/// A tick's move, no longer than [`FURTHEST`].
+pub fn step(v: [f32; 3]) -> [f32; 3] {
+    let len = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if len <= FURTHEST {
+        v
+    } else if len.is_finite() {
+        v.map(|c| c * (FURTHEST / len))
+    } else {
+        [0.; 3]
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -716,6 +737,9 @@ const FADE_IN: f32 = 30.;
 /// The newest ask done of each of an enemy's lanes, by its number.
 #[derive(Default)]
 pub struct Order(HashMap<(u32, Lane), u32>);
+/// How many it remembers: well over a full room's, all of whose lanes are in
+/// use. Then it begins anew (what is late by then is too late to be done).
+const LANES: usize = 4096;
 
 impl Order {
     /// What is to be done of actor `actor`'s ask number `n`: nothing when a
@@ -724,6 +748,9 @@ impl Order {
         let Some(lane) = ask.lane() else {
             return vec![ask];
         };
+        if self.0.len() >= LANES {
+            self.0.clear();
+        }
         let done = |o: &Self, lane| o.0.get(&(actor, lane)).is_some_and(|&was| was > n);
         // Letting go of every group is letting go of each.
         if ask == Ask::Group(false, 0) {
@@ -759,6 +786,12 @@ pub fn capture_due(tick: u64, seat: u8, shown: Option<usize>) -> Option<usize> {
         .map(|&(_, slot, _)| slot)
 }
 
+/// A tick's moves begin: one that was not made (his field stood still) is
+/// over.
+pub fn begin_move() {
+    *lock(&MOVE) = [0.; 3];
+}
+
 pub fn add_move(v: [f32; 3]) {
     let mut m = lock(&MOVE);
     for (m, v) in m.iter_mut().zip(v) {
@@ -767,7 +800,7 @@ pub fn add_move(v: [f32; 3]) {
 }
 
 pub fn take_move() -> [f32; 3] {
-    std::mem::take(&mut *lock(&MOVE))
+    step(std::mem::take(&mut *lock(&MOVE)))
 }
 
 /// The player an actor of this game's is engaged with: his seat, or
@@ -915,6 +948,41 @@ mod tests {
         assert!(r.done());
         assert_eq!(Ask::get(&mut Reader::new(&[2, 9])), None);
         assert_eq!(Ask::get(&mut Reader::new(&[200])), None);
+    }
+
+    /// No number of another game's sends him further in a tick than his walls
+    /// are swept for in no time.
+    #[test]
+    fn a_move_from_another_game_has_an_end() {
+        assert_eq!(step([3., -4., 0.]), [3., -4., 0.]);
+        let far = step([0., 3e4, -4e4]);
+        assert!((far[1] - 600.).abs() < 0.1 && (far[2] + 800.).abs() < 0.1);
+        for v in [f32::MAX, f32::INFINITY, f32::NAN] {
+            assert_eq!(step([v, 0., 0.]), [0.; 3]);
+        }
+        let heard = |ask: Ask| {
+            let mut w = Writer::default();
+            ask.put(&mut w);
+            Ask::get(&mut Reader::new(&w.into_bytes()))
+        };
+        assert_eq!(heard(Ask::Move([1e30; 3])), Some(Ask::Move([0.; 3])));
+        assert_eq!(heard(Ask::Rise(1e30)), Some(Ask::Rise(FURTHEST)));
+        let jump = |h, s| Ask::Jump([0., 0., 1.], h, s);
+        assert_eq!(heard(jump(1e30, -1e30)), Some(jump(WORLD, -FURTHEST)));
+        assert_eq!(
+            heard(Ask::Place([1e30, 5., -1e30])),
+            Some(Ask::Place([WORLD, 5., -WORLD]))
+        );
+    }
+
+    /// Made-up actors do not fill this game's memory.
+    #[test]
+    fn the_newest_of_each_lane_are_no_more_than_so_many() {
+        let mut o = Order::default();
+        for actor in 0..3 * LANES as u32 {
+            assert_eq!(o.newest(actor, 1, Ask::LetGo).len(), 1);
+            assert!(o.0.len() <= LANES);
+        }
     }
 
     #[test]

@@ -63,6 +63,26 @@ pub struct Left {
     /// its next phase comes again, a beaten one does not.
     pub beaten: Vec<u16>,
     pub standing: Vec<Standing>,
+    /// Those still there with no HP left while the room's mission had not
+    /// ended: what a boss's fall does (the fight's end) is its script's, which
+    /// had yet to do it. They are among the fallen.
+    pub dying: Vec<Standing>,
+}
+
+impl Left {
+    /// The dying whom no unit counts (`counted`: by objentry id) stand again,
+    /// with 1 HP to take ([`Standing::share`]): the next game's script ends
+    /// the fight.
+    pub fn stand_again(&mut self, counted: impl Fn(u32) -> bool) {
+        for s in std::mem::take(&mut self.dying) {
+            if !counted(s.object) {
+                self.fallen.retain(|&f| f != s.serial);
+                self.beaten.retain(|&f| f != s.serial);
+                self.standing.push(s);
+            }
+        }
+        self.standing.sort_unstable_by_key(|s| s.serial);
+    }
 }
 
 static LEFT: Mutex<Option<((u8, u8), Left)>> = Mutex::new(None);
@@ -102,6 +122,36 @@ mod tests {
         assert_eq!(one(300, 300).share(77), 77);
         // An object without HP keeps what it has here.
         assert_eq!(one(0, 0).share(50), 50);
+    }
+
+    /// Whoever runs the room next still has a boss's death to see through; a
+    /// Heartless in its own stays fallen.
+    #[test]
+    fn a_boss_in_its_death_stands_to_be_beaten_again() {
+        let one = |serial: u16, object: u32, hp: i32| Standing {
+            serial,
+            object,
+            at: [0.; 3],
+            yaw: 0.,
+            hp,
+            max_hp: 300,
+            parts: [WHOLE; PARTS],
+        };
+        const BOSS: u32 = 7;
+        let mut left = Left {
+            fallen: vec![3, 4, 5],
+            beaten: vec![3, 4, 5],
+            standing: vec![one(9, BOSS, 200)],
+            dying: vec![one(4, BOSS, 0), one(5, 1, 0)],
+        };
+        left.stand_again(|object| object != BOSS);
+        assert_eq!(
+            (&left.fallen[..], &left.beaten[..]),
+            (&[3, 5][..], &[3, 5][..])
+        );
+        assert_eq!(left.standing, [one(4, BOSS, 0), one(9, BOSS, 200)]);
+        assert_eq!(left.standing[0].share(600), 1);
+        assert!(left.dying.is_empty());
     }
 
     #[test]

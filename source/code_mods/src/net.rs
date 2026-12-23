@@ -49,9 +49,10 @@ const VPNS: [(Ipv4Addr, u32, Ipv4Addr); 3] = [
 ];
 /// An address on the internet: its way is this PC's way out.
 const OUTSIDE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
-/// How long the way to an address is remembered, how many are, and how many
-/// new ones are looked up in a tick.
-const ROUTE_KEPT: Duration = Duration::from_secs(5);
+/// How long the way to an address is remembered (a VPN that goes down leaves
+/// its addresses to the internet), how many are, and how many are looked up in
+/// a tick.
+const ROUTE_KEPT: Duration = Duration::from_millis(250);
 const ROUTES: usize = 32;
 const ROUTES_A_TICK: u32 = 4;
 
@@ -75,8 +76,8 @@ fn leaves_from(to: Ipv4Addr) -> Option<Ipv4Addr> {
 
 /// The ways out of this PC, by which an address of a VPN's range is allowed:
 /// only when a packet to it would leave from this PC's own address in that
-/// range (it is on that VPN), and what goes to the internet would not (its
-/// address there is not simply one of that range).
+/// range (it is on that VPN), and what goes to the internet is seen to leave
+/// from another (its address there is not simply one of that range).
 struct Routes {
     /// [`leaves_from`], or a test's own.
     ask: fn(Ipv4Addr) -> Option<Ipv4Addr>,
@@ -132,7 +133,7 @@ impl Routes {
                 from
             }
         };
-        outside.and_then(vpn) != Some(range)
+        outside.is_some_and(|ip| vpn(ip) != Some(range))
     }
 
     /// This PC's address on the first VPN it is on.
@@ -335,6 +336,9 @@ mod tests {
         let crossed = |to: Ipv4Addr| Some(if to == OUTSIDE { LAN } else { RADMIN });
         assert!(!routes(crossed).allows(ip("100.64.0.7"), now));
         assert!(!routes(crossed).allows(ip("100.128.0.1"), now));
+        // Not known what goes to the internet: it may be this very way.
+        let unknown = |to: Ipv4Addr| (to != OUTSIDE).then_some(RADMIN);
+        assert!(!routes(unknown).allows(ip("26.1.2.3"), now));
         // No way at all.
         assert!(!routes(|_| None).allows(ip("26.1.2.3"), now));
     }

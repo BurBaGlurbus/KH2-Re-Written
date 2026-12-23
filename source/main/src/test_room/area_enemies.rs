@@ -911,6 +911,7 @@ pub fn tick(
         // The player whose game ran them is gone from the room: this game
         // runs it from here, with those that still stood. [rewrite design]
         let mut left = super::shared_left::take(here);
+        left.stand_again(|object| counted(&area.source, object));
         left.fallen
             .retain(|&s| stays_down(&area.current.state.objects, s));
         // Those this game saw fall itself; but one that stood there in the

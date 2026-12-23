@@ -219,6 +219,9 @@ pub struct DrawnFight {
     pub reactions: shared_commands::Drawn,
     /// What its script made that a blow can strike.
     pub made: Vec<DrawnMade>,
+    /// What struck those that were there: a full room's message may leave one
+    /// out for a while. (Its id, and the ticks it is away.)
+    pub made_away: Vec<(u32, combat::HitRecord, u8)>,
 }
 
 /// A blow of this game's on a drawn enemy that the host's game has yet to
@@ -293,17 +296,13 @@ impl DrawnFight {
     /// The HP it has here: the host's less what this game's unanswered blows
     /// took.
     pub fn hp_left(&self) -> i32 {
-        let taken: i32 = self
-            .unanswered
-            .iter()
-            .filter(|u| u.pool == 0)
-            .map(|u| u.damage)
-            .sum();
+        let own = self.unanswered.iter().filter(|u| u.pool == 0);
+        let taken = own.fold(0i32, |all, u| all.saturating_add(u.damage));
         let (hp, max) = self.hp;
-        if max == 0 {
+        if max <= 0 {
             return hp;
         }
-        (hp - taken).clamp(0, max)
+        hp.saturating_sub(taken).clamp(0, max)
     }
 
     /// The host's game answered these blows; the ones it did are returned.
@@ -351,6 +350,7 @@ impl Default for DrawnFight {
             motions: Vec::new(),
             reactions: shared_commands::Drawn::default(),
             made: Vec::new(),
+            made_away: Vec::new(),
         }
     }
 }

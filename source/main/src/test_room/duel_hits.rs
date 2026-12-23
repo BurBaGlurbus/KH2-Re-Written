@@ -285,7 +285,8 @@ impl Blow {
             reaction: r.u8()?,
             original: r.u8()?,
             high: r.u8()? != 0,
-            direction: [r.f32()?, r.f32()?],
+            // (A heading: a longer one would send him off for ever.)
+            direction: [r.f32()?.clamp(-1., 1.), r.f32()?.clamp(-1., 1.)],
             knockback: [r.i16()?, r.i16()?],
         };
         Some(Blow {

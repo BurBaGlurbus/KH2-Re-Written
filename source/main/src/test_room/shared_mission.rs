@@ -34,6 +34,11 @@ fn ends(c: &MissionCall) -> bool {
 }
 
 impl MissionNow {
+    /// It ended, and not in a failure.
+    pub fn over(&self) -> bool {
+        self.end.is_some_and(|(_, c)| c != MissionCall::Failed)
+    }
+
     pub(super) fn put(&self, w: &mut Writer) {
         w.u32(self.key);
         let (serial, call) = self.end.map_or((0, None), |(n, c)| (n, Some(c)));
