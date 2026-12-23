@@ -27,7 +27,9 @@ He casts Fire with three fighters close around him, or with one of Demyx's water
 MP for. He lets each Wild Dance play to its end. Shut in Zexion's book he takes the command that
 leads out when a page has it, and turns the page when it has not. When something
 stands between him and the fighter he looks for the way round over the room's floor
-(`test_room/story_path.rs`). With no fighter near he leads Minnie: on to the end of her walk while
+(`test_room/story_path.rs`). On the Light Cycle he takes every turn offered and rides beside the
+rider he is after; the cycle waits for one who has fallen behind (a test aid, no button of the game
+does that). He walks to a computer of the Dataspace wherever its Freeze shows from. With no fighter near he leads Minnie: on to the end of her walk while
 she is near, back to her when she is not, and he calls her. A fight
 he falls in is tried three times in all, with a different rhythm each time. The time limit is the
 list's own; an unattended room's usual end does not cut it short.
@@ -40,7 +42,7 @@ The latest result of each fight. "Time" is in game ticks, 60 to a second; HP is 
 most he has.
 
 <!-- results -->
-69 of 220 tried: 67 won, 2 lost, 0 not finished.
+85 of 220 tried: 81 won, 3 lost, 1 not finished.
 
 | Step | World | Mission | Latest result | Time | HP |
 | --- | --- | --- | --- | --- | --- |
@@ -112,7 +114,23 @@ most he has.
 | 471 | Agrabah |  | won | 1581 | 43/50 |
 | 491 | Agrabah | AL10_MS102 | won | 4531 | 37/55 |
 | 495 | Agrabah | AL03_MS103 | won | 14617 | 50/50 |
+| 506 | Pride Lands | LK05_MS101 | won | 3531 | 55/55 |
 | 523 | Pride Lands | LK02_MS102 | won | 10807 | 22/60 |
+| 525 | Pride Lands | LK14_MS103 | won | 17233 | 55/55 |
+| 532 | Halloween Town |  | won | 7650 | 55/55 |
+| 539 | Halloween Town | NM06_MS102 | won | 4013 | 49/55 |
+| 557 | Twilight Town | TT04_MS901 | won | 10780 | 55/55 |
+| 560 | Hollow Bastion | HB33_FM_LEX | won | 8920 | 62/90 |
+| 597 | Space Paranoids | TR02_MS102A | won | 4122 | 50/60 |
+| 603 | Space Paranoids | TR03_MS103 | won | 6327 | 30/65 |
+| 611 | Space Paranoids | TR04_MS104 | won | 25952 | 34/60 |
+| 622 | Hollow Bastion | HB20_MS401 | won | 4626 | 60/60 |
+| 626 | Hollow Bastion | HB07_MS402 | won | 8777 | 65/65 |
+| 639 | Hollow Bastion | HB04_MS403 | lost | 2604 | 30/65 |
+| 640 | Hollow Bastion | HB16_MS404A | won | 1760 | 65/65 |
+| 648 | Hollow Bastion | HB17_MS405 | not finished | 30000 | 35/65 |
+| 656 | Beast's Castle | BB04_MS201 | won | 5545 | 47/65 |
+| 663 | Hollow Bastion | HB38_FM_MAR | won | 22381 | 60/90 |
 <!-- /results -->
 
 ## Game faults found by it
@@ -137,6 +155,7 @@ most he has.
 | 392 | The scenes never switched the room, and Sora and Pete fell out of the fourth, whose floor was missing | T1552 |
 | 491 | No blow did any damage to a Silver Rock, so the fight could not be won | T1558 |
 | 506 | Rodeo never put Sora on the enemy, and neither came out of it again | T1559 |
+| 603 | Freeze lay behind the computers, outside the arena, so the fight could not be won | T1560, T1561 |
 
 Not faults: the lock-on stays on the possessed chandelier of step 240 when it is out of reach (the
 original keeps it while any target shape of it is live); Hades cannot be hurt in step 254, where
@@ -161,6 +180,12 @@ the air 800 to 2600 away and hardly got near him. It now runs until it is near.
 Demyx's water forms (step 282) end at once by the blows their script names (fire, reaction commands,
 another form's blow) and by no other: seen in play in every case, so no fault. The time runs out on
 the test player, which left its MP unused.
+
+The Light Cycle race (step 597) was lost as long as the test player missed a turn: it hits the wall. It
+was won on the first try with every turn taken.
+
+The 1000 Heartless of step 648 were not finished in 30000 ticks: 202 were beaten and Sora never
+fell. Whether the test player alone is that slow has not been looked into.
 
 The morale of step 307 falls from 100 to nothing in a minute and the mission is cleared by the
 defeats: the test player first lost to the tents in its way, then won in 3743 ticks.

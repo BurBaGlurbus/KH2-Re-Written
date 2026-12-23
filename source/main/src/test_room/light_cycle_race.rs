@@ -57,9 +57,13 @@ static TURNS_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 pub fn prompt_tick(game: &mut Game) {
     if game.sora.player.cycle_tuning.is_none() {
         game.world_signals.cycle_prompt = Default::default();
+        TURNS_TAKEN.store(0, std::sync::atomic::Ordering::Relaxed);
         return;
     }
-    let tour = visual::env::var("KH2RW_CYCLE_TURN").map(str::to_owned);
+    super::story_fights::hangs_back(game);
+    let tour = visual::env::var("KH2RW_CYCLE_TURN")
+        .or(super::story_fights::turns())
+        .map(str::to_owned);
     let offered = game.world_signals.cycle_prompt.request & 2 != 0;
     let mask = game.world_signals.cycle_prompt.mask;
     let (mut left, mut right) = (

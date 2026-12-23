@@ -197,7 +197,9 @@ fn fight_foe(
                 })
                 .map(|(s, _, command)| {
                     let first = super::story_fights::worth_any_way(*command as u16);
-                    (s.centre - (sora + Vec3::Y * 85.), s.radius, first)
+                    let wide = !super::story_fights::shown_far_off(*command as u16);
+                    let radius = if wide { s.radius } else { 0. };
+                    (s.centre - (sora + Vec3::Y * 85.), radius, first)
                 })
                 .min_by(|a, b| a.0.length().total_cmp(&b.0.length()))
                 .filter(|&(way, radius, first)| {
