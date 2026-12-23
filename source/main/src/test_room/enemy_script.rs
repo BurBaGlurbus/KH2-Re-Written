@@ -4107,11 +4107,18 @@ impl ScriptBrain {
             .then_some(h)
     }
 
+    /// This script has set Sora's "cannot be damaged" (flag bit 8).
+    pub fn shields_player(&self) -> bool {
+        (self.world.player_proxy.as_deref()).is_some_and(|p| p.sys.flags & 1 << 8 != 0)
+    }
+
     /// Another object hooked Sora: this script's hook on him stops (its
-    /// thread is dropped at its next step).
+    /// thread is dropped at its next step), and with it what it would have
+    /// undone at its end.
     pub fn drop_player_hook(&mut self) {
         if let Some(p) = self.world.player_proxy.as_deref_mut() {
             p.sys.hook = None;
+            p.sys.flags &= !(1 << 8);
         }
     }
 

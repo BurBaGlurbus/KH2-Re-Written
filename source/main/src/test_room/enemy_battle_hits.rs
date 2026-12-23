@@ -2817,8 +2817,9 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
         ))
     };
     // DAT_142a11400 bit 1 (a won mission) keeps Sora unhurt too
-    // (FUN_1403d65a0).
+    // (FUN_1403d65a0), and so does a script that holds him (flag bit 8).
     if vitals.invulnerable > 0.
+        || enemy::world::player_shielded()
         || player.range_invulnerable(clips)
         || cheats.invincible
         || *battle_won

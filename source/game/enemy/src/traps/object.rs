@@ -577,6 +577,9 @@ fn set_flag(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
         1 => sys.state_flags |= 1 << (n & 31),
         _ => {}
     }
+    if id == crate::world::PLAYER_OBJECT && n == 8 {
+        crate::world::set_player_shielded(true);
+    }
     if id == crate::world::PLAYER_OBJECT && n >> 5 == 1 {
         crate::world::set_player_state_word(sys.state_flags);
     }
@@ -592,6 +595,9 @@ fn reset_flag(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
         0 => sys.flags &= !(1 << (n & 31)),
         1 => sys.state_flags &= !(1 << (n & 31)),
         _ => {}
+    }
+    if id == crate::world::PLAYER_OBJECT && n == 8 {
+        crate::world::set_player_shielded(false);
     }
     if id == crate::world::PLAYER_OBJECT && n >> 5 == 1 {
         crate::world::set_player_state_word(sys.state_flags);

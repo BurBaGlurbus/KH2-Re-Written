@@ -2131,6 +2131,11 @@ pub fn tick(
     super::shared_commands::keep_pins(&game, &mut gallery.actors, tick);
     super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
     drop_older_player_hooks(&mut gallery.actors);
+    // (A script that went without undoing it no longer counts.)
+    enemy::world::set_player_shielded(gallery.actors.iter().any(|a| {
+        a.chase_slot.is_none()
+            && matches!(a.battle.as_ref().map(|b| &b.brain), Some(Brain::Script(s)) if s.shields_player())
+    }));
     let party_host = !game.versus && !super::shared_enemies::following();
     let mut rivals = std::mem::take(&mut game.rivals);
     // The spells that hold enemies (Magnet): this Sora's, and those the other

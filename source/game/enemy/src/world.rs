@@ -1221,6 +1221,20 @@ pub fn player_state_bit(bit: u32) -> bool {
     PLAYER_STATE_WORD.load(std::sync::atomic::Ordering::Relaxed) >> bit & 1 != 0
 }
 
+/// Sora's +0x120 bit 8, "cannot be damaged" (FUN_1403d3570): one object in
+/// the original, so what one enemy's script sets on him every other sees.
+/// The host sets it each tick from the scripts that hold him.
+static PLAYER_SHIELDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_player_shielded(on: bool) {
+    PLAYER_SHIELDED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a script keeps Sora from harm now.
+pub fn player_shielded() -> bool {
+    PLAYER_SHIELDED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// FUN_1403bf2c0 / FUN_1403bf2e0 called by the engine itself (an event's
 /// start and end, a talk's): control bit `index` off or back on.
 pub fn set_control_off(index: u32, off: bool) {
@@ -1260,6 +1274,7 @@ pub fn clear_control_off() {
     }
     // A new area makes Sora anew: the scripts' state bits on him go.
     set_player_state_word(0);
+    set_player_shielded(false);
 }
 
 /// The host hands the scripts the progress flags (every tick it keeps them).
@@ -2173,7 +2188,10 @@ impl World {
             }
         };
         let facing = |holder: ObjId, world: &World, own: Option<&Object>| {
-            let o = world.objects.get(holder as usize).and_then(|o| o.as_deref());
+            let o = world
+                .objects
+                .get(holder as usize)
+                .and_then(|o| o.as_deref());
             (o.or(own.filter(|o| o.id == holder)))
                 .filter(|_| holder != PLAYER_OBJECT)
                 .map(|o| o.sys.yaw)
