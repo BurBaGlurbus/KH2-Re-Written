@@ -1177,6 +1177,12 @@ fn field_after_step(
             } else if let ::area::Request::BgGroups { on, off } = request {
                 for (bit, state) in [(on, true), (off, false)] {
                     if let Some(bit) = bit {
+                        // The mask is looked at first (FUN_1401625c0): a
+                        // zone asks every tick Sora stands in it, and a
+                        // group already so is left as it is.
+                        if (a.bg_mask >> bit & 1 != 0) == state {
+                            continue;
+                        }
                         if state {
                             a.bg_mask |= 1 << bit;
                         } else {
