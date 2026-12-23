@@ -683,10 +683,11 @@ fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32
 /// gliding between his states.
 pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     let game = &mut *game;
-    // The field's place, for `area_entrance`.
+    // The field's place, for `area_entrance` and `area_programs`.
     code_mods::session::set_here(
         area.as_ref()
-            .map(|a| (a.current.world, a.current.area, a.current.state.entrance)),
+            .map(|a| &a.current)
+            .map(|c| ((c.world, c.area, c.state.entrance), c.programs)),
     );
     // No ship of this game is on the world map while it is in the field.
     players::set_ship(None);

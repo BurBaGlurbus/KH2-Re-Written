@@ -780,13 +780,13 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
 
 /// A door to another world (FUN_1403a46e0 → FUN_140152990): the save holds the
 /// place and the field starts on it as a program of its own, as a landing does
-/// (`world_map::start_field`). Unattended runs write the config and the dump
-/// and stop there.
+/// (`world_map::start_field`), by the programs named where they are not −1.
+/// Unattended runs write the config and the dump and stop there.
 pub fn jump_to_field(
     game: &mut Game,
     c: &CampRes,
     area: Option<&AreaRes>,
-    (world, number, entrance): (u8, u8, u8),
+    ((world, number, entrance), programs): ((u8, u8, u8), [i16; 3]),
 ) {
     game.world_signals.door_out = None;
     let mut image = capture(game, c, area);
@@ -805,7 +805,8 @@ pub fn jump_to_field(
     let config = ::area::progress::world_code(world)
         .zip(args.get(2))
         .and_then(|(code, arena)| {
-            crate::launcher::landing_room_config(arena, code, number, entrance, None, &[])
+            let named = (programs != [-1; 3]).then_some(programs);
+            crate::launcher::landing_room_config(arena, code, number, entrance, named, &[])
                 .map_err(|e| eprintln!("The next world could not start: {e}"))
                 .ok()
         });

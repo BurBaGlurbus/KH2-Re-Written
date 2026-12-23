@@ -280,8 +280,9 @@ pub struct WorldSignals {
     pub answer_signal: Option<i32>,
     /// A Coliseum cup's Yes (FUN_14030a3b0): battle program, entrance.
     pub answer_jump: Option<(u16, u8)>,
-    /// The other world a door is fading out to.
-    pub door_out: Option<(u8, u8, u8)>,
+    /// The other world a door is fading out to, and the map, battle and
+    /// event programs to enter it by (-1: the story's own).
+    pub door_out: Option<((u8, u8, u8), [i16; 3])>,
     pub mission_signals: Vec<(i32, i32)>,
     /// The tutorial windows the mission's script asked for (1:296), for
     /// `field_tutorial::tick` to open.

@@ -673,6 +673,7 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
         total: None,
         play_time,
         leaving: None,
+        leaving_by: None,
         wall: (0xffff, 0.),
         knock: None,
         pushed: false,

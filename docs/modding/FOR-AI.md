@@ -114,7 +114,7 @@ you publish one.
 The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.20 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.21 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
 mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 
@@ -446,7 +446,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. The player's real time is `clock_now` (1.20): it differs from one player to the next, so nothing of a shared game is decided by it. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), whether a fallen Sora waits for the others (`players_fall_waits`, 1.21), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
 | One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. From 1.20: `camp_page_close`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
@@ -486,7 +486,7 @@ Each function's own text is the contract; these are the rules behind them.
 | What | Returns |
 | --- | --- |
 | A function that writes one fixed block and may have nothing to write | **1** when it wrote, 0 when there was nothing: `player_position`, `player_velocity`, `player_root`, `camera_get`, `mouse_delta`, `mouse_position`, `raycast`, `enemy_get`, `event_next`, `model_bounds`, `drive_gauge`, `party_member`, `other_at` (1 with a point on the screen, 0 shown but off it), and 1.13's `pad_state`, `enemy_state`, `lock_target`, `hud_text_size` and `settings_value` |
-| The three reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip` (negative when there is nothing) |
+| The four reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `area_programs` (negative when there is nothing) |
 | A function that writes text or a list | the full length or count (it writes no more than `cap`) |
 | A request | 0 when taken, or the new thing's id, handle or voice (above 0; a socket's handle and a binding's start at 0) |
 | No field, no Sora | `-2` from the whole-number reads (`player_hp`, `player_bones`, `area_id`, `party_count`, `munny`, ...); 0 from the block reads above and from `player_yaw`, `camera_fov`, `collision_count`, `enemy_count` |
@@ -2328,8 +2328,9 @@ Every hit on one side does `percent` of its damage, 0 to 1000: `side` 0 what **S
 takes, 1 what the **party members** take, 2 what the **enemies** take (from Sora, the
 party and the mods' own volumes alike). The game works the hit out as always (strength,
 defence, the attack's row, the difficulty, the debug menu's own rates) and the percent
-is applied last, rounded down: at 0 the hit still lands, with its reaction, spark and
-events, and takes no HP. **It holds until the mod changes it or stops** (100 lets it
+is applied last, to the nearest whole number (rounded down before 1.21), and a hit that did
+something still does 1: only at 0 does the hit land, with its reaction, spark and events,
+and take no HP. **It holds until the mod changes it or stops** (100 lets it
 go); several mods' percents multiply. The numbers a hit's events carry are after the
 percent. Not scaled: damage a mod sets itself (`enemy_set_hp`, `player_set_hp`), the
 duel's own hits (`duel_hits`), and the bare test arena's own Soldier, which does not
@@ -2971,6 +2972,8 @@ What a mod that plays with others asks of the game as a whole.
 | --- | --- |
 | `title_continue() -> i32` | asks the title to leave as its Continue does, to the world map. It returns 0 whenever the screen is the title and `-2` on any other; it does not look at who holds the title. The title acts on the ask only while a mod's title row holds it (after event 12 and before `title_release`; any mod's row, not only the caller's): the title is then given back and leaves at once. Asked while no row holds the title, the ask waits and is taken the next time one does |
 | `travel(world, area, entrance) -> i32` | goes to field area `area` of world `world` at `entrance` (the numbers `area_id` gives; a made world's from `world_find`): a room of the same world as a warp, another world as a door to it (the field starts there), from the world map as a landing. Taken when the field or map can go (no menu, no area change, no landing menu); one ask is kept for all mods and the last wins. 0, `-1` a bad number |
+| `travel_program(world, area, entrance, map, btl, evt) -> i32` | 1.21. As `travel`, entering the room by the map, battle and event programs named: the ones another player's room runs (`area_programs`), so that both are in the same room, or a boss fight's (its battle program places the boss and starts its mission). -1 for a program keeps the story's own. 0, `-1` a bad place or a program below -1 or past 32767 |
+| `area_programs(out) -> i32` | 1.21. Writes the map, battle and event programs the field's room runs (three i32); **0** when written, `-2` off the field |
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
@@ -2979,7 +2982,8 @@ What a mod that plays with others asks of the game as a whole.
 
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
 `session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
-and from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`.
+from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`, and from 1.21
+`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`.
 
 #### Cutscenes — 1.15
 
@@ -3052,6 +3056,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game, or some whole parts of them, below), stamped with its tick, late ones too: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' attacks come with them, and this Sora takes each that touches him once, with this game's own defence, abilities and HP; they push him as his own room's do, and he gets the EXP and his own prizes of each that falls. 0, `-1` a bad slot or length |
 | `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
 | `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player is Sora in that seat's colours: seat 0 as the game draws him, seats 1 to 3 with his clothes recoloured (green with white trims, purple with pink, orange with slate), his Drive forms' models too; it is only a look, his moves and attacks stay his. The other players' colours follow from their slots. 0, `-1` a bad seat |
+| `players_fall_waits(on) -> i32` | 1.21, held until changed: with `on` not 0 a Sora whose HP ran out waits where he lies while no other player stands in his room, instead of getting the game over. For a mod that then takes him along (`travel`): he stands up with half his HP as he goes. Without it the last one down in a room gets the game over. 0 |
 | `players_face(seat, out, cap) -> i32` | 1.7: seat `seat`'s HUD face as the field draws it, for the mod's own screens: width and height (u16 each), its layout (0: in Sora's face sheet's places, his three faces; 1: one picture of the whole face), a zero, then straight RGBA. Set once the field has read the party's faces (in a party), and kept over a mod's restart. The byte count, `-2` none for that seat, `-3` `cap` too small, `-1` a bad seat |
 
 `enemies_state`'s bytes are parts one after another, each its length first (u16, not
@@ -3105,7 +3110,7 @@ the debug menu's Invincible is turned off.
 | Function | Does |
 | --- | --- |
 | `duel_set(mask, damage, magic, hit_cap, flags) -> i32` | starts a duel against the slots in `mask` (bit 1 slot 1 ... bit 3 slot 3, so 2, 4 and 8; 0 ends it), with `damage` and `magic` in hundredths (50 to 1000; KH Connected's are 300 and 150), `hit_cap` 1 to 100 (100: no cap; KH Connected's 40), `flags` bit 0 *defender wins* (a blow the striker's game saw land misses if the struck Sora cannot be hit by the time it arrives). Starting one clears the tallies. 0, `-1` a bad number |
-| `duel_hits(slot, out, cap) -> i32` | the blows this Sora landed on slot `slot`'s lately (each is in the bytes for 12 ticks, in case one message is lost: the struck game takes each once), for the mod to send to that player's game. The byte count (at most 2048), **`-2`** (not `-4`) when there are none, `-3` `cap` too small, `-1` a bad slot |
+| `duel_hits(slot, out, cap) -> i32` | the blows this Sora landed on slot `slot`'s lately (each is in the bytes for half a second, in case messages are lost: the struck game takes each once), for the mod to send to that player's game. The byte count (at most 2048), **`-2`** (not `-4`) when there are none, `-3` `cap` too small, `-1` a bad slot |
 | `duel_take(slot, ptr, len) -> i32` | slot `slot`'s blows on this Sora (`duel_hits`'s bytes from that player's game, about this game); they land on the next tick. 0, `-1` a bad slot or length |
 | `duel_tally(slot, out) -> i32` | 3 u32 in `out`: blows this Sora landed on slot `slot`'s, slot `slot`'s blows taken here and the HP they took, since the duel began. 1 while a duel is on, 0 not, `-1` a bad slot |
 | `duel_refill() -> i32` | this Sora back to full for a new round on the next tick: HP, MP, the Drive gauge, out of any form, up from a knock-out. 0 |
@@ -3343,7 +3348,7 @@ two ask for the same thing:
 | `bind`'s Controls page (1.20) | Each mod's own page, in its own settings file. Two mods (or a mod and the game) can be given the same key: both read it |
 | `action_state`, `action_sticks`, `clock_now` (1.20) | Reads: every mod gets the same |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
-| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
+| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `players_fall_waits` (1.21), `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
 A mod that stops (a trap, an overrun, a reload) gives back everything of its own at the
 next tick: its locks, hidden parts, camera, pose, row and draws go.
@@ -5232,7 +5237,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.20, listens for every event that came
+every function that came with host API 1.13 to 1.21, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -5348,7 +5353,7 @@ Cancel (or a second and a half, for a run nobody plays) closes it; the lines for
 `camp_page_state`, `camp_page_close` and event 46 pass then.
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.20 functions and of `assets/`.
+1.13 to 1.21 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -5599,8 +5604,8 @@ which can also be written by hand.
 | `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14); start one of an enemy's acts or motions, hold it still, turn it on a party member (1.18) |
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
-| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20) |
+| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), and read a room's programs and enter one by them (1.21) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
@@ -5804,7 +5809,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.20** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.21** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -5987,7 +5992,9 @@ started from the game's effect files or the mod's own (`effect_file`, `effect_as
 every `bind` with the inputs the player chose (`binding_inputs`), an entry of the mod's
 own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 `camp_page_close`, and event 46), and another player's body left for the mod to draw
-(`other_body`)).
+(`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
+the others in another room (`players_fall_waits`), and a room entered by its programs
+(`travel_program`, `area_programs`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -6000,7 +6007,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.20"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.21"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -6025,7 +6032,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.20. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.21. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -6035,7 +6042,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.20 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.21 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -7170,9 +7177,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 20;
+pub const API_MINOR: u32 = 21;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.20";
+pub const API: &str = "1.21";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -13140,6 +13147,34 @@ pub mod session {
         ))
     }
 
+    /// [`travel`], entering the room by its map, battle and event programs:
+    /// the ones another player's room runs ([`programs`]), or a boss fight's.
+    /// A program of -1 is the story's own. Host API 1.21.
+    pub fn travel_program(
+        world: u8,
+        area: u8,
+        entrance: u8,
+        programs: [i16; 3],
+    ) -> Result<(), Error> {
+        let [map, btl, evt] = programs.map(i32::from);
+        done(crate::sys::travel_program(
+            i32::from(world),
+            i32::from(area),
+            i32::from(entrance),
+            map,
+            btl,
+            evt,
+        ))
+    }
+
+    /// The map, battle and event programs the field's room runs; `None` off
+    /// the field. Host API 1.21.
+    pub fn programs() -> Option<[i16; 3]> {
+        let mut o = [0i32; 3];
+        // SAFETY: three i32 are writable.
+        (unsafe { crate::sys::area_programs(o.as_mut_ptr()) } == 0).then(|| o.map(|p| p as i16))
+    }
+
     /// From a field to the world map, as a world point's World Map.
     pub fn travel_world_map() -> Result<(), Error> {
         done(crate::sys::travel_world_map())
@@ -13466,6 +13501,15 @@ pub mod players {
     /// picks. It holds for that slot until changed.
     pub fn body(slot: u8, shown: bool) -> Result<(), Error> {
         done(crate::sys::other_body(i32::from(slot), i32::from(shown)))
+    }
+
+    /// Whether a fallen Sora waits where he lies (host API 1.21): with
+    /// `true` there is no game over while he lies, as when another player
+    /// stands in the room. A mod says it while the party's last standing
+    /// player is in another room and the fallen one will be taken there.
+    /// It holds until changed (or the mods stop).
+    pub fn set_fall_waits(on: bool) -> Result<(), Error> {
+        done(crate::sys::players_fall_waits(i32::from(on)))
     }
 
     /// Where the field shows another player's Sora, or the world map his
@@ -14553,6 +14597,19 @@ unsafe extern "C" {
     pub safe fn camp_page_close() -> i32;
     /// 1.20
     pub safe fn other_body(slot: i32, shown: i32) -> i32;
+    /// 1.21
+    pub safe fn players_fall_waits(on: i32) -> i32;
+    /// 1.21
+    pub safe fn travel_program(
+        world: i32,
+        area: i32,
+        entrance: i32,
+        map: i32,
+        btl: i32,
+        evt: i32,
+    ) -> i32;
+    /// 1.21
+    pub fn area_programs(out: *mut i32) -> i32;
 }
 ```
 
@@ -14897,9 +14954,9 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.20 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.21 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.20",
+  "api": "1.21",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
@@ -15397,6 +15454,10 @@ const NAMES: &[&str] = &[
     "camp_page_close",
     "event 46 camp page",
     "other_body",
+    // Host API 1.21.
+    "players_fall_waits",
+    "area_programs",
+    "travel_program",
 ];
 
 impl Tour {
@@ -17115,6 +17176,28 @@ impl Tour {
             "other_body",
             body.iter().all(Result::is_ok) && far == Err(Argument),
             format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
+        );
+        let waits = [
+            players::set_fall_waits(true),
+            players::set_fall_waits(false),
+        ];
+        self.judge(
+            "players_fall_waits",
+            waits.iter().all(Result::is_ok),
+            format!("on and off {waits:?}"),
+        );
+        let programs = session::programs();
+        self.judge(
+            "area_programs",
+            programs.is_some(),
+            format!("map, battle and event {programs:?}"),
+        );
+        // (Only a refusal: a travel would end the tour's room.)
+        let bad = session::travel_program(2, 20, 0, [-2, 0, 0]);
+        self.judge(
+            "travel_program",
+            bad == Err(Argument),
+            format!("a program of -2 {bad:?}"),
         );
         let closed = hud::camp::close();
         self.judge(

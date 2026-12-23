@@ -1667,11 +1667,15 @@ fn deck_party_rows_and_other_pose() {
     assert!(players::pose(3).is_none());
 }
 
+/// The tests whose mods travel run one at a time: the game has one ask.
+static TRAVELS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `travel` takes every world there is: a made world's number goes past 31
 /// when more than thirteen are made (they are numbered from 19 up, and
 /// 1.6 stopped at 31). A number no world has is still refused.
 #[test]
 fn travel_takes_a_made_world_past_31() {
+    let _alone = TRAVELS.lock();
     let last = (0..14)
         .filter_map(|k| data::worlds::register(&format!("api_test_world_{k:02}"), "Test"))
         .max()
@@ -1712,7 +1716,57 @@ fn travel_takes_a_made_world_past_31() {
         Some(session::Travel::Area {
             world: last,
             area: 1,
-            entrance: 2
+            entrance: 2,
+            programs: session::OWN_PROGRAMS,
+        })
+    );
+}
+
+/// Host API 1.21 `travel_program`: a room by its map, battle and event
+/// programs; -1 keeps the story's own.
+#[test]
+fn travel_goes_by_a_room_s_programs() {
+    let _alone = TRAVELS.lock();
+    let wat = r#"(module
+      (import "kh2" "travel_program" (func $go (param i32 i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "area_programs" (func $programs (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (func $refused (param i32 i32 i32 i32 i32 i32)
+        (if (i32.ne (call $go (local.get 0) (local.get 1) (local.get 2)
+                              (local.get 3) (local.get 4) (local.get 5)) (i32.const -1))
+          (then unreachable)))
+      (func (export "kh2_tick")
+        (call $refused (i32.const 2) (i32.const 255) (i32.const 0)
+                       (i32.const 1) (i32.const 1) (i32.const 1))
+        (call $refused (i32.const 2) (i32.const 20) (i32.const 0)
+                       (i32.const -2) (i32.const 1) (i32.const 1))
+        (call $refused (i32.const 2) (i32.const 20) (i32.const 0)
+                       (i32.const 1) (i32.const 40000) (i32.const 1))
+        (if (call $go (i32.const 2) (i32.const 20) (i32.const 0)
+                      (i32.const 213) (i32.const 137) (i32.const -1))
+          (then unreachable))
+        ;; Off the field no room runs.
+        (if (i32.ge_s (call $programs (i32.const 0)) (i32.const 0))
+          (then unreachable))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "programs",
+        wat,
+        spec(&[Group::Session], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    assert_eq!(
+        session::take_travel(|_| true),
+        Some(session::Travel::Area {
+            world: 2,
+            area: 20,
+            entrance: 0,
+            programs: [213, 137, -1],
         })
     );
 }

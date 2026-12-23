@@ -529,6 +529,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("camp_page_close", Group::Hud),
     ("other_body", Group::Players),
     ("players_fall_waits", Group::Players),
+    ("travel_program", Group::Session),
+    ("area_programs", Group::Session),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -993,6 +995,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("camp_page_close", 20),
     ("other_body", 20),
     ("players_fall_waits", 21),
+    ("travel_program", 21),
+    ("area_programs", 21),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -3070,23 +3074,14 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         m,
         "travel",
         |_c: C<'_>, world: i32, area: i32, entrance: i32| {
-            let (Ok(world), Ok(area), Ok(entrance)) = (
-                u8::try_from(world),
-                u8::try_from(area),
-                u8::try_from(entrance),
-            ) else {
+            let Some((world, area, entrance)) = session::place(world, area, entrance) else {
                 return ERR_ARG;
             };
-            // The game's worlds and every made world there is (numbered
-            // from `GAME_COUNT` up, as `world_find` gives them). Numbers
-            // below 0x20 were always taken (1.6), so they still are.
-            if (world >= 0x20 && usize::from(world) >= data::worlds::count()) || area == 0xff {
-                return ERR_ARG;
-            }
             session::ask_travel(Travel::Area {
                 world,
                 area,
                 entrance,
+                programs: session::OWN_PROGRAMS,
             });
             0
         },

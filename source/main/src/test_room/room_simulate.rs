@@ -1222,7 +1222,7 @@ fn field_after_step(
         && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
         && let Some(place) = game_save::tour_field_jump(tick)
     {
-        game_save::jump_to_field(&mut *game, c, Some(a), place);
+        game_save::jump_to_field(&mut *game, c, Some(a), (place, [-1; 3]));
     }
     // A gate's reaction was taken (reaction_command.rs), a world
     // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
@@ -1314,7 +1314,7 @@ fn field_after_step(
                 // world starts as a landing does (T324).
                 let new_world = world != a.current.world && programs == [-1; 3] && camp.is_some();
                 if new_world {
-                    game.world_signals.door_out = Some((world, place, entrance));
+                    game.world_signals.door_out = Some(((world, place, entrance), programs));
                 }
                 a.transition = Some(Transition {
                     stage: Stage::Black,

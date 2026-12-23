@@ -795,4 +795,15 @@ unsafe extern "C" {
     pub safe fn other_body(slot: i32, shown: i32) -> i32;
     /// 1.21
     pub safe fn players_fall_waits(on: i32) -> i32;
+    /// 1.21
+    pub safe fn travel_program(
+        world: i32,
+        area: i32,
+        entrance: i32,
+        map: i32,
+        btl: i32,
+        evt: i32,
+    ) -> i32;
+    /// 1.21
+    pub fn area_programs(out: *mut i32) -> i32;
 }

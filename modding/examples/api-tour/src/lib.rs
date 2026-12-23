@@ -473,6 +473,8 @@ const NAMES: &[&str] = &[
     "other_body",
     // Host API 1.21.
     "players_fall_waits",
+    "area_programs",
+    "travel_program",
 ];
 
 impl Tour {
@@ -2192,11 +2194,27 @@ impl Tour {
             body.iter().all(Result::is_ok) && far == Err(Argument),
             format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
         );
-        let waits = [players::set_fall_waits(true), players::set_fall_waits(false)];
+        let waits = [
+            players::set_fall_waits(true),
+            players::set_fall_waits(false),
+        ];
         self.judge(
             "players_fall_waits",
             waits.iter().all(Result::is_ok),
             format!("on and off {waits:?}"),
+        );
+        let programs = session::programs();
+        self.judge(
+            "area_programs",
+            programs.is_some(),
+            format!("map, battle and event {programs:?}"),
+        );
+        // (Only a refusal: a travel would end the tour's room.)
+        let bad = session::travel_program(2, 20, 0, [-2, 0, 0]);
+        self.judge(
+            "travel_program",
+            bad == Err(Argument),
+            format!("a program of -2 {bad:?}"),
         );
         let closed = hud::camp::close();
         self.judge(

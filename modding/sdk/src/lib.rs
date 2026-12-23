@@ -6089,6 +6089,34 @@ pub mod session {
         ))
     }
 
+    /// [`travel`], entering the room by its map, battle and event programs:
+    /// the ones another player's room runs ([`programs`]), or a boss fight's.
+    /// A program of -1 is the story's own. Host API 1.21.
+    pub fn travel_program(
+        world: u8,
+        area: u8,
+        entrance: u8,
+        programs: [i16; 3],
+    ) -> Result<(), Error> {
+        let [map, btl, evt] = programs.map(i32::from);
+        done(crate::sys::travel_program(
+            i32::from(world),
+            i32::from(area),
+            i32::from(entrance),
+            map,
+            btl,
+            evt,
+        ))
+    }
+
+    /// The map, battle and event programs the field's room runs; `None` off
+    /// the field. Host API 1.21.
+    pub fn programs() -> Option<[i16; 3]> {
+        let mut o = [0i32; 3];
+        // SAFETY: three i32 are writable.
+        (unsafe { crate::sys::area_programs(o.as_mut_ptr()) } == 0).then(|| o.map(|p| p as i16))
+    }
+
     /// From a field to the world map, as a world point's World Map.
     pub fn travel_world_map() -> Result<(), Error> {
         done(crate::sys::travel_world_map())
