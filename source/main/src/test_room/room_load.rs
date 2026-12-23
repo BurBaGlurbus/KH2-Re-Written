@@ -1793,6 +1793,13 @@ pub fn load(
             }
             (world, info)
         });
+    // The area's ambient bed plays in the room's first tick.
+    if let Some(bed) = area_load
+        .as_ref()
+        .and_then(|(_, a)| super::room_sound::room_ambient(&step_info, a.world, a.area))
+    {
+        banks.decode_ahead(bed);
+    }
     timer.mark("voices and footsteps");
     let npc = match &config.npc {
         Some(n) => Some(load_npc(source, base, &config, n)?),

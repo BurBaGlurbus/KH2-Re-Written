@@ -6,6 +6,7 @@ use audio::Clip;
 use data::{original_payload, probe_source::ProbeSource, replacement_payload, scd};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 /// Reads a bank: the entry's original payload, or its named replacement.
 /// A mod's bank that does not read leaves the game's own in use.
@@ -173,6 +174,9 @@ pub struct Banks {
     /// Streams decoded or handed to a warm thread already.
     asked: HashSet<(u16, usize)>,
     warmed: Warmed,
+    /// Streams being decoded since a load (`decode_ahead`), which `request`
+    /// waits for instead of decoding them again.
+    ahead: HashMap<(u16, usize), JoinHandle<std::io::Result<Option<Clip>>>>,
     /// Streams `request` had to decode itself, and their time (ms).
     main_decodes: (u64, f64),
     decoded: HashMap<(u16, usize), Option<Clip>>,
@@ -187,6 +191,19 @@ pub struct Banks {
     random: u32,
 }
 
+/// Stream `audio` of a bank, as the banks keep it: by stream, whole. The
+/// request sets its sound's bus and drops the loop of a sound that has none.
+fn decode_clip(bank: &[u8], audio: usize) -> std::io::Result<Option<Clip>> {
+    let pcm = scd::read(bank)?.decode(audio)?;
+    Ok(pcm.map(|pcm| Clip {
+        channels: pcm.channels,
+        rate: pcm.rate,
+        loop_frames: Some((pcm.loop_start, pcm.loop_end)),
+        samples: pcm.samples.into(),
+        bus: 0,
+    }))
+}
+
 impl Banks {
     /// Registers a bank under the number in its own table header.
     pub fn insert(&mut self, bytes: Vec<u8>) -> Result<u16, Box<dyn std::error::Error>> {
@@ -195,7 +212,66 @@ impl Banks {
         self.fresh.push(number);
         // New bytes under the number: its old clips are not its own.
         self.asked.retain(|k| k.0 != number);
+        self.ahead.retain(|k, _| k.0 != number);
         Ok(number)
+    }
+
+    /// The streams of `ids` not decoded or asked for yet: every layer of a
+    /// normal sound, and with `picks` every item a random or order sound
+    /// may pick.
+    fn streams_of(&self, ids: &[u32], picks: bool) -> Vec<(u16, usize, Arc<Vec<u8>>)> {
+        let mut out: Vec<(u16, usize, Arc<Vec<u8>>)> = Vec::new();
+        for &id in ids {
+            let (number, no) = ((id / 1000) as u16, (id % 1000) as usize);
+            let Some(bytes) = self.banks.get(&number) else {
+                continue;
+            };
+            let Ok(Some(sound)) = scd::read(bytes).and_then(|b| b.sound(no)) else {
+                continue;
+            };
+            let items = sound.items.iter().filter(|_| picks).filter_map(|i| i.audio);
+            for audio in sound.audio.iter().copied().chain(items) {
+                let key = (number, audio as usize);
+                if !self.decoded.contains_key(&key)
+                    && !self.asked.contains(&key)
+                    && !out.iter().any(|o| (o.0, o.1) == key)
+                {
+                    out.push((key.0, key.1, Arc::clone(bytes)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Starts decoding the sound `id` at once, each stream on a thread of
+    /// its own: for a long bed that plays as soon as a load ends, which
+    /// would otherwise be decoded on the game's thread in its first tick.
+    /// No pick is made, so what plays does not change.
+    pub fn decode_ahead(&mut self, id: u32) {
+        for (number, audio, bytes) in self.streams_of(&[id], true) {
+            let job = std::thread::Builder::new()
+                .name("sound ahead".into())
+                .spawn(move || decode_clip(&bytes, audio));
+            if let Ok(job) = job {
+                self.asked.insert((number, audio));
+                self.ahead.insert((number, audio), job);
+            }
+        }
+    }
+
+    /// Decodes the layers of the sounds `ids` now, on several threads.
+    /// A stream that fails is left for its `request` to report.
+    pub fn decode_now(&mut self, ids: &[u32]) {
+        let jobs = self.streams_of(ids, false);
+        let done = crate::par::map_indexed(jobs.len(), |i| {
+            Ok::<_, ()>(decode_clip(&jobs[i].2, jobs[i].1).ok())
+        })
+        .unwrap_or_default();
+        for ((number, audio, _), clip) in jobs.iter().zip(done) {
+            if let Some(clip) = clip {
+                self.decoded.insert((*number, *audio), clip);
+            }
+        }
     }
 
     /// Decodes, on a background thread, the short streams of the banks
@@ -268,20 +344,9 @@ impl Banks {
                         break;
                     }
                     std::thread::sleep(WARM_REST);
-                    let Ok(bank) = scd::read(&bytes) else {
+                    let Ok(clip) = decode_clip(&bytes, audio) else {
                         continue;
                     };
-                    let Ok(pcm) = bank.decode(audio) else {
-                        continue;
-                    };
-                    let clip = pcm.map(|pcm| Clip {
-                        channels: pcm.channels,
-                        rate: pcm.rate,
-                        loop_frames: Some((pcm.loop_start, pcm.loop_end)),
-                        samples: pcm.samples.into(),
-                        // Cached by stream; the request sets its sound's bus.
-                        bus: 0,
-                    });
                     used += clip
                         .as_ref()
                         .map_or(0, |c| c.samples.len() * size_of::<i16>());
@@ -413,15 +478,15 @@ impl Banks {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(e) => {
                     let started = std::time::Instant::now();
-                    let clip = bank.decode(audio as usize)?.map(|pcm| Clip {
-                        channels: pcm.channels,
-                        rate: pcm.rate,
-                        loop_frames: Some((pcm.loop_start, pcm.loop_end)),
-                        samples: pcm.samples.into(),
-                        // Cached by stream; the request sets its sound's bus.
-                        bus: 0,
-                    });
-                    self.main_decodes.0 += 1;
+                    let ahead = self.ahead.remove(&(number, audio as usize));
+                    let clip = match ahead.and_then(|job| job.join().ok()) {
+                        Some(clip) => clip?,
+                        None => {
+                            self.main_decodes.0 += 1;
+                            decode_clip(bytes, audio as usize)?
+                        }
+                    };
+                    // (A wait for a stream decoded ahead counts here too.)
                     self.main_decodes.1 += started.elapsed().as_secs_f64() * 1e3;
                     e.insert(clip)
                 }

@@ -2984,10 +2984,15 @@ pub fn prepare(options: EventOptions) -> Result<crate::host::Part, Box<dyn std::
     let look_setup = serde_json::json!({"event":"look_at_setup",
         "records":timeline.other.iter().filter(|c| matches!(c, data::event_script::Command::LookAt { .. })).count(),
         "bones":actors.iter().map(|a| (a.id, a.look_bone)).collect::<Vec<_>>()});
-    let mut voices = HashMap::new();
-    for (name, bytes) in &loaded.voices {
-        voices.insert(name.clone(), decode_voice(bytes)?);
-    }
+    let lines: Vec<_> = loaded.voices.iter().collect();
+    let voices: HashMap<_, _> = visual::par::map_indexed(lines.len(), |i| {
+        let (name, bytes) = lines[i];
+        decode_voice(bytes)
+            .map(|clip| (name.clone(), clip))
+            .map_err(|e| e.to_string())
+    })?
+    .into_iter()
+    .collect();
     let music = loaded
         .music
         .into_iter()
@@ -3001,19 +3006,20 @@ pub fn prepare(options: EventOptions) -> Result<crate::host::Part, Box<dyn std::
         }
     };
     let mut banks = sound::Banks::default();
-    for bytes in &loaded.banks {
-        banks.insert(bytes.clone())?;
+    for bytes in std::mem::take(&mut loaded.banks) {
+        banks.insert(bytes)?;
     }
-    // The ambient bed is a long stream: decoded ahead, off the game's
-    // thread, as the room does for its area's beds.
-    banks.warm_fresh(
-        &loaded.ambient.into_iter().collect::<Vec<_>>(),
-        crate::preload::wanted(),
-    );
+    // The ambient bed is a long stream that starts with the event: decoded
+    // from now on, off the game's thread, as the room does for its area's.
+    if let Some(bed) = loaded.ambient {
+        banks.decode_ahead(bed);
+    }
+    banks.warm_fresh(&[], crate::preload::wanted());
     let effects = sound_cues(&loaded.commands);
     // The event's own sounds are decoded now, on the loading thread: a long
     // scene track decoded on the game's thread as it starts would stall the
     // frame, and the clock would fall behind the sound already playing.
+    banks.decode_now(&effects.iter().filter_map(|c| c.play).collect::<Vec<_>>());
     for cue in &effects {
         if let Some(id) = cue.play
             && let Err(e) = banks.request(id)

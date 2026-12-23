@@ -583,6 +583,26 @@ pub(super) fn motion_of(
     Ok((motion::read_anb(anb, 0)?.motion, list, ranges))
 }
 
+/// `f(0..n)` in order, spread over a few threads that each read the install
+/// through a library of their own.
+fn spread<T: Send>(
+    source: &ProbeSource,
+    n: usize,
+    f: impl Fn(&mut Library, usize) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    let threads = n.min(8);
+    let parts = visual::par::map_indexed(threads, |t| {
+        let mut library = Library::open(source).map_err(|e| e.to_string())?;
+        (t..n)
+            .step_by(threads)
+            .map(|i| Ok((i, f(&mut library, i).map_err(|e| e.to_string())?)))
+            .collect::<std::result::Result<Vec<_>, String>>()
+    })?;
+    let mut all: Vec<(usize, T)> = parts.into_iter().flatten().collect();
+    all.sort_by_key(|(i, _)| *i);
+    Ok(all.into_iter().map(|(_, v)| v).collect())
+}
+
 pub fn load(
     source: &ProbeSource,
     id: &EventId,
@@ -655,7 +675,7 @@ pub fn load(
     ids.sort_unstable();
     // The world's party objects, for the stand-in objects of the actors.
     let party = world_party(&mut library, &id.world, id.area, &objects, save);
-    let mut actors = Vec::new();
+    let mut wanted = Vec::new();
     let mut crowd_actors: HashMap<i16, objentry::ObjectEntry> = HashMap::new();
     for id in ids {
         let (object, name) = actor_names[&id].clone();
@@ -672,22 +692,31 @@ pub fn load(
         if is_crowd(entry) {
             crowd_actors.insert(id, entry.clone());
         }
-        let actor = read_actor(source, &mut library, entry, id, name, &options)?;
+        wanted.push((entry, id, name));
+    }
+    // The models and then the motions are independent of each other: read
+    // on several threads, kept in their order.
+    let actors = spread(source, wanted.len(), |library, i| {
+        let (entry, id, name) = &wanted[i];
+        read_actor(source, library, entry, *id, name.clone(), &options)
+    })?;
+    for actor in &actors {
         if let Some((land, after)) = &actor.landing {
             eprintln!(
                 "{}",
-                serde_json::json!({"event":"event_land_motions","actor":id,
+                serde_json::json!({"event":"event_land_motions","actor":actor.id,
                     "land_window":land.frame_window().ok(),"then_motion_0":after.is_some()})
             );
         }
-        actors.push(actor);
     }
 
     let mut motions = HashMap::new();
     let mut triggers: HashMap<(i16, String), Vec<FrameTrigger>> = HashMap::new();
     let mut texture_ranges: HashMap<(i16, String), Vec<TextureRange>> = HashMap::new();
+    let mut paths: Vec<(i16, String, String)> = Vec::new();
+    let mut asked = std::collections::HashSet::new();
     for (actor, script) in motion_requests {
-        if motions.contains_key(&(actor, script.clone())) {
+        if !asked.insert((actor, script.clone())) {
             continue;
         }
         let actor_name = &actor_names
@@ -696,7 +725,12 @@ pub fn load(
             .1;
         let path = motion_path(&script, actor_name, LANGUAGE)
             .ok_or_else(|| format!("motion name {script} has no anm_ prefix"))?;
-        let (motion, list, ranges) = read_motion(&mut library, &path)?;
+        paths.push((actor, script, path));
+    }
+    let read = spread(source, paths.len(), |library, i| {
+        read_motion(library, &paths[i].2)
+    })?;
+    for ((actor, script, _), (motion, list, ranges)) in paths.into_iter().zip(read) {
         if !list.is_empty() {
             triggers.insert((actor, script.clone()), list);
         }
