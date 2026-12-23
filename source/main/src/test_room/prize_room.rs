@@ -626,6 +626,7 @@ pub fn grant_exp(
         rt.panels.push(super::level_growth::Panel {
             kind: visual::level_up::Kind::Level,
             character: 0,
+            name: 1,
             level: l,
             lines: super::level_growth::level_lines(&old, &new, critical, column),
         });

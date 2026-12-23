@@ -368,12 +368,12 @@ pub struct CampSource {
 
 /// A party member's camp texts and level row: character id, name (table
 /// 0x1405c8f60: 0x8520 Donald, 0x8521 Goofy), the Status help 0xc5ae with
-/// the name, and the level-1 `lvup` row (party-camp spec §2.4).
+/// the name, and its `lvup` rows by level (party-camp spec §2.4).
 pub struct PartyCampSource {
     pub character: u8,
     pub name: Vec<u8>,
     pub help: Vec<u8>,
-    pub level: data::battle_tables::PlayerLevel,
+    pub levels: Vec<data::battle_tables::PlayerLevel>,
 }
 
 /// A party member as the camp opens: character id, HP, MP and its
@@ -815,22 +815,8 @@ pub fn load_camp_source(
     };
     // Donald, Goofy and the guests (the name table at 0x1405c8f60; party-camp
     // spec §1.1, §2.4).
-    const PARTY_NAMES: [(u8, u32); 12] = [
-        (2, 0x8520),
-        (3, 0x8521),
-        (5, 0x8523),
-        (6, 0x8525),
-        (7, 0x8526),
-        (8, 0x8527),
-        (9, 0x8528),
-        (10, 0x8529),
-        (11, 0x852a),
-        (12, 0x852b),
-        (13, 0x852c),
-        (15, 0x8524),
-    ];
-    let names = msg(&PARTY_NAMES.map(|n| n.1))?;
-    let party_sources = PARTY_NAMES
+    let names = msg(&super::level_growth::NAMES.map(|n| n.1))?;
+    let party_sources = super::level_growth::NAMES
         .into_iter()
         .map(|n| n.0)
         .zip(names)
@@ -843,13 +829,14 @@ pub fn load_camp_source(
                     help.push(b);
                 }
             }
-            data::battle_tables::player_level(lvup, usize::from(character), 1).map(|level| {
-                PartyCampSource {
-                    character,
-                    name,
-                    help,
-                    level,
-                }
+            let levels = (1..=99)
+                .map(|l| data::battle_tables::character_level(lvup, u32::from(character), l))
+                .collect::<std::io::Result<_>>()?;
+            Ok(PartyCampSource {
+                character,
+                name,
+                help,
+                levels,
             })
         })
         .collect::<std::io::Result<Vec<_>>>()?;

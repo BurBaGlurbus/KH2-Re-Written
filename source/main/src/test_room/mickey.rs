@@ -233,7 +233,14 @@ fn mickey_record(game: &Game) -> Option<save::state::Record> {
     if r.max_hp != 0 {
         return Some(r);
     }
-    game.drive.as_ref()?.src.mickey_new_game
+    let src = &game.drive.as_ref()?.src;
+    let mut r = src.mickey_new_game?;
+    // (A record the game made at its start would have shared the EXP since.)
+    let exp = game.enemy.as_ref().map_or(0, |rt| rt.exp_total);
+    r.level = player::enemy_prizes::level_for(exp, r.level.max(1), |l| {
+        src.mickey_levels.get(usize::from(l) - 1).map(|row| row.exp)
+    });
+    Some(r)
 }
 
 /// Mickey's HP (FUN_1403c1d90: HP is the lesser of +4 and +5, the maximum

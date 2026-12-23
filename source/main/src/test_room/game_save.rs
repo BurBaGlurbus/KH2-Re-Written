@@ -206,44 +206,67 @@ pub fn strip_departing(game: &mut Game, old: &[u8; 4], new: &[u8; 4]) {
     }
 }
 
-/// A reserve's record, from the save when it holds one.
-pub fn load_reserve(r: &mut party_room::Reserve, base: &SaveData) {
+/// Where the save keeps a character's record (`FUN_1403a14e0`): Ping's is
+/// Mulan's.
+pub fn record_index(character: u8) -> usize {
+    usize::from(player::party_roster::stats_character(character)).saturating_sub(1)
+}
+
+/// A reserve's record, from the save when it holds one (else false).
+pub fn load_reserve(r: &mut party_room::Reserve, base: &SaveData) -> bool {
     let p = Persistent::read(base);
-    let Some(record) = p
-        .records
-        .get(r.character as usize - 1)
-        .filter(|x| x.max_hp != 0)
-    else {
-        return;
-    };
-    let s = &mut r.save;
-    s.weapon = record.weapon;
-    s.bonus = [record.ap, record.strength, record.magic, record.defense];
-    s.armor_slots = record.armor_slots;
-    s.accessory_slots = record.accessory_slots;
-    s.item_slots = record.item_slots;
-    s.armor = record.armor;
-    s.accessories = record.accessories;
-    s.items = record.items;
-    s.originals = record.originals;
-    s.abilities = record.abilities;
-    s.style = record.style;
-    s.frequency = record.frequency;
-    r.max_hp = i32::from(record.max_hp);
-    r.hp = i32::from(record.hp.min(record.max_hp));
-    r.max_mp = i32::from(record.max_mp);
-    r.mp = i32::from(record.mp.min(record.max_mp));
+    let record = (p.records.get(record_index(r.character))).filter(|x| x.max_hp != 0);
+    if let Some(record) = record {
+        *r = party_room::Reserve {
+            object: r.object,
+            ..reserve_of(r.character, record)
+        };
+    }
+    record.is_some()
+}
+
+/// A character's record as a member with no field object.
+pub fn reserve_of(character: u8, record: &Record) -> party_room::Reserve {
+    party_room::Reserve {
+        character,
+        object: 0,
+        save: save_of(record),
+        hp: i32::from(record.hp.min(record.max_hp)),
+        max_hp: i32::from(record.max_hp),
+        mp: i32::from(record.mp.min(record.max_mp)),
+        max_mp: i32::from(record.max_mp),
+    }
+}
+
+/// The record a member with no field object writes.
+pub fn record_of(r: &party_room::Reserve) -> Record {
+    member_of(&r.save, r.hp, r.max_hp, (r.mp, r.max_mp))
+}
+
+/// A record's half that is no gauge.
+fn save_of(r: &Record) -> player::party_members::Save {
+    player::party_members::Save {
+        level: r.level.max(1),
+        weapon: r.weapon,
+        bonus: [r.ap, r.strength, r.magic, r.defense],
+        armor_slots: r.armor_slots,
+        accessory_slots: r.accessory_slots,
+        item_slots: r.item_slots,
+        armor: r.armor,
+        accessories: r.accessories,
+        items: r.items,
+        originals: r.originals,
+        abilities: r.abilities,
+        style: r.style,
+        frequency: r.frequency,
+    }
 }
 
 /// A member with no field object writes its record into the save.
 pub fn store_reserve(r: &party_room::Reserve, base: &mut SaveData) {
     let mut p = Persistent::read(base);
-    if let Some(to) = p.records.get_mut(r.character as usize - 1) {
-        let level = to.level.max(1);
-        *to = Record {
-            level,
-            ..member_of(&r.save, r.hp, r.max_hp, (r.mp, r.max_mp))
-        };
+    if let Some(to) = p.records.get_mut(record_index(r.character)) {
+        *to = record_of(r);
     }
     p.write(base);
 }
@@ -610,6 +633,7 @@ fn list(values: &[u16]) -> [u16; 8] {
 
 fn member_of(save: &player::party_members::Save, hp: i32, max_hp: i32, mp: (i32, i32)) -> Record {
     Record {
+        level: save.level.max(1),
         weapon: save.weapon,
         hp: hp.clamp(0, 255) as u8,
         max_hp: max_hp.clamp(0, 255) as u8,
@@ -634,19 +658,7 @@ fn member_of(save: &player::party_members::Save, hp: i32, max_hp: i32, mp: (i32,
 }
 
 fn apply_member(m: &mut party_room::MemberRt, r: &Record) {
-    let s = &mut m.save;
-    s.weapon = r.weapon;
-    s.bonus = [r.ap, r.strength, r.magic, r.defense];
-    s.armor_slots = r.armor_slots;
-    s.accessory_slots = r.accessory_slots;
-    s.item_slots = r.item_slots;
-    s.armor = r.armor;
-    s.accessories = r.accessories;
-    s.items = r.items;
-    s.originals = r.originals;
-    s.abilities = r.abilities;
-    s.style = r.style;
-    s.frequency = r.frequency;
+    m.save = save_of(r);
     m.max_hp = i32::from(r.max_hp);
     m.hp = i32::from(r.hp.min(r.max_hp));
     m.mp = player::magic::Mp::new(i32::from(r.max_mp));
@@ -911,24 +923,15 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
         p.current_form = if drive.active { drive.form } else { 0 };
     }
     for m in &game.party {
-        let index = m.kind.character as usize - 1;
+        let index = record_index(m.kind.character);
         if let Some(r) = p.records.get_mut(index) {
-            // A new game's records stand at level 1 (FUN_1403a0e70).
-            let level = r.level.max(1);
-            *r = Record {
-                level,
-                ..member_of(&m.save, m.hp, m.max_hp, (m.mp.cur, m.mp.max))
-            };
+            *r = member_of(&m.save, m.hp, m.max_hp, (m.mp.cur, m.mp.max));
         }
     }
     if let Some(m) = &game.party_state.reserve
-        && let Some(r) = p.records.get_mut(m.character as usize - 1)
+        && let Some(r) = p.records.get_mut(record_index(m.character))
     {
-        let level = r.level.max(1);
-        *r = Record {
-            level,
-            ..member_of(&m.save, m.hp, m.max_hp, (m.mp, m.max_mp))
-        };
+        *r = record_of(m);
     }
     p.write(&mut d);
     if let Some(a) = area {
@@ -1218,7 +1221,7 @@ fn difficulty_of(value: u32) -> combat::Difficulty {
 /// FUN_1402ed0e0 for what the field keeps: Sora, the party, the forms, the
 /// item slots and the magic. The room's own Shadow stays out of a loaded game.
 pub fn apply_game(game: &mut Game, data: &SaveData) {
-    let p = Persistent::read(data);
+    let mut p = Persistent::read(data);
     let stock = read_stock(&game.save.items, data);
     game.save.base = data.clone();
     game.save.play_start = p.play_frames;
@@ -1245,6 +1248,21 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         }
         return;
     }
+    // The party's records at what the story so far earned them.
+    let earned = super::party_growth::Earned {
+        exp: p.exp,
+        bonuses: read_bits(data, state::BONUS_BITS, state::BONUS_BIT_BYTES)
+            .into_iter()
+            .map(|b| b as u8)
+            .collect(),
+        critical: difficulty_of(p.difficulty) == combat::Difficulty::Critical,
+    };
+    let growth = game.party_state.party_reload.clone();
+    let growth = growth.as_deref().map(super::party_growth::Tables::of);
+    if let Some(tables) = &growth {
+        super::party_growth::catch_up_save(&mut p, tables, &earned);
+        p.write(&mut game.save.base);
+    }
     game.config_flags = p.config;
     game.sora_record.shortcuts = p.shortcuts;
     let r = p.records[0];
@@ -1261,6 +1279,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     crate::mods::code::progress_loaded();
     if let Some(rt) = g.enemy.as_mut() {
         rt.exp_total = p.exp;
+        rt.party_exp = p.exp;
         rt.munny = p.munny;
         rt.difficulty = difficulty_of(p.difficulty);
         rt.bonus_taken = read_bits(data, state::BONUS_BITS, state::BONUS_BIT_BYTES)
@@ -1340,9 +1359,14 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     for m in party.iter_mut() {
         let Some(r) = p
             .records
-            .get(m.kind.character as usize - 1)
+            .get(record_index(m.kind.character))
             .filter(|r| r.max_hp != 0)
         else {
+            if let Some(tables) = &growth {
+                let mut r = party_room::record_of(m);
+                super::party_growth::catch_up(&mut r, tables, &earned, true);
+                apply_member(m, &record_of(&r));
+            }
             continue;
         };
         apply_member(m, r);

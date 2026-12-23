@@ -212,6 +212,9 @@ pub mod frequency {
 /// FUN_1403a14e0): what the AI's ability and item tests read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Save {
+    /// +0xf: the level its own LVUP rows are read at (the shared EXP raises
+    /// it, FUN_1403ecf30).
+    pub level: u8,
     /// +0x54: the ability slots; the low 15 bits the ability item, bit 15
     /// set when it is equipped.
     pub abilities: [u16; 80],
@@ -239,6 +242,7 @@ pub struct Save {
 
 impl Save {
     pub const EMPTY: Save = Save {
+        level: 1,
         abilities: [0; 80],
         items: [0; 8],
         originals: [0; 8],

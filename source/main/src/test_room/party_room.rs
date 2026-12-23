@@ -247,17 +247,41 @@ fn enemy_centre(rt: &EnemyRuntime) -> Vec3 {
     shape.unwrap_or(origin + Vec3::Y * 70.)
 }
 
-/// A member's attacker terms: Strength and Magic of its level row, a
+/// A member's Strength, Magic and Defence without its equipment: the LVUP row
+/// of its level and its record's bonus (FUN_1403c1d90).
+pub fn numbers(kind: &PartyKind, save: &party_members::Save) -> [i32; 3] {
+    let level = usize::from(save.level.max(1)) - 1;
+    let row = (kind.levels.get(level).or(kind.levels.last()))
+        .map_or([0; 3], |r| [r.strength, r.magic, r.defense]);
+    std::array::from_fn(|i| i32::from(row[i]) + i32::from(save.bonus[i + 1]))
+}
+
+/// A member's record and gauges, as one with no field object is kept.
+pub fn record_of(m: &MemberRt) -> Reserve {
+    Reserve {
+        character: m.kind.character,
+        object: 0,
+        save: m.save,
+        hp: m.hp,
+        max_hp: m.max_hp,
+        mp: m.mp.cur,
+        max_mp: m.mp.max,
+    }
+}
+
+/// A member's attacker terms: its Strength and Magic ([`numbers`]), a
 /// player-type owner, its element percents (FUN_1403c12f0's stats +0x218..;
 /// Fire, Blizzard and Thunder Boost, as Donald's staves give).
 fn attacker(
     kind: &PartyKind,
+    save: &party_members::Save,
     gear: &player::equipment_stats::Totals,
     abilities: &player::abilities::Abilities,
 ) -> combat::AttackerStats {
+    let [strength, magic, _] = numbers(kind, save);
     combat::AttackerStats {
-        strength: kind.strength + i32::from(gear.strength),
-        magic: kind.magic + i32::from(gear.magic),
+        strength: strength + i32::from(gear.strength),
+        magic: magic + i32::from(gear.magic),
         max: 99999,
         min: 1,
         mods: combat::AttackerMods {
@@ -596,15 +620,24 @@ const KO_FX: u64 = FX_BASE | 1 << 39;
 pub fn heal_fx(index: usize) -> u64 {
     FX_BASE | 1 << 37 | index as u64
 }
+/// The key of a member's level-up effect (00effect element 15).
+pub fn level_fx(index: usize) -> u64 {
+    FX_BASE | 1 << 36 | index as u64
+}
 /// Effect keys of a party item's two effects.
 const ITEM_FX: u64 = FX_BASE | 1 << 38;
 
 impl MemberRt {
-    /// The member as a target: the level row's defense plus the equipment's,
+    /// [`numbers`] of this member.
+    pub fn numbers(&self) -> [i32; 3] {
+        numbers(&self.kind, &self.save)
+    }
+
+    /// The member as a target: its own Defence plus the equipment's,
     /// and the equipment's resists (status totals, FUN_1403c1d90).
     pub fn target(&self) -> combat::TargetStats {
         combat::TargetStats {
-            defense: self.kind.target.defense + i32::from(self.gear.defense),
+            defense: self.numbers()[2] + i32::from(self.gear.defense),
             weakness: self.gear.resist.map(i32::from),
             ..self.kind.target
         }
@@ -1680,14 +1713,14 @@ fn member_bash_volumes(
                 v.previous.map(Vec3::from_array),
             )],
             moving: None,
-            stats: attacker(kind, &m.gear, &m.abilities),
+            stats: attacker(kind, &m.save, &m.gear, &m.abilities),
             origin: Vec3::from_array(m.follower.position),
             spell: true,
             pax: kind.pax.clone(),
             container: None,
         });
         if let Some(rt) = enemy.as_mut() {
-            let stats = attacker(kind, &m.gear, &m.abilities);
+            let stats = attacker(kind, &m.save, &m.gear, &m.abilities);
             if let Some((at, dir, effect)) = land_volume(
                 rt,
                 index,
@@ -1824,7 +1857,7 @@ fn member_cast(
                     v.previous.map(Vec3::from_array),
                 )],
                 moving: v.moving.map(Vec3::from_array),
-                stats: attacker(kind, &m.gear, &m.abilities),
+                stats: attacker(kind, &m.save, &m.gear, &m.abilities),
                 origin: Vec3::from_array(pos),
                 spell: true,
                 pax: kind.pax.clone(),
@@ -1855,7 +1888,7 @@ fn member_cast(
             }
         }
         if let Some(rt) = enemy.as_mut() {
-            let stats = attacker(kind, &m.gear, &m.abilities);
+            let stats = attacker(kind, &m.save, &m.gear, &m.abilities);
             for v in &out.volumes {
                 let key = KEY_BASE | 1 << 47 | (v.key & 0x7fff_ffff_ffff);
                 if let Some((at, dir, effect)) = land_volume(
@@ -1955,7 +1988,7 @@ fn member_claws_and_windows(
                     .map(|&(c, radius)| (at + turn * c, radius, radius, None))
                     .collect(),
                 moving: None,
-                stats: attacker(kind, &m.gear, &m.abilities),
+                stats: attacker(kind, &m.save, &m.gear, &m.abilities),
                 origin: at,
                 spell: false,
                 pax: kind.weapon_pax.clone(),
@@ -2035,7 +2068,7 @@ fn member_weapon_hits(
             0.,
             m.follower.yaw.cos(),
         ));
-        let stats = attacker(kind, &m.gear, &m.abilities);
+        let stats = attacker(kind, &m.save, &m.gear, &m.abilities);
         if let Some(damage) =
             rt.enemy
                 .hit_by(dir.to_array(), high, &attack, &stats, rt.difficulty, false)
@@ -2492,10 +2525,12 @@ pub fn tick(game: &mut Game, tick: u64) {
     // (Power x Magic + 99) / 100 with the healer's Magic, clamped to the
     // maximum HP.
     for (slot, atkp, healer) in heals {
-        let Some((stats, healer_name)) = party
-            .get(healer)
-            .map(|m| (attacker(&m.kind, &m.gear, &m.abilities), m.kind.name))
-        else {
+        let Some((stats, healer_name)) = party.get(healer).map(|m| {
+            (
+                attacker(&m.kind, &m.save, &m.gear, &m.abilities),
+                m.kind.name,
+            )
+        }) else {
             continue;
         };
         let Some(rt) = enemy.as_mut() else { continue };

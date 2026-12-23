@@ -1561,7 +1561,7 @@ fn camp_inputs(
         })
         .chain(party.iter().map(|m| pause_menu::Member {
             name: party_source(c, m.character).map_or_else(Vec::new, |s| s.name.clone()),
-            level: 1,
+            level: i32::from(m.save.level),
             hp: m.hp,
             max_hp: m.max_hp,
             mp: m.mp,
@@ -1673,6 +1673,7 @@ pub fn member_pages(
     c: &CampRes,
     m: &CampMember,
     bit: u8,
+    exp: u32,
 ) -> (
     pause_menu::items::Equipment,
     pause_menu::abilities::MemberAbilities,
@@ -1692,7 +1693,7 @@ pub fn member_pages(
         originals: take(&s.originals, s.item_slots),
         ..Default::default()
     };
-    let level = source.map(|p| p.level);
+    let level = source.and_then(|p| p.levels.get(usize::from(s.level.max(1)) - 1));
     let [ap, strength, magic, defense] = s.bonus.map(u16::from);
     let base = player::equipment_stats::Totals::start(
         level.map_or(0, |l| u16::from(l.strength)) + strength,
@@ -1722,12 +1723,15 @@ pub fn member_pages(
         &c.source.items.table,
         &abilities,
     ));
-    // The shared EXP pool is 0 in the room (as Sora's row shows).
+    // The EXP is the party's one total (FUN_1403a14b0 for what is left).
     let value = |b: usize| -> String {
         match b {
-            0 => "1".into(),
-            1 => "0".into(),
-            2 => format!("{}", level.map_or(0, |l| l.exp)),
+            0 => format!("{}", s.level),
+            1 => format!("{exp}"),
+            2 => match s.level {
+                99.. => "0".into(),
+                _ => format!("{}", level.map_or(0, |l| l.exp.saturating_sub(exp))),
+            },
             3 => format!("{}/{}", m.hp, m.max_hp),
             4 => format!("{}/{}", m.mp, m.max_mp),
             5 => format!("{used}/{}", totals.ap),
@@ -1892,7 +1896,7 @@ pub fn camp_data(
     let pages: Vec<_> = party
         .iter()
         .enumerate()
-        .map(|(k, m)| member_pages(c, m, 7 + k as u8))
+        .map(|(k, m)| member_pages(c, m, 7 + k as u8, status_numbers.exp))
         .collect();
     let mut status = vec![pause_menu::StatusEntry {
         bit: 0,

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::test_room::camp_menu::{CampRes, party_source};
+use crate::test_room::party_growth;
 use crate::test_room::room_load::{bar_entry, bar_entry_typed};
 use data::probe_source::ProbeSource;
 use data::{model_inspection, motion, object_collision, objentry, party_records, sklt};
@@ -273,9 +274,8 @@ pub struct PartyKind {
     pub motions: HashMap<u16, MotionData>,
     /// The weapon's attack spheres by group: offset and radius (bone 2).
     pub spheres: HashMap<u8, Vec<(Vec3, f32)>>,
-    /// Strength and Magic from the character's LVUP row at level 1.
-    pub strength: i32,
-    pub magic: i32,
+    /// The character's LVUP rows by level (`MemberRt::numbers`).
+    pub levels: Vec<data::battle_tables::PlayerLevel>,
     /// Starting HP and MP (00battle `plrp`, the new-game row).
     pub hp: i32,
     pub mp: i32,
@@ -288,8 +288,8 @@ pub struct PartyKind {
     /// The HIT spheres (type 2, group 0) of the model: radius and whether
     /// a hit on it flinches high (argument 0, 2-5).
     pub hit_shapes: Vec<(f32, bool)>,
-    /// The member as a target: maximum HP and Defence (`plrp` row plus the
-    /// level-1 `lvup` row), the player-type clamps and no weaknesses.
+    /// The member as a target before its record's Defence: the player-type
+    /// clamps and no weaknesses.
     pub target: combat::TargetStats,
     /// The revive timer of a KO (PRTY word 6: Donald 3600, Goofy 2700).
     pub ko_time: f32,
@@ -1339,19 +1339,10 @@ pub fn load(
     // Ping (0xf) and Roxas (0xe) read Mulan's and Sora's rows
     // (FUN_1403e60c0).
     let stats_character = party_roster::stats_character(character as u8);
-    let row = data::battle_tables::player_level(lvup, stats_character as usize, 1)?;
+    let levels = (1..=99)
+        .map(|l| data::battle_tables::character_level(lvup, u32::from(stats_character), l))
+        .collect::<Result<Vec<_>, _>>()?;
     let (hp, mp) = visual::hud::starting_stats_of(plrp, stats_character)?;
-    // The new-game plrp row's Defence (+8) joins the level row's.
-    let plrp_def = (0..plrp
-        .get(4..8)
-        .map_or(0, |c| u32::from_le_bytes(c.try_into().unwrap())) as usize)
-        .map(|i| 8 + i * 128)
-        .find(|&at| {
-            plrp.get(at..at + 3)
-                .is_some_and(|e| u16::from_le_bytes([e[0], e[1]]) == 0 && e[2] == stats_character)
-        })
-        .and_then(|at| plrp.get(at + 8).copied())
-        .unwrap_or(0) as i32;
     // PRTY word 6 (the KO timer) of the object's record, and the SSTM rates.
     let pref = bar_entry(system, b"pref")?;
     let entry = objects
@@ -1413,7 +1404,7 @@ pub fn load(
         .iter()
         .map(|r| (r.id, r.kind))
         .collect();
-    let new_game = data::battle_tables::new_game_row(plrp, character as u8)?
+    let new_game = data::battle_tables::new_game_row(plrp, stats_character)?
         .map(|row| party_members::Save {
             armor_slots: row.armor_slots.min(8),
             accessory_slots: row.accessory_slots.min(8),
@@ -1431,8 +1422,7 @@ pub fn load(
         weapon,
         motions,
         spheres,
-        strength: row.strength as i32,
-        magic: row.magic as i32,
+        levels,
         hp,
         mp,
         records,
@@ -1442,7 +1432,8 @@ pub fn load(
         hit_shapes: hit_shapes.iter().map(|h| (h.2, h.3)).collect(),
         target: combat::TargetStats {
             max_hp: hp,
-            defense: row.defense as i32 + plrp_def,
+            // (The level's and the record's join in `MemberRt::target`.)
+            defense: 0,
             cap: 99999,
             min: 1,
             weakness: [100; 7],
@@ -1497,6 +1488,7 @@ pub fn make_reserve(
     src: &ReloadSource,
     base: &save::data::SaveData,
     object: u16,
+    earned: &party_growth::Earned,
 ) -> Option<Reserve> {
     let entry = src
         .objects
@@ -1504,17 +1496,19 @@ pub fn make_reserve(
         .find(|o| o.object_id == u32::from(object))?;
     let character = entry.character as u8;
     let plrp = bar_entry(&src.battle, b"plrp").unwrap_or(&[]);
-    let (hp, mp) = visual::hud::starting_stats_of(plrp, character).ok()?;
+    let row = party_roster::stats_character(character);
+    let (hp, mp) = visual::hud::starting_stats_of(plrp, row).ok()?;
     let item_kinds = &src.items;
     let is_item = |id: u16| item_kinds.iter().any(|r| r.id == id && r.kind == 0);
-    let new_game = data::battle_tables::new_game_row(plrp, character)
-        .ok()?
-        .map_or(party_members::Save::EMPTY, |row| party_members::Save {
+    let new_game = data::battle_tables::new_game_row(plrp, row).ok()?.map_or(
+        party_members::Save::EMPTY,
+        |row| party_members::Save {
             armor_slots: row.armor_slots.min(8),
             accessory_slots: row.accessory_slots.min(8),
             bonus: row.bonus,
             ..party_members::Save::new_game(row.item_slots, &row.ids, is_item)
-        });
+        },
+    );
     let mut reserve = Reserve {
         character,
         object,
@@ -1524,7 +1518,8 @@ pub fn make_reserve(
         mp,
         max_mp: mp,
     };
-    game_save::load_reserve(&mut reserve, base);
+    let fresh = !game_save::load_reserve(&mut reserve, base);
+    party_growth::catch_up(&mut reserve, &party_growth::Tables::of(src), earned, fresh);
     // The sandbox's guests come with everything unlocked too.
     if crate::sandbox::on() {
         crate::test_room::unlock_all::member(&mut reserve.save, character, src);
@@ -1559,9 +1554,10 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
         game_save::store_reserve(&old, &mut game.save.base);
     }
     let object = want.and_then(|t| objects.get(t as usize).copied());
+    let earned = party_growth::Earned::of(game.enemy.as_ref());
     game.party_state.reserve = object
         .filter(|&o| o != 0)
-        .and_then(|o| make_reserve(&src, &game.save.base, o));
+        .and_then(|o| make_reserve(&src, &game.save.base, o, &earned));
     let tick = game.tick;
     let character = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(
@@ -1803,10 +1799,11 @@ pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
     let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
+    let earned = party_growth::Earned::of(game.enemy.as_ref());
     let Some(new) = objects
         .get(newcomer as usize)
         .filter(|&&o| o != 0)
-        .and_then(|&o| make_reserve(&src, &game.save.base, o))
+        .and_then(|&o| make_reserve(&src, &game.save.base, o, &earned))
     else {
         return;
     };
@@ -1902,9 +1899,9 @@ pub fn mod_view(
                 flags,
                 position: m.follower.position,
                 yaw: m.follower.yaw,
-                strength: m.kind.strength,
-                magic: m.kind.magic,
-                defense: m.kind.target.defense,
+                strength: m.numbers()[0],
+                magic: m.numbers()[1],
+                defense: m.numbers()[2],
             }
         })
         .collect();
@@ -1970,11 +1967,12 @@ pub fn apply_mod_ops(game: &mut Game) {
                 if busy {
                     return;
                 }
+                let earned = party_growth::Earned::of(game.enemy.as_ref());
                 let new = game
                     .party_state
                     .party_reload
                     .clone()
-                    .and_then(|src| make_reserve(&src, &game.save.base, object))
+                    .and_then(|src| make_reserve(&src, &game.save.base, object, &earned))
                     .filter(|_| game.party.len() < code_mods::frame::PARTY_MAX);
                 match new {
                     Some(new) => start_join(game, new),

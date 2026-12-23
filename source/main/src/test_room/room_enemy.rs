@@ -93,6 +93,10 @@ pub struct EnemyRuntime {
     /// Sora's EXP, munny, the prizes in the world, and whether the enemy
     /// was dead last tick (his level is `Game::sora.vitals`).
     pub exp_total: u32,
+    /// The total the party's records were last brought up to and the bonus
+    /// rows waiting for them (`party_growth`).
+    pub party_exp: u32,
+    pub party_bonuses: Vec<data::battle_tables::Bonus>,
     pub munny: u32,
     pub orbs: Vec<player::enemy_prizes::Orb>,
     /// Treasure boxes of dropped items waiting on the ground.

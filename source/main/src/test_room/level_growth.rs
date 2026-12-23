@@ -19,9 +19,22 @@ pub const STAT_MESSAGES: [u32; 4] = [0x8ade, 0x8adf, 0x8ae0, 0x8ae1];
 /// Up!", "Gained Item Slot!", "Gained Accessory Slot!", "Gained Armor
 /// Slot!".
 pub const BONUS_MESSAGES: [u32; 6] = [0x8ae2, 0x8ae3, 0x8ae4, 0x8ae5, 0x8ae6, 0x8ae7];
-/// The panel titles: Donald and Goofy (`FUN_1403e6090`: message 0x851e + the
-/// character id; Sora's is the form panels' `sora_title`).
-pub const NAME_MESSAGES: [u32; 2] = [0x8520, 0x8521];
+/// The panel titles by character id (`FUN_1403e6090`'s table at 0x1405c8f60;
+/// Sora's is the form panels' `sora_title`).
+pub const NAMES: [(u8, u32); 12] = [
+    (2, 0x8520),
+    (3, 0x8521),
+    (5, 0x8523),
+    (6, 0x8525),
+    (7, 0x8526),
+    (8, 0x8527),
+    (9, 0x8528),
+    (10, 0x8529),
+    (11, 0x852a),
+    (12, 0x852b),
+    (13, 0x852c),
+    (15, 0x8524),
+];
 /// The unattended `--growth-tour`: EXP to level 7 at tick 100 (six panels,
 /// four in the first batch), the bonus levels 3 and 51 at tick 420.
 pub const CAPTURES: [u64; 9] = [90, 130, 200, 300, 380, 440, 480, 560, 640];
@@ -44,6 +57,8 @@ pub struct Panel {
     pub kind: Kind,
     /// 0 Sora, 1 Donald, 2 Goofy, 3 others (the group table's index).
     pub character: u8,
+    /// The character's id, for its name.
+    pub name: u8,
     /// The level, or the number of bonus levels taken for a bonus.
     pub level: u8,
     pub lines: Vec<Line>,
@@ -54,8 +69,8 @@ pub struct Panel {
 pub struct Texts {
     pub stat: [Vec<u8>; 4],
     pub bonus: [Vec<u8>; 6],
-    /// Donald's and Goofy's names.
-    pub names: [Vec<u8>; 2],
+    /// The party members' names ([`NAMES`]).
+    pub names: [Vec<u8>; 12],
     pub bons: Vec<u8>,
 }
 
@@ -118,8 +133,8 @@ pub fn entries(src: &drive_room::FormSources, panels: &[Panel]) -> Vec<Entry> {
                 level: p.level,
                 title: match p.character {
                     0 => src.sora_title.clone(),
-                    i @ (1 | 2) => src.growth.names[i as usize - 1].clone(),
-                    _ => Vec::new(),
+                    _ => (NAMES.iter().position(|n| n.0 == p.name))
+                        .map_or_else(Vec::new, |i| src.growth.names[i].clone()),
                 },
                 line1,
                 line2: lines.next(),
@@ -129,17 +144,27 @@ pub fn entries(src: &drive_room::FormSources, panels: &[Panel]) -> Vec<Entry> {
 }
 
 /// The character index of a `bons` row's character id.
-fn character_index(id: u8) -> u8 {
+pub fn character_index(id: u8) -> u8 {
     match id {
         1..=3 => id - 1,
         _ => 3,
     }
 }
 
+/// The HP and MP a bonus row gives: Sora's, Donald's, Goofy's and Roxas's
+/// halve on Critical (`FUN_1403edf90`).
+pub fn bonus_points(row: &battle_tables::Bonus, critical: bool) -> (u8, u8) {
+    if critical && matches!(row.character, 1..=3 | 14) {
+        (row.hp >> 1, row.mp >> 1)
+    } else {
+        (row.hp, row.mp)
+    }
+}
+
 /// `FUN_1403edca0`: takes bonus `id` once. Sora's row raises his maximum
 /// HP / MP (healing the same amount), the Drive gauge (to nine bars) and
-/// teaches its abilities; every row shows a bonus panel. Donald's and
-/// Goofy's rows only show theirs (no party stats yet). Returns whether the
+/// teaches its abilities; the others' rows go to their records
+/// (`party_growth`). Every row shows a bonus panel. Returns whether the
 /// bonus was new.
 pub fn apply_bonus(
     rt: &mut EnemyRuntime,
@@ -159,13 +184,7 @@ pub fn apply_bonus(
     let critical = rt.difficulty == combat::Difficulty::Critical;
     let Fighter { player, vitals, .. } = sora;
     for row in rows {
-        // The party's HP and MP gains halve on Critical (FUN_1403edf90).
-        let halve = critical && matches!(row.character, 1..=3 | 14);
-        let (hp, mp) = if halve {
-            (row.hp >> 1, row.mp >> 1)
-        } else {
-            (row.hp, row.mp)
-        };
+        let (hp, mp) = bonus_points(&row, critical);
         if row.character == 1 {
             vitals.target.max_hp += hp as i32;
             vitals.hp = (vitals.hp + hp as i32).min(vitals.target.max_hp);
@@ -174,6 +193,8 @@ pub fn apply_bonus(
             player.drive.max = (player.drive.max + row.drive).min(MAX_DRIVE);
             rt.learned
                 .extend(row.abilities.iter().copied().filter(|&a| a != 0));
+        } else {
+            rt.party_bonuses.push(row);
         }
         let mut lines = Vec::new();
         for (i, v) in [
@@ -200,6 +221,7 @@ pub fn apply_bonus(
         rt.panels.push(Panel {
             kind: Kind::Bonus,
             character: character_index(row.character),
+            name: row.character,
             level: count,
             lines,
         });

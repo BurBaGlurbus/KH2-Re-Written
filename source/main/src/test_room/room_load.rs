@@ -529,7 +529,7 @@ fn menu_forms(
             ids.extend([0x43f2, 0x51f]);
             ids.extend(level_growth::STAT_MESSAGES);
             ids.extend(level_growth::BONUS_MESSAGES);
-            ids.extend(level_growth::NAME_MESSAGES);
+            ids.extend(level_growth::NAMES.map(|n| n.1));
             ids.push(super::summon::LEVEL_UP_LINE);
             let texts = hud::load_messages_optional(
                 source,
@@ -556,7 +556,7 @@ fn menu_forms(
             for (i, t) in f.growth.names.iter_mut().enumerate() {
                 *t = text(n + 12 + i);
             }
-            f.summon_up = text(n + 12 + level_growth::NAME_MESSAGES.len());
+            f.summon_up = text(n + 12 + level_growth::NAMES.len());
             Some(f)
         }
         (f, _) => f,

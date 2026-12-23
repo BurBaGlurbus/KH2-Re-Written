@@ -2676,6 +2676,8 @@ fn enemy_setup(
         prize: e.prize,
         sora_levels: e.sora_levels,
         exp_total: 0,
+        party_exp: 0,
+        party_bonuses: Vec::new(),
         munny: 0,
         orbs: Vec::new(),
         drops: Vec::new(),

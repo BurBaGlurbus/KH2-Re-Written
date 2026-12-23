@@ -132,6 +132,7 @@ pub mod party_blade;
 pub mod party_camp_tour;
 pub mod party_change;
 pub mod party_change_tour;
+pub mod party_growth;
 pub mod party_hit_tour;
 pub mod party_items_tour;
 pub mod party_limit;
