@@ -287,6 +287,7 @@ impl Sysobj {
     /// Entering a physics mode leaves the others (FUN_1403b4da0).
     pub(super) fn leave_air_modes(&mut self) {
         self.leave_limit_modes();
+        self.drop_blow();
         // Modes 0x32 and 0x39 leave through FUN_14053d960: PRTY record 1.
         if let Some(turn) = self.limit_idle.take() {
             self.turn_rate = turn;
@@ -678,42 +679,7 @@ impl Sysobj {
         if self.reaction == Reaction::FlyBlow {
             self.update_fly_blow(clips, env);
         } else if let Reaction::Blow { .. } | Reaction::BallBlow = self.reaction {
-            if let Some(blow) = &mut self.blow {
-                if self.sampler.due(0.) {
-                    self.sampler.store(blow.step(
-                        &self.sstm,
-                        self.sstm.fall_max,
-                        actor_physics::PHYSICS_STEP,
-                    ));
-                }
-                let d = self.sampler.displacement();
-                let from = self.position;
-                // FUN_1403b9090: the blow's move is solved against the map
-                // like every mode's (walls stop it); with a map body the
-                // solve also says whether it came down on a floor.
-                self.apply_movement(d, env);
-                let landed = if self.map_body.is_some() {
-                    self.touchdown(d, env)
-                } else {
-                    // The floor is looked for from above the step's start, as
-                    // the hop's landing does: a blow that starts on the floor
-                    // and drops at once still lands on it.
-                    env.floor(self.position[0], self.position[2], from[1] + 30.)
-                        .filter(|&y| d[1] <= 0. && self.position[1] <= y)
-                };
-                if let Some(y) = landed {
-                    self.position[1] = y;
-                    self.blow = None;
-                    self.airborne = false;
-                    if let Reaction::Blow { land } = self.reaction {
-                        self.reaction = Reaction::BlowLand;
-                        self.motion_start(land, 0., clips);
-                    } else {
-                        self.reaction = Reaction::None;
-                        self.touch_down(clips);
-                    }
-                }
-            }
+            self.step_blow(clips, env);
         } else {
             if let Some(knock) = &mut self.knock {
                 if let Some(d) = knock.step() {
@@ -732,6 +698,48 @@ impl Sysobj {
                 self.reaction = Reaction::None;
                 let next = std::mem::take(&mut self.flinch_next);
                 self.motion_start(next, 0., clips);
+            }
+        }
+    }
+
+    /// One tick of physics mode 4, a blow's flight. The mode runs whatever
+    /// motion plays: a flinch in mid-flight does not stop it. [I] Landing
+    /// under another motion than the blow's own goes as any landing does.
+    pub(super) fn step_blow(&mut self, clips: &dyn Clips, env: &dyn Env) {
+        if let Some(blow) = &mut self.blow {
+            if self.sampler.due(0.) {
+                self.sampler.store(blow.step(
+                    &self.sstm,
+                    self.sstm.fall_max,
+                    actor_physics::PHYSICS_STEP,
+                ));
+            }
+            let d = self.sampler.displacement();
+            let from = self.position;
+            // FUN_1403b9090: the blow's move is solved against the map
+            // like every mode's (walls stop it); with a map body the
+            // solve also says whether it came down on a floor.
+            self.apply_movement(d, env);
+            let landed = if self.map_body.is_some() {
+                self.touchdown(d, env)
+            } else {
+                // The floor is looked for from above the step's start, as
+                // the hop's landing does: a blow that starts on the floor
+                // and drops at once still lands on it.
+                env.floor(self.position[0], self.position[2], from[1] + 30.)
+                    .filter(|&y| d[1] <= 0. && self.position[1] <= y)
+            };
+            if let Some(y) = landed {
+                self.position[1] = y;
+                self.blow = None;
+                self.airborne = false;
+                if let Reaction::Blow { land } = self.reaction {
+                    self.reaction = Reaction::BlowLand;
+                    self.motion_start(land, 0., clips);
+                } else {
+                    self.reaction = Reaction::None;
+                    self.touch_down(clips);
+                }
             }
         }
     }
@@ -824,6 +832,7 @@ impl Sysobj {
         } else {
             [0.; 2]
         };
+        self.drop_blow();
         self.steer = None;
         self.hop = None;
         self.mode7 = false;
@@ -1027,6 +1036,7 @@ impl Sysobj {
     /// Physics mode entry for a fall (FUN_1403b8150): the parabola continues
     /// from the given Y-up vertical speed with no horizontal velocity.
     pub fn start_fall(&mut self, vertical_up: f32) {
+        self.drop_blow();
         self.steer = None;
         self.hop = None;
         self.mode7 = false;

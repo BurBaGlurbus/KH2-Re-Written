@@ -121,6 +121,10 @@ impl Sysobj {
         }
         let clips = env.clips(self.model);
         let reacting = self.reaction != Reaction::None && self.hp > 0;
+        // `update_reaction` steps the flight of a blow whose motion plays.
+        let blown = self.blow.is_some()
+            && self.hp > 0
+            && !matches!(self.reaction, Reaction::Blow { .. } | Reaction::BallBlow);
         // FUN_1403b89a0's carried branch drops what the object rode
         // (FUN_140409f30); any other object that moves takes its ride first.
         if self.attached.is_some() {
@@ -193,6 +197,8 @@ impl Sysobj {
             self.update_hop(hop, clips, env);
         } else if let Some((arc, velocity)) = self.jump {
             self.update_jump(arc, velocity, clips, env);
+        } else if blown {
+            self.step_blow(clips, env);
         } else if !reacting {
             // FUN_1403b89a0: the ground mode's step (YS::ACTION_IDLE,
             // FUN_140422350: the move request's direction times its speed)
