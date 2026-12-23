@@ -617,12 +617,20 @@ pub fn tick(mut duel: ResMut<DuelHits>, mut game: ResMut<Game>) {
     let settings = api::settings();
     let tick = game.tick;
     // [Duel rule] A duel keeps the room as KHC's did: it never pauses, no
-    // door takes Sora away, a knock-out is not the end.
+    // door takes Sora away, a knock-out is not the end (he lies there until
+    // the mod's next round, `room_enemy::ko_refill`).
     game.versus = settings.is_some();
     if settings.is_some() != duel.on {
         duel.on = settings.is_some();
         duel.previous.clear();
         duel.sent.clear();
+        // [Duel rule] Knocked out as it ends: he stands up for the field,
+        // where he would be a fallen player (or the game over) for a match
+        // that is done.
+        if !duel.on && game.sora.vitals.hp == 0 {
+            refill(game);
+            game.event(serde_json::json!({"event":"duel_refill","tick":tick,"ended":true}));
+        }
         game.event(serde_json::json!({"event":"duel","tick":tick,"on":duel.on,
             "rules":settings.map(|(m, r)| serde_json::json!({"slots":m,"damage":r.damage,
                 "magic":r.magic,"cap":r.hit_cap,"defender_wins":r.defender_wins}))}));
@@ -1332,6 +1340,11 @@ fn take(game: &mut Game, rules: &Rules, slot: u8, b: &Blow, tick: u64) {
     }
     if started {
         game.hit_state.action_started = tick;
+    }
+    // [Duel rule] A Drive change ends with the knock-out: its end would
+    // stand him up with full HP.
+    if hp == 0 && game.drive.as_ref().is_some_and(|d| d.change.is_some()) {
+        super::drive_room::end_form(game);
     }
     if b.sound >= 0 {
         game.sound_requests
