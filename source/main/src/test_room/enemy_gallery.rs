@@ -113,6 +113,9 @@ pub struct GalleryActor {
     /// [Rewrite design] It is that player's (None: this game's Sora's) until
     /// this tick: he took a command of its (`shared_commands`).
     pub pin: Option<(Option<u8>, u64)>,
+    /// [Rewrite design] The player its script asked things of last, and what
+    /// they left on for him (`boss::requests`).
+    pub asked: Option<(Option<u8>, super::shared_commands::LeftOn)>,
     /// [Rewrite design] A party guest's drawn copy of one of the host's
     /// enemies: the shapes the host's game lets a Sora lock onto and its
     /// HP, from the host's newest message (`shared_enemies::follow`).
@@ -1338,6 +1341,7 @@ fn summon(
         chase_slot: None,
         chase_since: 0,
         pin: None,
+        asked: None,
         drawn_lock: None,
         drawn_fight: None,
         spawn_args: [0; 2],

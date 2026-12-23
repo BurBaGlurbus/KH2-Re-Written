@@ -639,6 +639,80 @@ impl Ask {
     }
 }
 
+/// What the asks of one enemy left switched on for the player they were for,
+/// until its script takes them back. When it cannot any more (its game is
+/// gone, the enemy is, or it turned to another player), [`LeftOn::undo`] does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LeftOn {
+    /// The menu's layers are off (and its input with them).
+    menu: bool,
+    /// The command groups that are locked, a bit each.
+    groups: u32,
+    image: bool,
+    deck: bool,
+    /// The screen is out: white, or black.
+    fade: Option<bool>,
+    /// The camera watches his own Sora for it.
+    watch: bool,
+    /// The object whose captured motion he was put in last.
+    pub caught: Option<u32>,
+}
+
+impl LeftOn {
+    pub fn note(&mut self, ask: &Ask) {
+        match ask {
+            Ask::Menu(0) => self.menu = true,
+            Ask::Menu(1) => self.menu = false,
+            Ask::Group(true, g) => self.groups |= 1 << (g & 0x1f),
+            // (`lock_group`: 0 unlocks them all.)
+            Ask::Group(false, 0) => self.groups = 0,
+            Ask::Group(false, g) => self.groups &= !(1 << (g & 0x1f)),
+            Ask::Image(on) => self.image = *on,
+            Ask::Deck(mode) => self.deck = mode.is_some(),
+            Ask::Capture { object, slots, .. } if !slots.is_empty() => {
+                self.caught = Some(*object);
+            }
+            Ask::Motion(..) | Ask::Fall(..) => self.caught = None,
+            Ask::Show(0, on, _) => self.watch = *on == On::Sora,
+            Ask::Show(n @ (1 | 3), ..) => self.fade = Some(*n == 1),
+            Ask::Show(2 | 4, ..) => self.fade = None,
+            _ => {}
+        }
+    }
+
+    /// The asks that take it all back but the capture (`boss::release`).
+    pub fn undo(&self) -> Vec<Ask> {
+        let mut out = Vec::new();
+        if self.watch {
+            out.push(Ask::Show(0, On::None, [0; 2]));
+        }
+        if self.menu {
+            out.push(Ask::Menu(1));
+        }
+        if self.groups & 1 != 0 {
+            out.push(Ask::Group(false, 0));
+        } else {
+            let locked = (1..32).filter(|g| self.groups >> g & 1 != 0);
+            out.extend(locked.map(|g| Ask::Group(false, g)));
+        }
+        if self.image {
+            out.push(Ask::Image(false));
+        }
+        if self.deck {
+            out.push(Ask::Deck(None));
+        }
+        if let Some(white) = self.fade {
+            let fade_in = if white { 2 } else { 4 };
+            out.push(Ask::Show(fade_in, On::None, [FADE_IN.to_bits(), 0]));
+        }
+        out
+    }
+}
+
+/// How long the screen takes to come back then (the scripts' unit, half
+/// ticks).
+const FADE_IN: f32 = 30.;
+
 /// The newest ask done of each of an enemy's lanes, by its number.
 #[derive(Default)]
 pub struct Order(HashMap<(u32, Lane), u32>);
@@ -968,5 +1042,53 @@ mod tests {
         assert_eq!(capture_due(1002, 77, Some(254)), Some(253));
         assert_eq!(capture_due(1003, 77, Some(253)), None);
         assert_eq!(capture_due(1004, 77, None), None);
+    }
+
+    #[test]
+    fn what_a_script_left_on_is_taken_back() {
+        let of = |asks: &[Ask]| {
+            let mut left = LeftOn::default();
+            asks.iter().for_each(|a| left.note(a));
+            left
+        };
+        let show = |n| Ask::Show(n, On::None, [0; 2]);
+        let on = [
+            Ask::Menu(0),
+            Ask::Group(true, 3),
+            Ask::Image(true),
+            Ask::Deck(Some(2)),
+            Ask::Show(0, On::Sora, [0; 2]),
+            show(1),
+        ];
+        let back = of(&on).undo();
+        assert_eq!(back.len(), on.len());
+        for a in [
+            Ask::Menu(1),
+            Ask::Group(false, 3),
+            Ask::Image(false),
+            Ask::Deck(None),
+            show(0),
+        ] {
+            assert!(back.contains(&a), "{a:?}");
+        }
+        assert!(back.iter().any(|a| matches!(a, Ask::Show(2, ..))), "white");
+        assert!(matches!(of(&[show(3)]).undo()[..], [Ask::Show(4, ..)]));
+        // Taken back by the script itself, nothing is left to do.
+        let mut all = on.to_vec();
+        all.extend(back);
+        assert_eq!(of(&all), LeftOn::default());
+        assert!(!of(&[Ask::Menu(0), Ask::Menu(2)]).undo().is_empty());
+        assert_eq!(
+            of(&[Ask::Group(true, 0), Ask::Group(true, 5)]).undo().len(),
+            1
+        );
+        // He is caught until his own motion or a fall.
+        let catch = Ask::Capture {
+            object: 7,
+            slots: vec![(1, 0.)],
+            then: vec![],
+        };
+        assert_eq!(of(std::slice::from_ref(&catch)).caught, Some(7));
+        assert_eq!(of(&[catch, Ask::Motion(0, 4.)]).caught, None);
     }
 }

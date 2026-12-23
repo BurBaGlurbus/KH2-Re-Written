@@ -837,6 +837,34 @@ pub fn answer(game: &mut Game, actor: u64, object: u32, ask: Ask, requested: &mu
     }
 }
 
+/// Ticks a captured motion blends out over when its captor is gone.
+const LET_GO_BLEND: f32 = 4.;
+
+/// [Rewrite design] The enemy whose script asked things of this Sora can take
+/// them back no more (`LeftOn`): his menu, his screen and he himself are his
+/// own again.
+pub fn release(game: &mut Game, actor: u64, object: u32, left: shared_commands::LeftOn) {
+    use visual::fade::State;
+    let mut none = [0.; 3];
+    for ask in left.undo() {
+        // (A fade in begins opaque: only over a screen that is out.)
+        let out = matches!(
+            game.screen_state.screen_fade.state,
+            State::Out | State::Held
+        );
+        if out || !matches!(ask, Ask::Show(2 | 4, ..)) {
+            answer(game, actor, object, ask, &mut none);
+        }
+    }
+    let Some(captor) = left.caught else { return };
+    let motion = game.sora.player.motion_id(&game.clips);
+    if capture_object(motion) == Some(captor) {
+        super::sora_capture::set_land(captor, 5);
+        answer(game, actor, object, Ask::Motion(0, LET_GO_BLEND), &mut none);
+    }
+    game.reaction.captor = None;
+}
+
 /// Each script actor's requests of this tick, in the order the engine
 /// carries them out after the objects: Sora's captures and queued motions,
 /// then the presentation calls (`camera_watch` is camera mode 3,
@@ -1067,6 +1095,25 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         {
             shared_commands::pin(actor, after, tick);
         }
+        // It turned to another player: what it left on for the one before is
+        // taken back, for his script never will.
+        if let Some((who, left)) = actor.asked.take_if(|(who, _)| *who != after) {
+            // (Not while it holds him: `shared_commands::engaged`.)
+            match who {
+                Some(seat) => {
+                    for ask in left.undo() {
+                        shared_commands::send(tick, seat, (id, object), ask);
+                    }
+                }
+                None => release(game, id, object, left),
+            }
+        }
+        if !asks.is_empty() {
+            let (_, left) = actor
+                .asked
+                .get_or_insert_with(|| (after, Default::default()));
+            asks.iter().for_each(|a| left.note(a));
+        }
         for ask in asks {
             match after {
                 Some(seat) => shared_commands::send(tick, seat, (id, object), ask),
@@ -1192,6 +1239,10 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 tint[k] = (tint[k] * u32::from(t[k])) >> 7;
             }
         }
+    }
+    // Those of the enemies another player's game runs.
+    for (c, t) in tint.iter_mut().zip(super::shared_enemies::room_tint()) {
+        *c = (*c * u32::from(t)) >> 7;
     }
     // The summon's lights are of the same pool.
     if let Some(t) = summon::scene_tint(game) {

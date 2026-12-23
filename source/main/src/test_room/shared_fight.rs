@@ -171,6 +171,20 @@ pub struct Blow {
     pub attacker: combat::AttackerStats,
     /// A spell that holds what it hits (Magnet): its key and centre.
     pub hold: Option<(u32, [f32; 3])>,
+    /// It struck this one of the objects the enemy's script made, not itself
+    /// (such an object is not held).
+    pub made: Option<u32>,
+}
+
+/// An object a drawn enemy's script made, as this game's blows meet it
+/// (`shared_enemies::Made`).
+pub struct DrawnMade {
+    pub id: u32,
+    pub at: Vec3,
+    pub yaw: f32,
+    pub gate: HitGate,
+    pub spheres: Vec<(Vec3, f32)>,
+    pub record: combat::HitRecord,
 }
 
 /// A guest's drawn enemy as his blows meet it (`GalleryActor::drawn_fight`):
@@ -203,6 +217,8 @@ pub struct DrawnFight {
     pub motions: Vec<Option<usize>>,
     /// The commands it offers this Sora.
     pub reactions: shared_commands::Drawn,
+    /// What its script made that a blow can strike.
+    pub made: Vec<DrawnMade>,
 }
 
 /// A blow of this game's on a drawn enemy that the host's game has yet to
@@ -334,6 +350,7 @@ impl Default for DrawnFight {
             flinch: None,
             motions: Vec::new(),
             reactions: shared_commands::Drawn::default(),
+            made: Vec::new(),
         }
     }
 }
@@ -549,21 +566,28 @@ impl Blow {
         w.u16(self.atkp);
         w.u8(self.sub);
         w.u8(self.row);
-        w.u8(u8::from(self.high) | u8::from(self.hold.is_some()) << 1 | u8::from(self.member) << 2);
+        let hold = self.hold.filter(|_| self.made.is_none());
+        w.u8(u8::from(self.high)
+            | u8::from(hold.is_some()) << 1
+            | u8::from(self.member) << 2
+            | u8::from(self.made.is_some()) << 3);
         w.u8(self.parts);
         w.u8(self.container);
         put_v3(w, self.direction);
         put_small(w, self.contact);
         put_stats(w, &self.attacker);
-        if let Some((key, centre)) = self.hold {
+        if let Some((key, centre)) = hold {
             w.u32(key);
             put_v3(w, centre);
+        }
+        if let Some(id) = self.made {
+            w.u32(id);
         }
     }
 
     fn get(r: &mut Reader) -> Option<Blow> {
         let (serial, actor, atkp, sub, row) = (r.u32()?, r.u32()?, r.u16()?, r.u8()?, r.u8()?);
-        let bits = r.u8()?;
+        let bits = Some(r.u8()?).filter(|b| b & 0b1010 != 0b1010)?;
         Some(Blow {
             serial,
             actor,
@@ -582,6 +606,7 @@ impl Blow {
             } else {
                 None
             },
+            made: if bits & 8 != 0 { Some(r.u32()?) } else { None },
         })
     }
 }
@@ -1077,6 +1102,7 @@ pub mod tests {
                 },
             },
             hold: Some((77, [5., 6., 7.5])),
+            made: None,
         }
     }
 
@@ -1199,6 +1225,33 @@ pub mod tests {
         };
         o.reports.push_back(Said::new(200, turned));
         assert_eq!(read(&write(&mut o, 77, 200), 77).unwrap().1, vec![turned]);
+    }
+
+    /// One on an object an enemy's script made says which, in no more room.
+    #[test]
+    fn a_blow_on_a_made_object_names_it() {
+        let made = Blow {
+            made: Some(900),
+            hold: None,
+            ..blow(1)
+        };
+        let bytes = |b: &Blow| {
+            let mut w = Writer::default();
+            b.put(&mut w);
+            w.into_bytes()
+        };
+        let b = bytes(&made);
+        assert!(b.len() <= bytes(&blow(1)).len());
+        assert_eq!(Blow::get(&mut Reader::new(&b)), Some(made));
+        // (It is not held.)
+        let held = Blow {
+            made: Some(900),
+            ..blow(1)
+        };
+        assert_eq!(Blow::get(&mut Reader::new(&bytes(&held))), Some(made));
+        let mut both = b;
+        both[12] |= 2;
+        assert_eq!(Blow::get(&mut Reader::new(&both)), None);
     }
 
     /// The host's side: said again, a blow is taken once; another player's

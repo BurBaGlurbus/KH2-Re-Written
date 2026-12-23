@@ -79,6 +79,14 @@ pub const MAX_STRUCK: usize = 12;
 const MAX_FALLEN: usize = 16;
 const MAX_SIGNALS: usize = 16;
 pub const ASK_BYTES: usize = 512;
+/// Vacuums a message names at most.
+const MAX_PULLS: usize = 4;
+/// Blows a message says no to at most.
+const MAX_REFUSED: usize = 24;
+/// Objects an enemy's script made that a blow can strike, of one enemy, and
+/// their spheres, at most.
+const MAX_MADE: usize = 16;
+const MAX_MADE_SHAPES: usize = 4;
 /// Hits and signals waiting to go at most, and signals waiting here for the
 /// room's mission.
 const WAITING: usize = 256;
@@ -105,6 +113,19 @@ const ASK_AGAIN: u64 = 60;
 static FOLLOWING: AtomicBool = AtomicBool::new(false);
 /// The hits on the host's enemies lately, by its tick.
 static STRUCK: Mutex<Queue<Struck>> = Mutex::new(VecDeque::new());
+
+/// The other players' blows this game's enemies did not take, by its tick: the
+/// striker's slot and the blow's serial (`Message::refused`).
+static REFUSED: Mutex<Queue<(u8, u32)>> = Mutex::new(VecDeque::new());
+
+/// A tint of the room's, a byte each colour (0x80: none), over this game's own.
+static TINT: Mutex<[u8; 3]> = Mutex::new(NO_TINT);
+const NO_TINT: [u8; 3] = [0x80; 3];
+
+/// The tint the enemies another player's game runs give the room.
+pub fn room_tint() -> [u8; 3] {
+    *lock(&TINT)
+}
 
 /// The room's signals this game's enemies raised lately, by its tick
 /// (`Message::signals`).
@@ -181,6 +202,7 @@ fn take_signals(heard: &mut Vec<Signal>, mission: Option<u32>) -> Vec<Signal> {
 /// they left the players is theirs all the same.)
 fn leave_room(tick: u64) {
     shared_said::leave_room(&mut lock(&STRUCK), tick, |_| false);
+    shared_said::leave_room(&mut lock(&REFUSED), tick, |_| false);
     shared_said::leave_room(&mut lock(&SIGNALS), tick, |_| false);
     shared_fight::leave_room(tick.saturating_sub(1) as u32);
     shared_rewards::leave_room(tick);
@@ -250,6 +272,204 @@ pub struct Shown {
     /// What its parts have left, for a game that takes the room over
     /// (`shared_left::Standing::parts`).
     pub parts: [u16; shared_left::PARTS],
+    /// The objects its script made that a blow can strike (Shadow Flare's
+    /// carriers): no enemies of their own.
+    pub made: Vec<Made>,
+}
+
+/// One of [`Shown::made`]: its places are from where the enemy stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub id: u32,
+    pub at: [i16; 3],
+    pub yaw: f32,
+    /// As [`Shown::fight`] (`HitGate`'s bits) and [`Shown::immune`].
+    pub gate: u8,
+    pub immune: u8,
+    /// Its HIT spheres' centres and radii.
+    pub shapes: Vec<([i16; 3], u16)>,
+}
+
+impl Made {
+    fn put(&self, w: &mut duel_hits::Writer) {
+        w.u32(self.id);
+        self.at.iter().for_each(|&v| w.i16(v));
+        w.f32(self.yaw);
+        w.u8(self.gate);
+        w.u8(self.immune);
+        let shapes = &self.shapes[..self.shapes.len().min(MAX_MADE_SHAPES)];
+        w.u8(shapes.len() as u8);
+        for (c, r) in shapes {
+            c.iter().for_each(|&v| w.i16(v));
+            w.u16(*r);
+        }
+    }
+
+    fn get(r: &mut duel_hits::Reader) -> Option<Made> {
+        let i3 = |r: &mut duel_hits::Reader| Some([r.i16()?, r.i16()?, r.i16()?]);
+        Some(Made {
+            id: r.u32()?,
+            at: i3(r)?,
+            yaw: r.f32()?,
+            gate: Some(r.u8()?).filter(|g| g & !fight::GATE == 0)?,
+            immune: r.u8()?,
+            shapes: {
+                let n = usize::from(r.u8()?);
+                if n > MAX_MADE_SHAPES {
+                    return None;
+                }
+                (0..n)
+                    .map(|_| Some((i3(r)?, r.u16()?)))
+                    .collect::<Option<_>>()?
+            },
+        })
+    }
+}
+
+/// What the enemies' scripts do to the room itself: its belt conveyor and how
+/// fast the floor's pictures go by, the vacuums that pull every Sora, and
+/// their lights' tint of it. Each game works out what that does to its own
+/// Sora where he stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomShows {
+    pub belt: [f32; 3],
+    pub uv_speed: f32,
+    pub tint: [u8; 3],
+    pub vacuums: Vec<Option<enemy::world::Vacuum>>,
+}
+
+impl Default for RoomShows {
+    fn default() -> Self {
+        RoomShows {
+            belt: [0.; 3],
+            uv_speed: 1.,
+            tint: NO_TINT,
+            vacuums: Vec::new(),
+        }
+    }
+}
+
+impl RoomShows {
+    fn put(&self, w: &mut duel_hits::Writer) {
+        let pulls = &self.vacuums[..self.vacuums.len().min(MAX_PULLS)];
+        let (belt, speed) = (self.belt != [0.; 3], self.uv_speed != 1.);
+        let tint = self.tint != NO_TINT;
+        w.u8(u8::from(belt)
+            | u8::from(speed) << 1
+            | u8::from(tint) << 2
+            | (pulls.iter().flatten().count() as u8) << 3);
+        if belt {
+            self.belt.iter().for_each(|&v| w.f32(v));
+        }
+        if speed {
+            w.f32(self.uv_speed);
+        }
+        if tint {
+            self.tint.iter().for_each(|&v| w.u8(v));
+        }
+        // (`vacuum_pull` reads no height.)
+        for v in pulls.iter().flatten() {
+            let [s, lo, hi] = v.at_18;
+            let [x, _, z, _] = v.position;
+            for n in [
+                x,
+                z,
+                v.effective_range,
+                s,
+                lo,
+                hi,
+                v.at_24,
+                v.at_28,
+                v.at_2c,
+            ] {
+                w.f32(n);
+            }
+        }
+    }
+
+    fn get(r: &mut duel_hits::Reader) -> Option<RoomShows> {
+        let bits = r.u8()?;
+        let mut m = RoomShows::default();
+        if bits & 1 != 0 {
+            m.belt = r.v3()?;
+        }
+        if bits & 2 != 0 {
+            m.uv_speed = r.f32()?;
+        }
+        if bits & 4 != 0 {
+            m.tint = [r.u8()?, r.u8()?, r.u8()?];
+        }
+        let n = usize::from(bits >> 3);
+        if n > MAX_PULLS {
+            return None;
+        }
+        for _ in 0..n {
+            let (x, z) = (r.f32()?, r.f32()?);
+            m.vacuums.push(Some(enemy::world::Vacuum {
+                position: [x, 0., z, 1.],
+                flags: 0,
+                effective_range: r.f32()?,
+                at_18: r.v3()?,
+                at_24: r.f32()?,
+                at_28: r.f32()?,
+                at_2c: r.f32()?,
+            }));
+        }
+        Some(m)
+    }
+
+    /// What is on now, `quiet` ticks after the last word of it.
+    fn now(heard: Option<&RoomShows>, quiet: u32) -> RoomShows {
+        heard
+            .filter(|_| quiet <= ROOM_QUIET)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// What this game's enemies' scripts do to its room.
+fn room_of(gallery: &EnemyGallery, map: Option<&crate::area::MapWorld>) -> RoomShows {
+    let mut room = RoomShows::default();
+    if let Some(map) = map {
+        (room.belt, room.uv_speed) = (map.belt, map.uv_speed);
+    }
+    let battles = gallery.actors.iter().filter_map(|a| a.battle.as_ref());
+    for b in battles {
+        let super::enemy_battle::Brain::Script(s) = &b.brain else {
+            continue;
+        };
+        // (Flag bit 0 spares the leader, whom every player's Sora is.)
+        let pulls = s.vacuums().iter().flatten().filter(|v| v.flags & 1 == 0);
+        room.vacuums.extend(pulls.cloned().map(Some));
+        for (c, t) in room
+            .tint
+            .iter_mut()
+            .zip(enemy::world::scene_tint(s.lights()))
+        {
+            *c = ((u32::from(*c) * u32::from(t)) >> 7).min(255) as u8;
+        }
+    }
+    room.vacuums.truncate(MAX_PULLS);
+    room
+}
+
+/// The room of a game that shows another's enemies is as their scripts have
+/// it there: `requests` moves his Sora by the belt, and by the pull with the
+/// rest of what a script moves him by (`shared_commands::take_move`).
+fn show_room(game: &mut Game, room: &RoomShows) {
+    if let super::room_area::RoomWorld::Map(map) = &mut game.world {
+        (map.belt, map.uv_speed) = (room.belt, room.uv_speed);
+    }
+    *lock(&TINT) = room.tint;
+    if !room.vacuums.is_empty() && !game.move_runner.holding() {
+        shared_commands::add_move(enemy::world::vacuum_pull(
+            &room.vacuums,
+            game.sora.player.position,
+            0,
+            game.sora_record.sora_weight,
+            1.,
+        ));
+    }
 }
 
 /// [`Shown::blend`] of a motion that is all in.
@@ -271,7 +491,8 @@ mod extra {
     pub const TAKING: u8 = 2;
     pub const REACTIONS: u8 = 4;
     pub const PARTS: u8 = 8;
-    pub const ALL: u8 = 15;
+    pub const MADE: u8 = 16;
+    pub const ALL: u8 = 31;
 }
 
 impl Shown {
@@ -285,7 +506,8 @@ impl Shown {
             | on(
                 extra::PARTS,
                 self.parts != [shared_left::WHOLE; shared_left::PARTS],
-            );
+            )
+            | on(extra::MADE, !self.made.is_empty());
         w.u8(has);
         if let Some(s) = self.solid.filter(|_| has & extra::SOLID != 0) {
             w.u8(u8::from(s.lets_off) | u8::from(s.solid) << 1);
@@ -306,6 +528,11 @@ impl Shown {
             let worn: Vec<usize> = (0..shared_left::PARTS).filter(worn).collect();
             w.u32(worn.iter().fold(0, |bits, n| bits | 1 << n));
             worn.iter().for_each(|&n| w.u16(self.parts[n]));
+        }
+        if has & extra::MADE != 0 {
+            let made = &self.made[..self.made.len().min(MAX_MADE)];
+            w.u8(made.len() as u8);
+            made.iter().for_each(|m| m.put(&mut w));
         }
         w.into_bytes()
     }
@@ -341,6 +568,13 @@ impl Shown {
                 }
             }
         }
+        if has & extra::MADE != 0 {
+            let n = usize::from(r.u8()?);
+            if n > MAX_MADE {
+                return None;
+            }
+            self.made = (0..n).map(|_| Made::get(r)).collect::<Option<_>>()?;
+        }
         Some(())
     }
 }
@@ -351,6 +585,7 @@ mod fight {
     pub const IGNORES: u8 = 1;
     pub const INVULNERABLE: u8 = 2;
     pub const NO_EFFECT: u8 = 4;
+    pub const GATE: u8 = 7;
     pub const ENEMY: u8 = 8;
     pub const ZAKO: u8 = 16;
     /// It holds the battle state from anywhere, or while a Sora is near.
@@ -488,6 +723,11 @@ pub struct Message {
     pub cues: Vec<Cue>,
     /// The room's mission there. (None: the part that has it was lost.)
     pub mission: Option<MissionNow>,
+    /// What the scripts do to the room. (None: the part that has it was lost.)
+    pub room: Option<RoomShows>,
+    /// The other players' blows the enemies did not take: the striker's slot
+    /// and the blow's serial.
+    pub refused: Vec<(u8, u32)>,
 }
 
 /// No player's slot (`Struck::by`).
@@ -505,6 +745,8 @@ mod item {
     pub const ROSTER: u8 = 7;
     pub const CUE: u8 = 8;
     pub const MISSION: u8 = 9;
+    pub const ROOM: u8 = 10;
+    pub const REFUSED: u8 = 11;
 }
 
 /// One thing's bytes for a part.
@@ -594,6 +836,7 @@ impl Shown {
             taking: None,
             reactions: None,
             parts: [shared_left::WHOLE; shared_left::PARTS],
+            made: Vec::new(),
         };
         if !s.at.iter().chain([&s.yaw, &s.key]).all(|v| v.is_finite())
             || usize::from(s.locks) > MAX_LOCKS
@@ -719,6 +962,19 @@ fn encode_telling(m: &Message) -> (Vec<u8>, Vec<(u8, u32)>) {
     if let Some(now) = &m.mission {
         rest.push(item(item::MISSION, |w| now.put(w)));
     }
+    if let Some(room) = &m.room {
+        rest.push(item(item::ROOM, |w| room.put(w)));
+    }
+    if !m.refused.is_empty() {
+        rest.push(item(item::REFUSED, |w| {
+            let refused = &m.refused[..m.refused.len().min(MAX_REFUSED)];
+            w.u8(refused.len() as u8);
+            for &(slot, blow) in refused {
+                w.u8(slot);
+                w.u32(blow);
+            }
+        }));
+    }
     if let Some(ids) = &m.roster {
         rest.push(item(item::ROSTER, |w| {
             let ids = &ids[..ids.len().min(usize::from(u8::MAX))];
@@ -767,10 +1023,12 @@ fn encode_telling(m: &Message) -> (Vec<u8>, Vec<(u8, u32)>) {
     let (attacks, went) = attacks_in(share, &m.attacks);
     let attacks_len = size(&attacks);
     // The enemies' extras: in a room too full for them how they take a blow is
-    // left out (their game's word is waited for), then all of them.
+    // left out (their game's word is waited for), then what their scripts
+    // made, then all of them.
     let more = |v: &[Vec<u8>]| -> usize { v.iter().map(|b| b.len() - 1).sum() };
     // (Never its worn parts: a message without them says they are whole.)
-    let extra = [extra::ALL, extra::ALL & !extra::TAKING, extra::PARTS]
+    let less = extra::ALL & !extra::TAKING;
+    let extra = [extra::ALL, less, less & !extra::MADE, extra::PARTS]
         .into_iter()
         .map(|which| -> Vec<Vec<u8>> { list.iter().map(|s| s.extras(which)).collect() })
         .find(|v| more(v) == 0 || must + attacks_len + shapes + more(v) <= most)
@@ -861,6 +1119,8 @@ pub fn decode(mut b: &[u8]) -> Option<Message> {
             roster: None,
             cues: Vec::new(),
             mission: None,
+            room: None,
+            refused: Vec::new(),
         });
         if (m.run, m.place, m.load) != (run, place, load) {
             return None;
@@ -894,6 +1154,13 @@ fn get_items(m: &mut Message, mut r: duel_hits::Reader) -> Option<()> {
                 mission: r.u32()?,
             }),
             item::MISSION => m.mission = Some(MissionNow::get(&mut r)?),
+            item::ROOM => m.room = Some(RoomShows::get(&mut r)?),
+            item::REFUSED => {
+                let n = r.u8()?;
+                for _ in 0..n {
+                    m.refused.push((r.u8()?, r.u32()?));
+                }
+            }
             item::ASK => m.asks.push(Asked::get(&mut r)?),
             item::ROSTER => {
                 let n = r.u8()?;
@@ -911,6 +1178,17 @@ fn get_items(m: &mut Message, mut r: duel_hits::Reader) -> Option<()> {
 pub fn note_struck(tick: u64, mut k: Struck) {
     k.serial = shared_fight::next_serial();
     push(&mut lock(&STRUCK), Said::new(tick, k));
+}
+
+/// The host's side: an enemy did not take this blow of the player in `slot`
+/// (it was out of reach by then, or gone): his game does not wait for more.
+pub fn note_refused(tick: u64, slot: u8, blow: u32) {
+    push(&mut lock(&REFUSED), Said::new(tick, (slot, blow)));
+}
+
+fn due_refused(tick: u64) -> Vec<(u8, u32)> {
+    let due = shared_said::due(&mut lock(&REFUSED), tick, MAX_REFUSED, SAID_FOR);
+    due.into_iter().map(|(_, b)| b).collect()
 }
 
 /// The hits on the enemies the message of `tick` carries, and the signals.
@@ -958,6 +1236,7 @@ fn shown_of(
     let (mut weight, mut push) = (0., Vec::new());
     let (mut taking, mut solid) = (None, None);
     let mut parts = [shared_left::WHOLE; shared_left::PARTS];
+    let mut made = Vec::new();
     let (mut motion, mut blend) = (0, NO_BLEND);
     let (mut stopped, mut cut) = (false, false);
     let mut centres = [[0; 3]; 2];
@@ -975,6 +1254,27 @@ fn shown_of(
             for (p, (hp, max)) in parts.iter_mut().zip(s.part_pools()) {
                 *p = shared_left::part_share(hp, max);
             }
+            // (Whether it can be struck itself or not: they fly on their own.
+            // The newest first, for the ended ones may still be there.)
+            let there = s.made_targets();
+            let there = there.iter().rev().filter(|_| !untouchable);
+            made.extend(there.take(MAX_MADE).map(|t| {
+                let gate = s.made_hit_gate(t.id).unwrap_or(HitGate::OPEN);
+                let from = |at: Vec3| (at - a.position).to_array().map(small);
+                Made {
+                    id: t.id,
+                    at: from(t.position),
+                    yaw: t.yaw,
+                    gate: gate_bits(&gate),
+                    immune: immune_of(&gate),
+                    shapes: t
+                        .spheres
+                        .iter()
+                        .take(MAX_MADE_SHAPES)
+                        .map(|&(c, r)| (from(c), size(r)))
+                        .collect(),
+                }
+            }));
         }
         cut = matches!(&b.brain, super::enemy_battle::Brain::Script(s)
             if s.motion_flags() & 0x2000_0000 != 0);
@@ -1051,10 +1351,8 @@ fn shown_of(
         let (gate, class) = (b.brain.hit_gate(), b.brain.class_flags());
         let character = gallery.catalog.entries.get(a.entry)?.character;
         let battle = |sora: [f32; 3]| b.brain.keeps_battle(character, sora, 1.);
+        bits |= gate_bits(&gate);
         for (on, bit) in [
-            (gate.ignores, fight::IGNORES),
-            (gate.invulnerable, fight::INVULNERABLE),
-            (gate.no_damage_effect, fight::NO_EFFECT),
             (class & class_flag::ENEMY != 0, fight::ENEMY),
             (class & class_flag::ZAKO != 0, fight::ZAKO),
             (battle([f32::MAX; 3]), fight::BATTLE),
@@ -1064,9 +1362,7 @@ fn shown_of(
                 bits |= bit;
             }
         }
-        for (n, &w) in gate.weakness.iter().enumerate() {
-            immune |= u8::from(w == 0) << n;
-        }
+        immune = immune_of(&gate);
     }
     Some(Shown {
         id: a.id as u32,
@@ -1097,7 +1393,29 @@ fn shown_of(
         taking,
         reactions: reactions_of(a, tick),
         parts,
+        made,
     })
+}
+
+/// A gate's bits in [`Shown::fight`], and [`Shown::immune`] of it; and back.
+fn gate_bits(g: &HitGate) -> u8 {
+    u8::from(g.ignores) * fight::IGNORES
+        | u8::from(g.invulnerable) * fight::INVULNERABLE
+        | u8::from(g.no_damage_effect) * fight::NO_EFFECT
+}
+
+fn immune_of(g: &HitGate) -> u8 {
+    let none = |(n, &w): (usize, &i32)| u8::from(w == 0) << n;
+    g.weakness.iter().enumerate().map(none).sum()
+}
+
+fn gate_of(bits: u8, immune: u8) -> HitGate {
+    HitGate {
+        ignores: bits & fight::IGNORES != 0,
+        invulnerable: bits & fight::INVULNERABLE != 0,
+        weakness: std::array::from_fn(|n| if immune >> n & 1 != 0 { 0 } else { 100 }),
+        no_damage_effect: bits & fight::NO_EFFECT != 0,
+    }
 }
 
 /// The commands one of the room's enemies offers the players now
@@ -1152,7 +1470,7 @@ pub struct Told {
     motion: (u16, u16, u8),
     look: (u8, [bool; 3]),
     hp: i32,
-    shapes: (usize, usize),
+    shapes: (usize, usize, usize),
     solid: Option<Solid>,
     parts: [u16; shared_left::PARTS],
 }
@@ -1164,7 +1482,7 @@ impl Told {
             motion: (s.choice, s.motion, s.blend),
             look: (s.alpha, [s.hidden, s.stopped, s.cut]),
             hp: s.hp,
-            shapes: (s.body.len(), s.push.len()),
+            shapes: (s.body.len(), s.push.len(), s.made.len()),
             solid: s.solid,
             parts: s.parts,
         }
@@ -1223,6 +1541,7 @@ pub fn publish(
         shared_cues::set_heard(other_soras(&game).next().is_some());
         shared_fight::attacks(tick.saturating_sub(1) as u32);
         due_struck(tick);
+        due_refused(tick);
         shared_rewards::due(tick);
         due_signals(tick);
         shared_commands::sent(tick);
@@ -1279,6 +1598,8 @@ pub fn publish(
                 .as_ref()
                 .map_or_else(Default::default, |m| m.share.now()),
         ),
+        room: Some(room_of(&gallery, map)),
+        refused: due_refused(game.tick),
     });
     shared_fight::told(noted as u32, &went);
     players::set_enemies(Some(bytes));
@@ -1386,6 +1707,8 @@ struct Waiting {
     attacks: Vec<shared_fight::Aimed>,
     struck: Vec<Struck>,
     asks: Vec<Asked>,
+    room: Option<RoomShows>,
+    refused: Vec<(u8, u32)>,
 }
 
 /// A guest's side: the host's messages, by its own clock of his ticks, and
@@ -1413,6 +1736,11 @@ pub struct SharedEnemies {
     /// The hits on the enemies heard, to show once their actors stand, and
     /// the host's slot for this player.
     struck: Vec<Struck>,
+    /// What their scripts do to the room, as last heard.
+    room: Option<RoomShows>,
+    /// What the asks of each of their scripts left on for this Sora, by the
+    /// running game's actor id, with its objentry id.
+    left_on: HashMap<u32, (u32, shared_commands::LeftOn)>,
     /// What the enemies left, to take this tick.
     rewards: Vec<Reward>,
     /// The room's signals heard, for its scripts once they stand.
@@ -1432,6 +1760,9 @@ pub struct SharedEnemies {
 
 /// Ticks an ask waits for the actor whose script made it.
 const ASK_WAIT: u64 = 30;
+/// Ticks without a message after which the room's push and tint, as last
+/// heard, end: he is not dragged on by a boss whose game is gone.
+const ROOM_QUIET: u32 = 30;
 
 impl SharedEnemies {
     /// The room's own enemies as they are left here, for the game that runs
@@ -1726,6 +2057,26 @@ fn show_struck(game: &mut Game, k: &Struck, actor: &GalleryActor, me: u8, known:
 
 /// A drawn enemy standing at `here` as this game's Sora's blows meet it.
 fn drawn_fight(f: &mut shared_fight::DrawnFight, s: &Shown, here: Vec3) {
+    let place = |at: [i16; 3]| here + Vec3::from_array(at.map(f32::from));
+    let mut was = std::mem::take(&mut f.made);
+    f.made.extend(s.made.iter().map(|m| {
+        shared_fight::DrawnMade {
+            id: m.id,
+            at: place(m.at),
+            yaw: m.yaw,
+            gate: gate_of(m.gate, m.immune),
+            spheres: m
+                .shapes
+                .iter()
+                .map(|&(c, r)| (place(c), f32::from(r)))
+                .collect(),
+            // (What struck it already does not strike it again.)
+            record: was.iter().position(|w| w.id == m.id).map_or_else(
+                || player::combat::HitRecord::new(false),
+                |n| was.swap_remove(n).record,
+            ),
+        }
+    }));
     let on = |bit: u8| s.fight & bit != 0;
     f.host = s.id;
     f.object = s.object;
@@ -1733,12 +2084,7 @@ fn drawn_fight(f: &mut shared_fight::DrawnFight, s: &Shown, here: Vec3) {
         | (u32::from(on(fight::ZAKO)) * class_flag::ZAKO);
     f.targetable = !s.body.is_empty();
     f.battle = [on(fight::BATTLE), on(fight::BATTLE_NEAR)];
-    f.gate = HitGate {
-        ignores: on(fight::IGNORES),
-        invulnerable: on(fight::INVULNERABLE),
-        weakness: std::array::from_fn(|n| if s.immune >> n & 1 != 0 { 0 } else { 100 }),
-        no_damage_effect: on(fight::NO_EFFECT),
-    };
+    f.gate = gate_of(s.fight, s.immune);
     f.shapes.clear();
     f.shapes
         .extend(s.body.iter().enumerate().map(|(ordinal, b)| WorldShape {
@@ -1791,10 +2137,27 @@ fn let_go(shared: &mut SharedEnemies, game: &mut Game, gallery: &mut EnemyGaller
             "removed":removed,"quiet":quiet}),
         );
     }
-    shared.cues.stop(game);
+    end_shown(shared, game, None);
     shared.leave_place();
     *shared = SharedEnemies::default();
     shared_fight::forget();
+}
+
+/// What the enemies shown made of this game's room and Sora ends with them:
+/// all of them, or the one with that id.
+fn end_shown(shared: &mut SharedEnemies, game: &mut Game, one: Option<u32>) {
+    let left: Vec<_> = match one {
+        Some(id) => shared.left_on.remove(&id).into_iter().collect(),
+        None => {
+            shared.cues.stop(game);
+            shared.room = None;
+            show_room(game, &RoomShows::default());
+            shared.left_on.drain().map(|(_, l)| l).collect()
+        }
+    };
+    for (object, left) in left {
+        super::boss::release(game, NO_ACTOR, object, left);
+    }
 }
 
 /// A message, or some parts of one, his game sent on its tick `sent`. What
@@ -1814,7 +2177,7 @@ fn hear(
         if shared.run.is_some() {
             let removed = clear(gallery, false);
             shared_fight::forget();
-            shared.cues.stop(game);
+            end_shown(shared, game, None);
             game.event(serde_json::json!({"event":"shared_enemies_owner",
                 "tick":tick,"removed":removed}));
         }
@@ -1835,6 +2198,7 @@ fn hear(
         // What this game's own enemies left, took and asked is over.
         shared_rewards::forget();
         lock(&STRUCK).clear();
+        lock(&REFUSED).clear();
         lock(&SIGNALS).clear();
         shared_commands::forget();
         game.event(serde_json::json!({"event":"shared_enemies_follow",
@@ -1876,6 +2240,9 @@ fn hear(
     w.attacks.extend(m.attacks);
     let struck = m.struck.into_iter().filter(|k| first(HITS, k.serial));
     w.struck.extend(struck);
+    w.room = m.room.or(w.room);
+    let mine = m.refused.into_iter().filter(|(slot, _)| *slot == me);
+    w.refused.extend(mine);
     let asks = m
         .asks
         .into_iter()
@@ -1935,7 +2302,7 @@ pub fn follow(
         shared_fight::forget();
         shared.waiting.clear();
         shared.signals.clear();
-        shared.cues.stop(&mut game);
+        end_shown(&mut shared, &mut game, None);
         if gallery.actors.iter().any(is_drawn) {
             clear(&mut gallery, false);
         }
@@ -1957,7 +2324,10 @@ pub fn follow(
         return;
     }
     shared.leave(play);
+    let mut refused = Vec::new();
     for (late, mut w) in shared.due(play) {
+        refused.extend(w.refused.into_iter().map(|(_, blow)| blow));
+        shared.room = w.room.or(shared.room.take());
         if late > ATTACK_LATE {
             w.attacks.clear();
         }
@@ -1974,7 +2344,21 @@ pub fn follow(
         });
         shared.asks.extend(asks.map(|a| (tick, a)));
     }
-    // Drawn enemies the host no longer has leave.
+    let room = RoomShows::now(shared.room.as_ref(), shared.quiet);
+    show_room(&mut game, &room);
+    // Drawn enemies the host no longer has leave, and with them what their
+    // scripts left on for this Sora. (His own can still be asked of him by one
+    // whose actor is not made yet.)
+    let left: Vec<u32> = shared
+        .left_on
+        .keys()
+        .copied()
+        .filter(|id| !shared.drawn.contains_key(id))
+        .filter(|id| shared.asks.iter().all(|(_, a)| a.actor != *id))
+        .collect();
+    for id in left {
+        end_shown(&mut shared, &mut game, Some(id));
+    }
     let gone: Vec<u64> = gallery
         .actors
         .iter()
@@ -2002,6 +2386,7 @@ pub fn follow(
         .iter()
         .filter(|k| k.by == Some(shared.me) && k.blow != 0)
         .map(|k| k.blow)
+        .chain(refused)
         .collect();
     let mut known = Vec::new();
     let (me, scale) = (shared.me, shared.scale);
@@ -2229,6 +2614,9 @@ pub fn follow(
             "object":a.object,"late":late,"done":!asks.is_empty(),
             "ask":format!("{:?}", a.ask)}),
         );
+        let left = shared.left_on.entry(a.actor).or_default();
+        left.0 = a.object;
+        asks.iter().for_each(|ask| left.1.note(ask));
         for ask in asks {
             let mut requested = [0.; 3];
             super::boss::answer(&mut game, id, a.object, ask, &mut requested);
@@ -2458,7 +2846,31 @@ mod tests {
             taking: None,
             reactions: None,
             parts: [shared_left::WHOLE; shared_left::PARTS],
+            made: vec![],
         }
+    }
+
+    fn carrier(id: u32) -> Made {
+        Made {
+            id,
+            at: [40, 100, -30],
+            yaw: 0.5,
+            gate: fight::NO_EFFECT,
+            immune: 0b100,
+            shapes: vec![([40, 110, -30], 35), ([0, 90, 0], 20)],
+        }
+    }
+
+    fn pull(x: f32) -> Option<enemy::world::Vacuum> {
+        Some(enemy::world::Vacuum {
+            position: [x, 0., -40., 1.],
+            flags: 0,
+            effective_range: 900.,
+            at_18: [6., 1., 8.],
+            at_24: 0.5,
+            at_28: 100.,
+            at_2c: 0.01,
+        })
     }
 
     /// Its first part is broken and its last at half.
@@ -2506,6 +2918,8 @@ mod tests {
             roster: None,
             cues: vec![],
             mission: None,
+            room: None,
+            refused: vec![],
         }
     }
 
@@ -2533,6 +2947,7 @@ mod tests {
             taking: Some(taking()),
             reactions: Some(reactions.clone()),
             parts: worn(),
+            made: vec![carrier(900), carrier(901)],
             ..one(6)
         };
         let ask = |serial: u32| Asked {
@@ -2566,6 +2981,13 @@ mod tests {
             key: 7,
             end: Some((9, enemy::world::MissionCall::DeadBoss(-1))),
         });
+        m.room = Some(RoomShows {
+            belt: [0., 0., 3.],
+            uv_speed: 1.5,
+            tint: [10, 0x80, 0xff],
+            vacuums: vec![pull(200.)],
+        });
+        m.refused = vec![(1, 812), (3, 9)];
         m.scale = (2, 7);
         m.asks = vec![ask(21), ask(22)];
         m.roster = Some(vec![5, 6, 30]);
@@ -2602,6 +3024,23 @@ mod tests {
             decode(&encode(&message(vec![], vec![], vec![nowhere]))),
             None
         );
+        let wrong = |m: Message| assert_eq!(decode(&encode(&m)), None);
+        wrong(Message {
+            room: Some(RoomShows {
+                belt: [f32::NAN, 0., 0.],
+                ..Default::default()
+            }),
+            ..message(vec![], vec![], vec![])
+        });
+        let solid = Made {
+            gate: fight::ENEMY,
+            ..carrier(1)
+        };
+        let of = Shown {
+            made: vec![solid],
+            ..one(1)
+        };
+        wrong(message(vec![of], vec![], vec![]));
         let unlockable = Shown {
             locks: 0,
             lock: [Lock::default(); MAX_LOCKS],
@@ -2625,6 +3064,11 @@ mod tests {
                     body: vec![one(id).body[0]; MAX_BODY],
                     taking: Some(taking()),
                     parts: if id == 0 { worn() } else { one(id).parts },
+                    made: if id == 0 {
+                        vec![carrier(9); 20]
+                    } else {
+                        vec![]
+                    },
                     ..one(id)
                 })
                 .collect(),
@@ -2638,6 +3082,13 @@ mod tests {
         full.signals = (0..MAX_SIGNALS as u32).map(signal).collect();
         full.asks = (0..64).map(ask).collect();
         full.roster = Some((0..64).collect());
+        full.room = Some(RoomShows {
+            belt: [1.; 3],
+            uv_speed: 2.,
+            tint: [1; 3],
+            vacuums: vec![pull(1.); MAX_PULLS],
+        });
+        full.refused = vec![(1, 2); MAX_REFUSED];
         let b = encode(&full);
         assert!(b.len() <= players::ENEMY_BYTES);
         let back = decode(&b).unwrap();
@@ -2648,6 +3099,7 @@ mod tests {
                 body: sent.body[..each].to_vec(),
                 push: s.push.clone(),
                 taking: s.taking,
+                made: s.made.clone(),
                 ..sent.clone()
             };
             assert_eq!(*s, kept);
@@ -2660,6 +3112,57 @@ mod tests {
         assert_eq!(back.struck, full.struck);
         assert_eq!(back.rewards, full.rewards);
         assert_eq!(back.roster, full.roster);
+        assert_eq!((back.room, back.refused), (full.room, full.refused));
+    }
+
+    /// The room's push and tint: as he hears of them, pulled from where he
+    /// stands, over when they are said to be or nothing is heard any more.
+    #[test]
+    fn a_room_s_push_is_the_guest_s_own_and_ends() {
+        let idle = item(item::ROOM, |w| RoomShows::default().put(w));
+        assert_eq!(idle.len(), 2, "next to nothing in a room without one");
+        let sent = RoomShows {
+            vacuums: vec![None, pull(300.)],
+            ..Default::default()
+        };
+        let mut m = message(vec![], vec![], vec![]);
+        m.room = Some(sent.clone());
+        let heard = decode(&encode(&m)).and_then(|m| m.room).expect("read");
+        let pull = |room: &RoomShows, at| enemy::world::vacuum_pull(&room.vacuums, at, 0, 100., 1.);
+        let (left, right) = ([0., 50., -40.], [600., 50., -40.]);
+        assert_eq!(pull(&heard, left), pull(&sent, left));
+        assert!(pull(&heard, left)[0] > 0. && pull(&heard, right)[0] < 0.);
+        assert_eq!(RoomShows::now(Some(&heard), ROOM_QUIET), heard);
+        assert_eq!(
+            RoomShows::now(Some(&heard), ROOM_QUIET + 1),
+            RoomShows::default()
+        );
+        assert_eq!(RoomShows::now(None, 0), RoomShows::default());
+    }
+
+    /// An object an enemy's script made keeps what struck it as it flies on,
+    /// and is gone with its game's word of it.
+    #[test]
+    fn a_drawn_enemy_s_made_objects_keep_their_records() {
+        let with = |made: Vec<Made>| Shown { made, ..one(1) };
+        let moved = Made {
+            at: [60, 100, -30],
+            shapes: vec![([60, 110, -30], 35)],
+            ..carrier(900)
+        };
+        let mut f = shared_fight::DrawnFight::default();
+        drawn_fight(&mut f, &with(vec![carrier(900), carrier(901)]), Vec3::X);
+        assert_eq!(f.made[0].at, Vec3::new(41., 100., -30.));
+        assert_eq!(f.made[0].spheres[1], (Vec3::new(1., 90., 0.), 20.));
+        assert!(f.made[0].gate.no_damage_effect && !f.made[0].gate.ignores);
+        assert!(f.made[0].gate.zero(2) && !f.made[0].gate.zero(1));
+        f.made[0].record.hit(5, 0, false, |_| (0, 10));
+        assert!(f.made[0].record.has(5));
+        drawn_fight(&mut f, &with(vec![carrier(902), moved]), Vec3::X);
+        assert!(f.made[1].record.has(5) && !f.made[0].record.has(5));
+        assert_eq!(f.made[1].spheres[0].0, Vec3::new(61., 110., -30.));
+        drawn_fight(&mut f, &with(vec![]), Vec3::X);
+        assert!(f.made.is_empty());
     }
 
     fn signal(serial: u32) -> Signal {
