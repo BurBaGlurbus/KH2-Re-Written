@@ -2127,11 +2127,20 @@ impl Spawner {
                 .collect(),
             parts: objects
                 .iter()
-                .filter(|o| o.object_type == 3)
+                .filter(|o| o.object_type == 3 || moving_prop(o))
                 .map(|o| (o.object_id, o.clone()))
                 .collect(),
         }
     }
+}
+
+/// A prop with motions of its own (type 8 and its kin), which its script
+/// starts and waits on like a fighter's. Where props of its type take part it
+/// leaves its maker's world as a made fighter does: it is drawn, its motions'
+/// attacks strike and its reaction command is offered (the crates Pete
+/// throws, F_WI400).
+fn moving_prop(o: &objentry::ObjectEntry) -> bool {
+    matches!(o.object_type, 8 | 10 | 13 | 23) && !o.animation_name.is_empty()
 }
 
 impl Spawner {
@@ -2165,7 +2174,16 @@ impl enemy::world::Spawner for Spawner {
             super::enemy_battle::load_made_kind(&self.source, object);
         }
         if let Some(object) = self.parts.get(&entry) {
-            super::enemy_battle::load_made_part(&self.source, object);
+            let model = String::from_utf8_lossy(&object.model_name);
+            if moving_prop(object)
+                && payload.is_some()
+                && (super::enemy_battle::fight_objects()
+                    || super::enemy_battle::field_gimmick(&model))
+            {
+                super::enemy_battle::load_made_kind(&self.source, object);
+            } else {
+                super::enemy_battle::load_made_part(&self.source, object);
+            }
         }
         let mut sys = enemy::sysobj::Sysobj::bare();
         sys.appear_way = 2;
