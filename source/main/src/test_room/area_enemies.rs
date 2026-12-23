@@ -226,6 +226,21 @@ fn fight_foe(
         .map(|(_, f)| super::story_fights::Foe { crowd, ..f })
 }
 
+/// It left the room without dying.
+fn left_alive(a: &enemy_gallery::GalleryActor) -> bool {
+    (a.battle.as_ref()).is_some_and(|b| b.brain.gone() && !b.brain.died())
+}
+
+/// Whether a spawn record's enemy that left alive is made again by its group
+/// (spawn type 2). FUN_1403ffd90: such a one stays in its unit's count and
+/// joins it no second time; any other that leaves alive is counted down as
+/// a dead one is.
+fn made_again(objects: &[::area::SpawnObject], serial: u16) -> bool {
+    (objects.iter())
+        .flat_map(|o| o.point.entities.iter())
+        .any(|e| e.serial == serial && e.spawn_type == 2)
+}
+
 fn units_tick(
     state: &mut AreaEnemies,
     gallery: &enemy_gallery::EnemyGallery,
@@ -237,8 +252,13 @@ fn units_tick(
         let actor = gallery.actors.iter().find(|a| a.spawn_serial == serial);
         match actor {
             Some(a) => {
+                let left = left_alive(a);
+                if left && made_again(objects, serial) {
+                    state.unit_seen.remove(&serial);
+                    continue;
+                }
                 state.unit_seen.insert(serial);
-                if a.battle.as_ref().is_some_and(|b| !b.brain.alive()) {
+                if left || a.battle.as_ref().is_some_and(|b| !b.brain.alive()) {
                     down.push(serial);
                 }
             }
@@ -280,6 +300,18 @@ fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
     }
     made_one(state, s.point);
     state.unit_of.insert(s.entity.serial, s.point);
+}
+
+/// An enemy its group makes: the room's load counted it already, and its
+/// maker (FUN_1403fe6f0) adds nothing, so one made again after its death
+/// (a wave that starts over) counts down once more but not up.
+fn rejoin_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
+    if state.made.get(s.point).is_none_or(|&n| n == 0) {
+        return join_unit(state, source, s);
+    }
+    if counted(source, s.entity.object) && s.entity.serial != 0 {
+        state.unit_of.entry(s.entity.serial).or_insert(s.point);
+    }
 }
 
 /// A unit counts one more made enemy: +0x28 rises and +0x24 takes it.
@@ -1462,7 +1494,7 @@ pub fn tick(
             let at = free_point(&mut state, &env, flying, g.place, Vec3::new(x, -y, -z));
             let world = area.current.world;
             if let Some(p) = place(&mut gallery, &g.spawn, Some(at), game.sephiroth, world) {
-                join_unit(&mut state, &area.source, &g.spawn);
+                rejoin_unit(&mut state, &area.source, &g.spawn);
                 placed.push(p);
             } else {
                 // Not made (the list is full): off the made list again, so a
@@ -1691,6 +1723,9 @@ pub fn tick(
         let objects = &mut area.current.state.objects;
         if !died || !stays_down(objects, serial) {
             state.listed.remove(serial);
+        }
+        if !died && made_again(objects, serial) {
+            state.unit_seen.remove(&serial);
         }
         if let Some(o) =
             (objects.iter_mut()).find(|o| o.point.entities.iter().any(|e| e.serial == serial))
