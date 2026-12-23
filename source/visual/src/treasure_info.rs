@@ -54,9 +54,14 @@ impl Slot {
     }
 }
 
+/// A picture being read on its own thread.
+pub type PictureRead = std::thread::JoinHandle<Option<Texture>>;
+
 /// A chest's window, waiting or playing.
 struct BoxSlot {
     text: Vec<u8>,
+    /// Taken when the window starts.
+    reading: Option<PictureRead>,
     picture: Option<Texture>,
     ipic: Option<Sequence>,
     /// Starts when `delay` runs out.
@@ -94,13 +99,19 @@ impl TreasureInfo {
     }
 
     /// `FUN_140159550`.
-    pub fn push_box(&mut self, text: Vec<u8>, picture: Option<Texture>, ipic: Option<Sequence>) {
+    pub fn push_box(
+        &mut self,
+        text: Vec<u8>,
+        reading: Option<PictureRead>,
+        ipic: Option<Sequence>,
+    ) {
         if self.boxes.len() < BOX_WAITING {
             // A window that waits behind another starts straight after it.
             let delay = if self.boxes.is_empty() { BOX_DELAY } else { 0. };
             self.boxes.push_back(BoxSlot {
                 text,
-                picture,
+                reading,
+                picture: None,
                 ipic,
                 delay,
                 player: None,
@@ -199,6 +210,7 @@ impl TreasureInfo {
         }
         let Some(player) = b.player.as_mut() else {
             b.player = Some(Player::new(seq, BOX_GROUP));
+            b.picture = b.reading.take().and_then(|r| r.join().ok()).flatten();
             if let Some(ipic) = b
                 .ipic
                 .as_ref()

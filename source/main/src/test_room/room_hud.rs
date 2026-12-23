@@ -414,11 +414,14 @@ pub fn hud_tick(
         let Some(r) = c.source.items.table.iter().find(|r| r.id == id) else {
             continue;
         };
-        let picture = c.picture_source.as_ref().and_then(|s| {
+        // (Read while the window waits its 60 ticks.)
+        let picture = c.picture_source.clone().map(|s| {
             let path = format!("itempic/item-{:03}.imd", r.picture);
-            visual::menu_screen::load_imgd(s, PICTURE_INDEX, &path)
-                .ok()
-                .flatten()
+            std::thread::spawn(move || {
+                visual::menu_screen::load_imgd(&s, PICTURE_INDEX, &path)
+                    .ok()
+                    .flatten()
+            })
         });
         let ipic = c.source.picture_sequence.clone();
         hud.treasure.push_box(r.name.clone(), picture, ipic);
