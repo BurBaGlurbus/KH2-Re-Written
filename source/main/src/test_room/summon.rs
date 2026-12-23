@@ -2087,7 +2087,9 @@ pub struct Spawner {
     shapes: std::collections::HashMap<u32, Vec<([f32; 3], f32)>>,
     /// The ordinary enemies among the entries, and the friends (type 19:
     /// Tinker Bell, whom Peter Pan's `appear` makes): those made get their
-    /// motions.
+    /// motions. So do the bosses (type 12) that have a program of their own:
+    /// the Hydra's necks (B_HE110), each cut by itself. One without (the
+    /// Twilight Thorn's B_EX200) is a body its maker moves.
     fighters: std::collections::HashMap<u32, objentry::ObjectEntry>,
     /// The boss parts (type 3): those made play their own motions in their
     /// maker's world (Groundshaker's B_LK130).
@@ -2120,7 +2122,7 @@ impl Spawner {
             shapes: Default::default(),
             fighters: objects
                 .iter()
-                .filter(|o| matches!(o.object_type, 4 | 19 | 21))
+                .filter(|o| matches!(o.object_type, 4 | 12 | 19 | 21))
                 .map(|o| (o.object_id, o.clone()))
                 .collect(),
             parts: objects
@@ -2157,7 +2159,9 @@ impl enemy::world::Spawner for Spawner {
                 super::enemy_script::script_payload(&self.source, model).ok()
             })
             .clone();
-        if let Some(object) = self.fighters.get(&entry) {
+        if let Some(object) = self.fighters.get(&entry)
+            && (object.object_type != 12 || payload.is_some())
+        {
             super::enemy_battle::load_made_kind(&self.source, object);
         }
         if let Some(object) = self.parts.get(&entry) {
