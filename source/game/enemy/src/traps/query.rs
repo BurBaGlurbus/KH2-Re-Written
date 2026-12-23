@@ -590,10 +590,10 @@ fn is_action_air(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
     Ok(())
 }
 
-/// 1:254 FUN_14042c400: something rides the object (+0x9d8).
+/// 1:254 FUN_14042c400: the object stands on another object's mesh (+0x9d8).
 fn is_ride(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
-    let riding = ctx.object(id)?.sys.rider != 0;
+    let riding = ctx.object(id)?.sys.riding.is_some();
     flag(args, riding);
     Ok(())
 }

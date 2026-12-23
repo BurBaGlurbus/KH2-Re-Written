@@ -2850,6 +2850,7 @@ impl Ctx<'_> {
                 }
                 // His last step (+0xa38), for `obj_get_moved` (1:62) on him.
                 proxy.sys.moved = self.env.player_velocity();
+                proxy.sys.riding = self.env.player_riding();
                 if self.world.player_faced.is_none() {
                     proxy.sys.yaw = self.env.player_yaw();
                 }

@@ -763,6 +763,9 @@ pub struct Player {
     pub queued: Vec<(u16, f32)>,
     /// A scripted motion started in the air keeps the airborne physics.
     scripted_air: bool,
+    /// A script started JUMP (motion 3) on him, with this blend: the jump it
+    /// asks for with it goes off at JUMP's take-off ([`Self::script_jump`]).
+    script_leap: Option<f32>,
     /// A script put him back on the ground mode this tick (`obj_idle`): the
     /// captured motion that follows plays there, wherever he was caught.
     pub on_ground_mode: bool,
@@ -987,6 +990,7 @@ impl Player {
             shoot: false,
             queued: Vec::new(),
             scripted_air: false,
+            script_leap: None,
             on_ground_mode: false,
             hang: None,
             push: [0.; 3],

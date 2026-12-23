@@ -337,6 +337,7 @@ impl Player {
             self.was_floating = false;
         }
         self.on_ground_mode = false;
+        self.script_leap = None;
         let carried = std::mem::take(&mut self.carried);
         let held = self.ride_held || carried;
         // A script's motion on the ground mode under a no-gravity range.

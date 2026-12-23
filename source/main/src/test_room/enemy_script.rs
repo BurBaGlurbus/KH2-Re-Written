@@ -258,6 +258,8 @@ pub struct HostFacts {
     pub area_cost_rest: f32,
     /// Sora is off the ground (`obj_is_air` on him).
     pub player_air: bool,
+    /// The object mesh he stands on (`obj_is_ride` on him).
+    pub player_riding: Option<enemy::env::Riding>,
     /// Sora's form or summon time (sheet +0x1b4).
     pub drive_time: f32,
     /// Peter Pan is out with Tinker Bell (FUN_1403de320).
@@ -591,6 +593,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_air(&self) -> bool {
         self.facts.player_air
+    }
+    fn player_riding(&self) -> Option<enemy::env::Riding> {
+        self.facts.player_riding
     }
     fn player_form(&self) -> i32 {
         self.facts.player_form

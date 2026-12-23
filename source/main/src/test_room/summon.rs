@@ -975,6 +975,7 @@ pub fn tick(
             flight_spec: a.flight_spec,
             enemy_radius: super::party_limit::room_enemy_radius(game).unwrap_or(0.),
             player_air: game.sora.player.in_air(),
+            player_riding: None,
             player_star: false,
             lock_range: None,
             player_centre: super::SORA_OBJ[2],

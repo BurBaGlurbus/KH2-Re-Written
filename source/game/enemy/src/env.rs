@@ -198,6 +198,10 @@ pub trait Env {
     fn line_blocked(&self, from: Vec3, to: Vec3) -> bool {
         self.line_hit(from, to).is_some()
     }
+    /// The object mesh Sora stands on (obj+0x9d8, `obj_is_ride` on him).
+    fn player_riding(&self) -> Option<Riding> {
+        None
+    }
     /// Whether Sora is off the ground (`obj_is_air` on him).
     fn player_air(&self) -> bool {
         false

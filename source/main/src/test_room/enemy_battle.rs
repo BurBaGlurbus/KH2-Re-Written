@@ -2267,6 +2267,11 @@ pub fn tick(
                 a.facts.stick = toward;
             }
             a.facts.player_air = game.sora.player.in_air();
+            a.facts.player_riding = match &game.world {
+                RoomWorld::Map(map) => map.riding(),
+                RoomWorld::Triangles(_) => None,
+            }
+            .map(|(owner, mesh)| enemy::env::Riding { owner, mesh });
             a.facts.player_centre = super::SORA_OBJ[2];
             a.facts.player_zone = game.world_signals.sora_zone;
             a.facts.player_holds = Some(game.sora.player.holds_attached(&game.clips));

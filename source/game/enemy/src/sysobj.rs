@@ -637,8 +637,6 @@ pub struct Sysobj {
     /// +0xd24..+0xd33: the knock-back request (`obj_hitback` writes the
     /// direction and strength, `obj_clear_hitback` zeroes it).
     pub hitback: [f32; 4],
-    /// +0x9d8: the object that rides this one (0 = none).
-    pub rider: u32,
     /// The objentry's type byte (+4), which FUN_1403b5dc0 reads for any
     /// object but the leader.
     pub objentry_type: u8,
@@ -1051,7 +1049,6 @@ impl Sysobj {
             medal: 0,
             presents: 0,
             hitback: [0.; 4],
-            rider: 0,
             objentry_type: 0,
             pirate_entry: false,
             shade_state: 0,
