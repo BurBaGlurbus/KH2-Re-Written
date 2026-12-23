@@ -438,7 +438,8 @@ impl Run {
             self.round = None;
             return None;
         }
-        next.map(|c| c - sora)
+        // (Far enough for `story_drive::chase`, which stops within reach.)
+        next.map(|c| (c - sora).with_y(0.).normalize_or_zero() * 1000.)
     }
 }
 

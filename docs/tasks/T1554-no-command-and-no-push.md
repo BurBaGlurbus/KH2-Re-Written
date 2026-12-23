@@ -36,7 +36,7 @@ a command and by the pushes between an enemy and Sora, another enemy or a party 
 | Check | Result |
 | --- | --- |
 | Steps 353 and 356 played again (`runs/finA`) | PASS: both won on the first try; no command offered on an object whose script had taken its commands away (two tries of `runs/list7` had offered Finish so) |
-| Pete in step 392 while the scene changes | PASS: moved by 189 pushes before (`runs/peteB`), by none in both changes after (`runs/boatG`); the fight itself was not finished |
+| Pete in step 392 while the scene changes | PASS: moved by 189 pushes before (`runs/peteB`), by none in both changes after (`runs/boatG`); the fight was won later (`runs/platB`) |
 | `rustfmt --check` and `cargo clippy` on the touched files | PASS (one older unformatted line of `world.rs` left alone) |
 | Full test suite | NOT RUN (owner's rule) |
 

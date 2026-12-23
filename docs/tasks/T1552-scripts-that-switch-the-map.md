@@ -43,7 +43,7 @@ The switch happens in the room's next step, one tick after the script's.
 
 ## Verdict
 
-PASS for the change. The fight is not won yet. Not compared by hand beside the original.
+PASS for the change, and the fight is won (`runs/platB`, first try, 11742 ticks). Not compared by hand beside the original.
 
 ## Next task
 

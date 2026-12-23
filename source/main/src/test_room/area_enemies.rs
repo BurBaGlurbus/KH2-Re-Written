@@ -154,7 +154,10 @@ fn fight_foe(
             let given_up = super::story_fights::given_up(a.id, game.tick);
             // (One thrown high up comes down by itself: another first.)
             let high = at.y - sora.y > 450.;
-            let rank = if near < 400. && !given_up && !high {
+            // (Nor one its script lets nothing hit, while another stands:
+            // the steamboat that sucks Sora in, in Pete's last fight.)
+            let out = !b.brain.strikable();
+            let rank = if near < 400. && !given_up && !high && !out {
                 near
             } else {
                 let far = (at - sora).length();
@@ -162,6 +165,7 @@ fn fight_foe(
                     + far
                     + if b.brain.targetable() { 0. } else { 1e6 }
                     + if given_up { 1e5 } else { 0. }
+                    + if out { 1e6 } else { 0. }
                     + if high { 5000. } else { 0. }
             };
             let act = b.brain.description().to_lowercase();

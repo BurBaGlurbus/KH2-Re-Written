@@ -38,7 +38,7 @@ The latest result of each fight. "Time" is in game ticks, 60 to a second; HP is 
 most he has.
 
 <!-- results -->
-50 of 220 tried: 48 won, 2 lost, 0 not finished.
+56 of 220 tried: 54 won, 2 lost, 0 not finished.
 
 | Step | World | Mission | Latest result | Time | HP |
 | --- | --- | --- | --- | --- | --- |
@@ -87,9 +87,15 @@ most he has.
 | 324 | Land of Dragons | MU08_MS107 | won | 7285 | 27/40 |
 | 327 | Land of Dragons | MU09_MS108 | won | 5303 | 33/45 |
 | 342 | Hollow Bastion |  | won | 1240 | 45/45 |
-| 353 | Disney Castle | DC02_MS100 | won | 2780 | 45/45 |
-| 356 | Disney Castle | DC00_MS101 | won | 9614 | 45/45 |
+| 353 | Disney Castle | DC02_MS100 | won | 3872 | 45/45 |
+| 356 | Disney Castle | DC00_MS101 | won | 4604 | 33/45 |
 | 367 | Timeless River | WI01_MS101 | won | 2312 | 45/45 |
+| 371 | Timeless River | WI04_MS102C | won | 3754 | 15/45 |
+| 376 | Timeless River | WI05_MS102D | won | 3420 | 24/45 |
+| 380 | Timeless River | WI06_MS102B | won | 5055 | 39/45 |
+| 384 | Timeless River | WI07_MS102A | won | 2723 | 45/45 |
+| 389 | Timeless River | WI02_MS103 | won | 7967 | 45/45 |
+| 392 | Timeless River | WI03_MS104 | won | 11742 | 50/50 |
 | 414 | Port Royal | CA02_MS103 | won | 2212 | 50/50 |
 | 471 | Agrabah |  | won | 1581 | 43/50 |
 <!-- /results -->
@@ -106,8 +112,14 @@ most he has.
 | 389 | A crate Sora parried did not come loose to be sent back at Pete | T1547 |
 | 389 | The boat's crane never swung out | T1548 |
 | 389 | Quick presses on the crane cut Sora's own swings short | T1550 |
-| 389 | The boat keeps its heading when its motion turns it, so the crane swings to the wrong place | open (T1549, T1551) |
+| 389 | The boat kept its heading when its motion turned it, so the crane swung to the wrong place | T1549, T1551 |
+| 389 | Pete was hit again while his script says he can't be, and the crane never let Sora go | T1553 |
+| 353, 356 | A beaten enemy went on offering Finish after its script had taken its commands away | T1554 |
+| 376 | The platform the fight is on fell to the room's floor instead of hanging on its cables | T1556 |
+| 376 | Sora was not tossed into the air with the enemies after a cable is cut | T1555 |
+| 376 | An enemy thrown off the platform and made again counted twice, so beating everybody ended nothing | T1557 |
 | 392 | Hit in mid-throw, Pete stood in his shell for good | T1545 |
+| 392 | The scenes never switched the room, and Sora and Pete fell out of the fourth, whose floor was missing | T1552 |
 
 Not faults: the lock-on stays on the possessed chandelier of step 240 when it is out of reach (the
 original keeps it while any target shape of it is live); Hades cannot be hurt in step 254, where
@@ -134,9 +146,6 @@ the test player, which left its MP unused.
 
 The morale of step 307 falls from 100 to nothing in a minute and the mission is cleared by the
 defeats: the test player first lost to the tents in its way, then won in 3743 ticks.
-
-Suspected, not traced: in one try of step 392 Sora and Pete ran over the edge of the lift that falls
-in the fourth scene, and fell out of the room.
 
 Suspected, not shown: Shan Yu (step 327) stood in `mode_revenge_boss` from tick 1994 on, at his
 least HP and unhurt by every blow, in one try; the next try was won. With `KH2RW_AREA_DEBUG` on, the

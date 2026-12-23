@@ -5,7 +5,7 @@
 - Owner: story-fights thread
 - Prerequisites: T1547, T1548
 - Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built, and seen in the fight that shows it; the fight itself is not won yet
+- State: built; the fight that shows it is won
 - Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boatB` (before), `runs/boatC` (after), step 389; routines in `dec8`; the command table; motions 253 to 256 of F_WI390
 
 ## What was wrong
@@ -35,7 +35,7 @@ A row picked from an enemy's records or deck goes through `rc::usable`, as a rea
 | --- | --- |
 | Before (`boatB`) | every press is taken, a new swing every 10 ticks |
 | After (`boatC`) | PASS: the swings follow each other after 36 and 30 ticks and the third plays out |
-| Step 389 won | FAIL: he hangs too far from the boat's weak spot (T1551, open) |
+| Step 389 won | PASS with T1549, T1551 and T1553 (`runs/boatF`, first try, 45 of 45 HP) |
 | `rustfmt --check` and `cargo clippy` on the touched files | PASS (no warning in the changed code) |
 | Full test suite | NOT RUN (owner's rule) |
 
