@@ -1909,7 +1909,12 @@ impl ScriptBrain {
             sys.hp = stats.max_hp;
             sys.stats = stats;
         }
+        // Arguments 1 and 2 come from a placement's record (FUN_1403b3080),
+        // and a made object has none: those its maker's script gave it stay
+        // (Demyx's `obj_set_unit_arg` on the forms of his mission).
+        let given = object.sys.spawn_args;
         self.entry_fields(&mut object.sys);
+        object.sys.spawn_args = given;
         self.object = object;
     }
 
