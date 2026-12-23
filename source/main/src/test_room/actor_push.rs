@@ -30,6 +30,15 @@ pub fn shapes(entries: &[object_collision::Entry], at: [f32; 3], yaw: f32) -> Ve
         .collect()
 }
 
+/// How far along the ground the placed shapes can reach from the actor's
+/// position, whichever way it faces.
+pub fn reach(entries: &[object_collision::Entry]) -> f32 {
+    entries.iter().fold(0., |far, e| {
+        let [x, _, z] = e.position.map(f32::from);
+        far.max(x.hypot(z) + f32::from(e.radius).abs())
+    })
+}
+
 /// Sora's side: his shown kit's shapes and objentry weight, ×100 heavy
 /// under range 44, immovable under range 31.
 pub fn sora(

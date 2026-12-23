@@ -1,5 +1,6 @@
 //! Trap implementations, one module per group. A group module exports
-//! `lookup(table, index) -> Option<TrapFn>`; [`lookup`] asks each in turn.
+//! `lookup(table, index) -> Option<TrapFn>`; [`lookup`] asks each in turn,
+//! once for every trap of the engine's tables, and keeps the answers.
 //! Add a trap by adding its arm to the owning group's `lookup` and writing the
 //! function in that module, citing the executable address it translates.
 
@@ -31,6 +32,31 @@ pub mod trinity;
 pub mod weapon;
 
 pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
+    static KNOWN: std::sync::OnceLock<Vec<Vec<Option<TrapFn>>>> = std::sync::OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let mut all: Vec<Vec<Option<TrapFn>>> = Vec::new();
+        for t in crate::trap_table::TRAPS {
+            let (table, index) = (usize::from(t.table), usize::from(t.index));
+            if all.len() <= table {
+                all.resize_with(table + 1, Vec::new);
+            }
+            if all[table].len() <= index {
+                all[table].resize(index + 1, None);
+            }
+            all[table][index] = ask(t.table, t.index);
+        }
+        all
+    });
+    match known
+        .get(usize::from(table))
+        .and_then(|t| t.get(usize::from(index)))
+    {
+        Some(Some(f)) => Some(*f),
+        _ => ask(table, index),
+    }
+}
+
+fn ask(table: u16, index: u16) -> Option<TrapFn> {
     math::lookup(table, index)
         .or_else(|| limit::lookup(table, index))
         .or_else(|| flare::lookup(table, index))

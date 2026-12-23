@@ -160,11 +160,14 @@ impl GalleryActor {
         }
     }
 
+    /// The pose this tick shows; with `measure`, how far a motion switch
+    /// moved it.
     pub fn battle_pose(
         &mut self,
         choice: usize,
         key: f32,
         forward_kinematics_only: bool,
+        measure: bool,
     ) -> Result<Option<f32>, String> {
         let battle = self.battle.as_ref().ok_or("battle absent")?;
         let motion = battle.motion.clone();
@@ -178,7 +181,7 @@ impl GalleryActor {
         let sampled = self.blended(&motion, key, (serial, weight), forward_kinematics_only)?;
         // How far the shown pose moved on a motion switch (the farthest
         // vertex), for the unattended logs.
-        let jump = if self.shown_serial == Some(serial) {
+        let jump = if !measure || self.shown_serial == Some(serial) {
             None
         } else if self.gpu {
             // Only on a switch: both poses' vertices, for the log.
@@ -220,7 +223,7 @@ impl GalleryActor {
     /// before while the motion's blend runs (its serial, and its share).
     fn blended(
         &mut self,
-        motion: &motion::SelectedMotion,
+        motion: &Arc<motion::SelectedMotion>,
         key: f32,
         (serial, weight): (u64, Option<f32>),
         forward_kinematics_only: bool,
@@ -230,7 +233,13 @@ impl GalleryActor {
             self.shown_chains = Snapshot::default();
             return sample(&self.kind, motion, key, false, true, true);
         }
-        let (sampled, joints, chains) = sample_joints(&self.kind, motion, key, !self.gpu)?;
+        // The battle's own tick has just evaluated this motion at this key.
+        let skeleton = self
+            .battle
+            .as_mut()
+            .and_then(|b| b.take_skeleton(motion, key));
+        let (sampled, joints, chains) =
+            sample_joints(&self.kind, motion, key, !self.gpu, skeleton)?;
         // FUN_1403c73c0: while the motion's blend runs, the pose the
         // switch left turns toward the new motion's start frame, joint
         // by joint (FUN_1401c3a30, as Sora's and the party's).
@@ -1525,19 +1534,23 @@ type Snapshot = (Vec<motion_eval::ChainTop>, Vec<(u16, u16)>);
 
 /// The evaluated pose at `frame` with its root motion taken out, its joints
 /// moved the same way, and its IK chains (none for a raw-matrix motion) and
-/// attachment list.
+/// attachment list. `skeleton` is that evaluation when it was made already.
 #[allow(clippy::type_complexity)]
 fn sample_joints(
     kind: &Kind,
     motion: &motion::SelectedMotion,
     frame: f32,
     vertices: bool,
+    skeleton: Option<super::enemy_combat::Skeleton>,
 ) -> Result<(Sampled, Vec<motion_eval::World>, Snapshot), String> {
-    let (matrices, evaluated) = kind
-        .model
-        .skinning
-        .evaluated_matrices(&motion.motion, frame)
-        .map_err(|e| e.to_string())?;
+    let (matrices, evaluated) = match skeleton {
+        Some(s) => s,
+        None => kind
+            .model
+            .skinning
+            .evaluated_matrices(&motion.motion, frame)
+            .map_err(|e| e.to_string())?,
+    };
     let root = evaluated.root_translation;
     let joints = evaluated
         .joints

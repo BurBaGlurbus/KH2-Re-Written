@@ -10,6 +10,26 @@ use std::collections::HashMap;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// A skeleton as `evaluated_matrices` gives it: the bones' matrices and the
+/// evaluation they are from.
+pub type Skeleton = (Vec<[[f32; 4]; 4]>, data::motion_eval::Evaluated);
+
+/// The attack table of these bytes: the one read last when they are the same.
+fn attack_table(bytes: &[u8]) -> Result<std::sync::Arc<battle_tables::AttackTable>> {
+    type Read = (Vec<u8>, std::sync::Arc<battle_tables::AttackTable>);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, table)) = last.as_ref()
+        && of == bytes
+    {
+        return Ok(table.clone());
+    }
+    let table =
+        std::sync::Arc::new(battle_tables::AttackTable::read(bytes).map_err(|e| e.to_string())?);
+    *last = Some((bytes.to_vec(), table.clone()));
+    Ok(table)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct EnemyBinding {
     pub enmp_id: u16,
@@ -164,7 +184,7 @@ pub struct EnemyCombat {
     pub attacks: HashMap<u8, Vec<HitShape>>,
     pub exp: (u16, u16),
     pub prize: Option<battle_tables::Prize>,
-    atkp: Vec<u8>,
+    atkp: std::sync::Arc<battle_tables::AttackTable>,
     /// The przt table, for the rows a script scatters.
     przt: std::sync::Arc<Vec<u8>>,
     /// The objentry type byte (+4): 3 is the boss class.
@@ -539,7 +559,7 @@ impl EnemyCombat {
                     .map_err(|e| e.to_string())?,
             )
         };
-        let atkp = payload(&battle, b"atkp")?.to_vec();
+        let atkp = attack_table(payload(&battle, b"atkp")?)?;
         let sheets = EnmpSheets {
             enmp: std::sync::Arc::new(payload(&battle, b"enmp")?.to_vec()),
             lvpm: std::sync::Arc::new(payload(&battle, b"lvpm")?.to_vec()),
@@ -596,8 +616,13 @@ impl EnemyCombat {
         battle_tables::prize(&self.przt, u16::try_from(id).ok()?).ok()
     }
 
-    pub fn attack_steps(&self, id: u16, sub: u8) -> Result<Vec<battle_tables::Attack>> {
-        battle_tables::attack_steps_sub(&self.atkp, id, sub).map_err(|e| e.to_string())
+    pub fn attack_steps(&self, id: u16, sub: u8) -> Result<&[battle_tables::Attack]> {
+        self.atkp.steps(id, sub).map_err(|e| e.to_string())
+    }
+
+    /// The attack table itself, to read rows from while the actor changes.
+    pub fn attack_table(&self) -> std::sync::Arc<battle_tables::AttackTable> {
+        self.atkp.clone()
     }
 
     pub fn windows(&self, motion: &SelectedMotion) -> Result<Vec<AttackWindow>> {
@@ -655,17 +680,32 @@ impl EnemyCombat {
         yaw: f32,
         apply_root: bool,
     ) -> Result<(ShapePose, ActorBones)> {
+        let (pose, bones, _) = self.sample_kept(kind, motion, frame, position, yaw, apply_root)?;
+        Ok((pose, bones))
+    }
+
+    /// `sample_shapes`, and the skeleton as evaluated for it.
+    pub fn sample_kept(
+        &self,
+        kind: &Kind,
+        motion: &SelectedMotion,
+        frame: f32,
+        position: Vec3,
+        yaw: f32,
+        apply_root: bool,
+    ) -> Result<(ShapePose, ActorBones, Skeleton)> {
         if !position.is_finite() || !yaw.is_finite() || !frame.is_finite() {
             return Err("combat pose inputs must be finite".into());
         }
         // The shapes follow the bones only: the skeleton is evaluated without
         // skinning the model's vertices, which nothing here reads.
-        let (matrices, evaluated) = kind
+        let skeleton = kind
             .model
             .skinning
             .evaluated_matrices(&motion.motion, frame)
             .map_err(|e| e.to_string())?;
-        if !kind.model.skinning.bones_match(&matrices) {
+        let (matrices, evaluated) = &skeleton;
+        if !kind.model.skinning.bones_match(matrices) {
             return Err("skin matrix count mismatch".into());
         }
         let matrices: Vec<_> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
@@ -681,6 +721,7 @@ impl EnemyCombat {
                 matrices: std::sync::Arc::new(matrices),
                 removed_root: root,
             },
+            skeleton,
         ))
     }
 

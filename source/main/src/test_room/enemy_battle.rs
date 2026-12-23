@@ -949,6 +949,9 @@ pub struct BattleActor {
     script_fx: Option<ScriptFx>,
     /// The bones of this tick's pose, for effects bound to them.
     pub bones: super::enemy_combat::ActorBones,
+    /// The skeleton this tick's pose came from, with its motion and source
+    /// key, until the shown pose takes it (`take_skeleton`).
+    skeleton: Option<(Arc<SelectedMotion>, f32, super::enemy_combat::Skeleton)>,
     /// It has had its first update.
     started: bool,
     /// The ENMP row its assets were read with, until its OBJ_INIT has said.
@@ -1733,12 +1736,25 @@ impl BattleActor {
             error: None,
             script_fx,
             bones,
+            skeleton: None,
             started: false,
             sheet_row,
             rules: SpawnRules::default(),
             reached: None,
         })
     }
+    /// The skeleton of `motion` at `key` when this tick evaluated just that.
+    pub fn take_skeleton(
+        &mut self,
+        motion: &Arc<SelectedMotion>,
+        key: f32,
+    ) -> Option<super::enemy_combat::Skeleton> {
+        self.skeleton
+            .take()
+            .filter(|(m, k, _)| Arc::ptr_eq(m, motion) && k.to_bits() == key.to_bits())
+            .map(|(_, _, s)| s)
+    }
+
     pub fn tick(
         &mut self,
         world: &RoomWorld,
@@ -1823,7 +1839,9 @@ impl BattleActor {
         } else {
             self.brain.elapsed()
         });
-        (self.pose, self.bones) = self.assets.sample_shapes(
+        self.skeleton = None;
+        let skeleton;
+        (self.pose, self.bones, skeleton) = self.assets.sample_kept(
             kind,
             &self.motion,
             key,
@@ -1831,6 +1849,7 @@ impl BattleActor {
             self.brain.yaw(),
             false,
         )?;
+        self.skeleton = Some((self.motion.clone(), key, skeleton));
         Ok((c.choice, key))
     }
 }
@@ -2377,10 +2396,12 @@ pub fn tick(
                         let p = &mut game.sora.player.position;
                         p[0] -= back[0];
                         p[2] -= back[2];
-                        let record = serde_json::json!({"event":"body_push","tick":tick,
-                            "actor":actor.id,"moved":moved,"back":back,"weight":battle.assets.weight,
-                            "shapes":battle.assets.obj_shapes.len()});
-                        game.event(record);
+                        if game.logging() {
+                            let record = serde_json::json!({"event":"body_push","tick":tick,
+                                "actor":actor.id,"moved":moved,"back":back,"weight":battle.assets.weight,
+                                "shapes":battle.assets.obj_shapes.len()});
+                            game.event(record);
+                        }
                     }
                 }
                 // [Rewrite design] A party's other Soras the same, whichever
@@ -2436,6 +2457,14 @@ pub fn tick(
                         {
                             continue;
                         }
+                        // Too far apart for any two shapes to touch.
+                        let reach = super::actor_push::reach(&battle.assets.obj_shapes)
+                            + super::actor_push::reach(&o.assets.obj_shapes)
+                            + 1.;
+                        let (a, b) = (battle.brain.position(), o.brain.position());
+                        if (a[0] - b[0]).hypot(a[2] - b[2]) > reach {
+                            continue;
+                        }
                         let mut mine = player::body_push::Body {
                             shapes: super::actor_push::shapes(
                                 &battle.assets.obj_shapes,
@@ -2462,8 +2491,10 @@ pub fn tick(
                         o.brain.nudge([moved[0], 0., moved[2]]);
                         other.position = Vec3::from_array(o.brain.position());
                         battle.brain.nudge([-back[0], 0., -back[2]]);
-                        game.event(serde_json::json!({"event":"body_push","tick":tick,
-                            "actor":actor.id,"other":id,"moved":moved,"back":back}));
+                        if game.logging() {
+                            game.event(serde_json::json!({"event":"body_push","tick":tick,
+                                "actor":actor.id,"other":id,"moved":moved,"back":back}));
+                        }
                     }
                     // And each party member on the field.
                     for m in 0..game.party.len() {
@@ -2495,7 +2526,12 @@ pub fn tick(
                 }
                 actor.position = Vec3::from_array(battle.brain.position());
                 actor.yaw = battle.brain.yaw();
-                match actor.battle_pose(choice, key, forward_kinematics_only) {
+                match actor.battle_pose(
+                    choice,
+                    key,
+                    forward_kinematics_only,
+                    game.unattended.autoplay.is_some(),
+                ) {
                     Err(e) => actor.error = Some(e),
                     Ok(Some(jump)) if game.unattended.autoplay.is_some() => {
                         let blend = actor.battle.as_ref().and_then(|b| b.brain.blend_weight());

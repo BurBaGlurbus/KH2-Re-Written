@@ -1697,7 +1697,8 @@ fn actor_hears(
     report: &super::shared_fight::Report,
 ) {
     use super::shared_fight::Met;
-    let Ok(rows) = battle.assets.attack_steps(report.atkp, report.sub) else {
+    let table = battle.assets.attack_table();
+    let Ok(rows) = table.steps(report.atkp, report.sub) else {
         return;
     };
     let script_slot = super::shared_fight::slot_of(report);
@@ -2331,10 +2332,12 @@ fn attack_contacts(
         if battle.brain.serial() != battle.serial || battle.error.is_some() {
             break;
         }
-        let rows = match battle.assets.attack_steps(cand.atkp, cand.sub) {
+        let table = battle.assets.attack_table();
+        let rows = match table.steps(cand.atkp, cand.sub) {
             Ok(rows) => rows,
             Err(_) if cand.script_slot.is_some() => continue,
             Err(error) => {
+                let error = error.to_string();
                 battle.error = Some(error.clone());
                 *actor.error = Some(error);
                 break;
@@ -2384,7 +2387,7 @@ fn attack_contacts(
                 radius,
                 centre,
                 points: combat::swept(centre.to_array(), prior.map(|p| p.to_array()), radius),
-                rows: rows.clone(),
+                rows: rows.to_vec(),
                 only: None,
                 strike: cand.strike,
             });
@@ -2471,7 +2474,7 @@ fn attack_contacts(
         {
             *incoming = Some((
                 ids,
-                rows,
+                rows.to_vec(),
                 high,
                 w_id,
                 (centre, body, body_radius),

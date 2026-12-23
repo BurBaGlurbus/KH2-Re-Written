@@ -153,6 +153,60 @@ pub fn attack_steps_sub(atkp: &[u8], id: u16, sub: u8) -> io::Result<Vec<Attack>
     Ok(out)
 }
 
+/// The rows of an id and the table index of the last one; None where a row
+/// does not read.
+type AttackRows = Option<(Vec<Attack>, usize)>;
+
+/// The ATKP table read once: [`attack_steps_sub`]'s answer for every id and
+/// sub-table, so a lookup does not walk the table's thousands of rows.
+#[derive(Debug, Default)]
+pub struct AttackTable {
+    rows: std::collections::HashMap<(u16, u8), AttackRows>,
+}
+
+impl AttackTable {
+    pub fn read(atkp: &[u8]) -> io::Result<Self> {
+        let count = u32_at(atkp, 4)? as usize;
+        let mut table = Self::default();
+        for k in 0..count {
+            let r = 8 + k * 48;
+            let Some(rec) = atkp.get(r..r + 48) else {
+                break;
+            };
+            match table.rows.entry((u16_at(rec, 2)?, rec[1])) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    // The first row is the id's first of step 0.
+                    if rec[0] == 0 {
+                        v.insert(parse_row(rec).ok().map(|a| (vec![a], k)));
+                    }
+                }
+                std::collections::hash_map::Entry::Occupied(mut o) => {
+                    // The rows of an id follow each other.
+                    let next = matches!(o.get(), Some((_, last)) if last + 1 == k);
+                    if next {
+                        match (o.get_mut(), parse_row(rec)) {
+                            (Some((rows, last)), Ok(a)) => {
+                                rows.push(a);
+                                *last = k;
+                            }
+                            (all, _) => *all = None,
+                        }
+                    }
+                }
+            }
+        }
+        Ok(table)
+    }
+
+    /// The rows [`attack_steps_sub`] gives.
+    pub fn steps(&self, id: u16, sub: u8) -> io::Result<&[Attack]> {
+        match self.rows.get(&(id, sub)) {
+            Some(Some((rows, _))) => Ok(rows),
+            _ => Err(invalid("ATKP id absent")),
+        }
+    }
+}
+
 /// FUN_1403eb230: the row used for the `count`-th consecutive hit of a
 /// combo group (0-based).
 pub fn step_row(rows: &[Attack], count: u32) -> &Attack {
