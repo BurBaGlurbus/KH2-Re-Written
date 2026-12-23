@@ -356,9 +356,10 @@ pub struct AnimHolder(u64, u32);
 #[derive(Component)]
 pub struct AnimPart(u64, usize);
 
-/// A drawn object: its index in the drawn list and its object entry.
+/// A drawn object, by its object entry. Which one of that object it stands
+/// for changes as others come and go: they all look the same.
 #[derive(Component)]
-pub struct BalloonPart(usize, u32);
+pub struct BalloonPart(u32);
 
 /// The mission BAR's record (type 2): the timer, the counters and the
 /// script rules of `game` in the start's mode (not begun).
@@ -2839,16 +2840,23 @@ pub fn present(params: PresentParams) {
         }
         .unwrap_or(Quat::IDENTITY)
     };
+    // What is drawn already takes the next place of its object, so a drop
+    // that goes costs one object, not every one listed after it.
     let mut drawn = vec![false; balloons.len()];
+    let mut next: HashMap<u32, usize> = HashMap::new();
     for (entity, part, mut transform) in &mut parts {
-        match balloons.get(part.0) {
-            Some(&(object, pos)) if object == part.1 => {
-                transform.translation = from_world(pos);
-                transform.rotation = turn_of(object);
-                drawn[part.0] = true;
-            }
-            _ => commands.entity(entity).despawn(),
-        }
+        let from = next.entry(part.0).or_default();
+        let place = balloons[*from..].iter().position(|b| b.0 == part.0);
+        let Some(i) = place.map(|n| *from + n) else {
+            *from = balloons.len();
+            commands.entity(entity).despawn();
+            continue;
+        };
+        *from = i + 1;
+        drawn[i] = true;
+        transform.set_if_neq(
+            Transform::from_translation(from_world(balloons[i].1)).with_rotation(turn_of(part.0)),
+        );
     }
     for (i, &(object, pos)) in balloons.iter().enumerate() {
         if drawn[i] {
@@ -2865,7 +2873,7 @@ pub fn present(params: PresentParams) {
         let holder = commands
             .spawn((
                 RoomPart,
-                BalloonPart(i, object),
+                BalloonPart(object),
                 ChildOf(root.0),
                 Transform::from_translation(from_world(pos)).with_rotation(turn_of(object)),
                 Visibility::default(),
@@ -2928,8 +2936,7 @@ pub fn present(params: PresentParams) {
             }
         }
     }
-    // The animated objects: each part's mesh is rebuilt from its motion's
-    // frame every tick.
+    // The animated objects: each part's mesh follows its motion's frame.
     let mut alive = Vec::new();
     for &(key, object, pos, motion, t) in &animated {
         let Some(am) = pooh
@@ -2961,42 +2968,18 @@ pub fn present(params: PresentParams) {
                 let Some(p) = am.model.parts.get(part.1) else {
                     continue;
                 };
-                let uvs = am
-                    .model
-                    .texture_routes
-                    .first()
-                    .and_then(|r| r.parts.get(part.1))
-                    .map(|r| {
-                        r.expanded_uv_bits
-                            .iter()
-                            .map(|uv| uv.map(f32::from_bits))
-                            .collect()
-                    })
-                    .unwrap_or_else(|| vec![[0., 0.]; p.indices.len()]);
-                let positions = p
-                    .indices
-                    .iter()
-                    .map(|&i| {
+                // The mesh keeps the vertices, UVs and colours it was
+                // spawned with; only a new frame's positions are uploaded.
+                visual::room::set_positions(
+                    &mut meshes,
+                    &mesh.0,
+                    p.indices.iter().map(|&i| {
                         frame
                             .get(i as usize)
                             .copied()
                             .unwrap_or_default()
                             .to_array()
-                    })
-                    .collect();
-                // The vertex colours `spawn_model` gave the part.
-                let colours = if p.corner_colours.len() == p.indices.len() {
-                    p.corner_colours
-                        .iter()
-                        .map(|c| [c[0], c[1], c[2]].map(|v| f32::from(v) / 128.))
-                        .map(|[r, g, b]| [r, g, b, 1.])
-                        .collect()
-                } else {
-                    vec![[1.; 4]; p.indices.len()]
-                };
-                let _ = meshes.insert(
-                    &mesh.0,
-                    visual::room::part_mesh(&p.indices, positions, uvs, colours),
+                    }),
                 );
             }
             continue;
