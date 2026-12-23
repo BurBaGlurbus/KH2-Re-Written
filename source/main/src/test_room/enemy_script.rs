@@ -923,6 +923,10 @@ pub struct Carried {
     /// The spawn record's reaction command (+0x2c): what a REACTION shape
     /// with argument 0x83 offers (rc::shape_command).
     pub command: u16,
+    /// The record's spawn type (+0x1c), which a script asks for as the way
+    /// it appears (FUN_1403b50d0): 2 comes into being, the others stand
+    /// there. None: no record.
+    pub appear: Option<u8>,
 }
 
 impl Carried {
@@ -1846,7 +1850,8 @@ impl ScriptBrain {
         rng: &mut ScriptRandom,
     ) -> Result<(), String> {
         let mut sys = Sysobj::new(0, position, yaw, stats, sstm);
-        sys.appear_way = 2;
+        // [Rewrite] One the room places without a record comes into being.
+        sys.appear_way = self.setup.carried.appear.map_or(2, i32::from);
         sys.set_class(self.setup.object_type, self.setup.target_type);
         self.entry_fields(&mut sys);
         self.fresh_world();

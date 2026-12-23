@@ -669,6 +669,7 @@ fn place(
     let at = at.unwrap_or(Vec3::new(x, -y, -z));
     let carried = super::enemy_script::Carried {
         command: s.entity.reaction,
+        appear: Some(s.entity.spawn_type),
         ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
     };
     gallery.queue_spawn_with(
@@ -711,6 +712,7 @@ fn resume(
     );
     let carried = super::enemy_script::Carried {
         command: s.entity.reaction,
+        appear: Some(s.entity.spawn_type),
         ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
     };
     let args = [s.entity.arg1 as i32, s.entity.arg2 as i32];
