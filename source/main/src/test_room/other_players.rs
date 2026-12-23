@@ -689,6 +689,7 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
             .map(|a| &a.current)
             .map(|c| ((c.world, c.area, c.state.entrance), c.programs)),
     );
+    code_mods::session::set_story(super::story_events::enabled());
     // No ship of this game is on the world map while it is in the field.
     players::set_ship(None);
     let (asks, cleared) = players::take();

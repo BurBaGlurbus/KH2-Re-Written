@@ -282,6 +282,10 @@ impl Player {
         target_is_self: bool,
         clips: &Clips,
     ) -> Option<(Action, magic::Start)> {
+        // (His fallen motion's end would count as ready.)
+        if self.dead() {
+            return None;
+        }
         let ready = self.command_ready(clips);
         let clip = self.clip(clips);
         let frame = self.motion_frame(clips);

@@ -338,7 +338,16 @@ fn run_with(first: Request, boot: Boot, perf_dir: Option<PathBuf>) -> AppExit {
         leaving: None,
         prefetch: None,
     });
-    app.run()
+    run_to_the_end(app)
+}
+
+/// Runs the app, and ends the mods wherever it was closed: the field does so
+/// itself (`mod_hooks`), the title and the world map do not. (Once: the
+/// second is nothing.)
+fn run_to_the_end(mut app: App) -> AppExit {
+    let exit = app.run();
+    crate::mods::code::stop();
+    exit
 }
 
 /// Runs `part`, decoded already, with `extra` added to the app first (an
@@ -366,7 +375,7 @@ pub fn run_prepared(
         prefetch: None,
     });
     app.insert_resource(Ready(Some(part)));
-    app.run()
+    run_to_the_end(app)
 }
 
 /// A part decoded before the app (`run_prepared`).

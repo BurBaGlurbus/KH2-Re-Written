@@ -1,6 +1,7 @@
 //! Host API 1.21: a party's fallen player waits for the others in another
-//! room, this PC's address on a VPN, and a room entered by the programs
-//! another player's room runs, or a boss fight's.
+//! room, this PC's address on a VPN, a room entered by the programs another
+//! player's room runs, or a boss fight's, a travel taken back, and whether
+//! the field plays the story.
 
 use super::*;
 use crate::session::{self, Travel};
@@ -42,6 +43,13 @@ pub(super) fn link(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             0
         },
     )?;
+    linker.func_wrap(m, "travel_cancel", |_c: C<'_>| -> i32 {
+        session::cancel_travel();
+        0
+    })?;
+    linker.func_wrap(m, "story_on", |_c: C<'_>| -> i32 {
+        i32::from(session::story())
+    })?;
     linker.func_wrap(
         m,
         "area_programs",

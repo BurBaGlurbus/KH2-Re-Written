@@ -1771,6 +1771,36 @@ fn travel_goes_by_a_room_s_programs() {
     );
 }
 
+/// Host API 1.21 `travel_cancel` and `story_on`: an ask not taken is taken
+/// back, and the mod is told whether the field plays the story.
+#[test]
+fn a_travel_is_taken_back() {
+    let _alone = TRAVELS.lock();
+    let wat = r#"(module
+      (import "kh2" "travel" (func $go (param i32 i32 i32) (result i32)))
+      (import "kh2" "travel_cancel" (func $stay (result i32)))
+      (import "kh2" "story_on" (func $story (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (call $go (i32.const 2) (i32.const 1) (i32.const 0)) (then unreachable))
+        ;; In a story it stays where it is.
+        (if (call $story)
+          (then (if (call $stay) (then unreachable))))))"#;
+    let mut rt = Runtime::start(vec![start("cancel", wat, spec(&[Group::Session], 16, 16))]);
+    started(&mut rt);
+    for story in [false, true] {
+        session::set_story(story);
+        rt.tick(&Arc::new(Snapshot::default()));
+        assert_eq!(session::take_travel(|_| true).is_none(), story);
+    }
+    session::set_story(false);
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+}
+
 /// A text longer than the host keeps is cut at the end of a whole
 /// character: a cut inside a multi-byte one must not turn the mod off.
 #[test]

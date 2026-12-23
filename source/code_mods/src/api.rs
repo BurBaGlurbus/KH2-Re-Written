@@ -532,6 +532,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("net_vpn_ip", Group::Net),
     ("travel_program", Group::Session),
     ("area_programs", Group::Session),
+    ("travel_cancel", Group::Session),
+    ("story_on", Group::Session),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -999,6 +1001,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("net_vpn_ip", 21),
     ("travel_program", 21),
     ("area_programs", 21),
+    ("travel_cancel", 21),
+    ("story_on", 21),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered

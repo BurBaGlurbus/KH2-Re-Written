@@ -2267,6 +2267,18 @@ pub fn simulate(
         },
         _ => None,
     });
+    // One who lies there takes none, whoever asks (his menu, a shortcut, a
+    // mod): its motion would stand him up in place of the fallen one.
+    let (cast, menu_item) = if game.sora.player.dead() {
+        if let Some(d) = game.drive.as_mut() {
+            (d.request, d.limit_request) = (None, None);
+        }
+        game.limits.limit_request = None;
+        game.summon_asks.summon_request = None;
+        (None, None)
+    } else {
+        (cast, menu_item)
+    };
     // A replica's commands go with its input.
     let replica_command =
         issue_commands(&mut game, (cast, menu_item), talking, room_hooks.cast, tick);

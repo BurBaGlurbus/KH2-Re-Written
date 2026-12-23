@@ -192,7 +192,8 @@ own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 `camp_page_close`, and event 46), and another player's body left for the mod to draw
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
 the others in another room (`players_fall_waits`), a room entered by its programs
-(`travel_program`, `area_programs`), and `net` between PCs on one VPN (`net_vpn_ip`)).
+(`travel_program`, `area_programs`), a travel taken back (`travel_cancel`), whether the
+field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`)).
 A mod says the version it was
 made for in `mod.json`:
 

@@ -6128,6 +6128,18 @@ pub mod session {
         (unsafe { crate::sys::area_programs(o.as_mut_ptr()) } == 0).then(|| o.map(|p| p as i16))
     }
 
+    /// Takes back a travel the game has not begun: one is kept while a menu is
+    /// open or another area change runs. Host API 1.21.
+    pub fn travel_cancel() {
+        crate::sys::travel_cancel();
+    }
+
+    /// Whether the field plays the game's story: what a mission's end does
+    /// then counts for the player's save. False in the sandbox. Host API 1.21.
+    pub fn story_on() -> bool {
+        crate::sys::story_on() == 1
+    }
+
     /// From a field to the world map, as a world point's World Map.
     pub fn travel_world_map() -> Result<(), Error> {
         done(crate::sys::travel_world_map())

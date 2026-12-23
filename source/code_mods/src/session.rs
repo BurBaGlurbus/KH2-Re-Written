@@ -106,6 +106,24 @@ pub fn ask_travel(t: Travel) {
     }
 }
 
+/// `travel_cancel`: an ask not taken yet is no more.
+pub fn cancel_travel() {
+    if let Ok(mut g) = TRAVEL.lock() {
+        *g = None;
+    }
+}
+
+/// Whether the field plays the story (host API 1.21 `story_on`).
+static STORY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_story(on: bool) {
+    STORY.store(on, Ordering::Relaxed);
+}
+
+pub fn story() -> bool {
+    STORY.load(Ordering::Relaxed)
+}
+
 /// The part that can go there takes the ask.
 pub fn take_travel(can: impl FnOnce(&Travel) -> bool) -> Option<Travel> {
     let mut g = TRAVEL.lock().ok()?;
@@ -121,7 +139,5 @@ pub fn reset() {
     TITLE_CONTINUE.store(false, Ordering::Relaxed);
     DEBUG_MENU_LOCKED.store(false, Ordering::Relaxed);
     DEBUG_MENU_OWNER.store(0, Ordering::Relaxed);
-    if let Ok(mut g) = TRAVEL.lock() {
-        *g = None;
-    }
+    cancel_travel();
 }

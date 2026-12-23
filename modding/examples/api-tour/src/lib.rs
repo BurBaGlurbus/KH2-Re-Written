@@ -476,6 +476,8 @@ const NAMES: &[&str] = &[
     "net_vpn_ip",
     "area_programs",
     "travel_program",
+    "travel_cancel",
+    "story_on",
 ];
 
 impl Tour {
@@ -2220,6 +2222,10 @@ impl Tour {
             bad == Err(Argument),
             format!("a program of -2 {bad:?}"),
         );
+        session::travel_cancel();
+        self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
+        let story = session::story_on();
+        self.note("story_on", Verdict::Seen, format!("{story}"));
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

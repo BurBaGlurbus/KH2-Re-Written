@@ -2556,6 +2556,8 @@ What a mod that plays with others asks of the game as a whole.
 | `travel(world, area, entrance) -> i32` | goes to field area `area` of world `world` at `entrance` (the numbers `area_id` gives; a made world's from `world_find`): a room of the same world as a warp, another world as a door to it (the field starts there), from the world map as a landing. Taken when the field or map can go (no menu, no area change, no landing menu); one ask is kept for all mods and the last wins. 0, `-1` a bad number |
 | `travel_program(world, area, entrance, map, btl, evt) -> i32` | 1.21. As `travel`, entering the room by the map, battle and event programs named: the ones another player's room runs (`area_programs`), so that both are in the same room, or a boss fight's (its battle program places the boss and starts its mission). -1 for a program keeps the story's own. 0, `-1` a bad place or a program below -1 or past 32767 |
 | `area_programs(out) -> i32` | 1.21. Writes the map, battle and event programs the field's room runs (three i32); **0** when written, `-2` off the field |
+| `travel_cancel() -> i32` | 1.21. Takes back a `travel`, `travel_program` or `travel_world_map` the game has not begun: one is kept while a menu is open or another area change runs, and would be carried out long after it was right. Any mod's ask, since one is kept for all. 0 |
+| `story_on() -> i32` | 1.21. 1 while the field plays the game's story, whose events and flags a mission's end sets off and the player's save keeps; 0 in the sandbox. As the field last had it, off the field too |
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
@@ -2565,7 +2567,8 @@ What a mod that plays with others asks of the game as a whole.
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
 `session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
 from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`, and from 1.21
-`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`.
+`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`,
+`session::travel_cancel()`, `session::story_on()`.
 
 ### Cutscenes — 1.15
 

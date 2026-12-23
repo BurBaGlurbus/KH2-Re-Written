@@ -2983,6 +2983,8 @@ What a mod that plays with others asks of the game as a whole.
 | `travel(world, area, entrance) -> i32` | goes to field area `area` of world `world` at `entrance` (the numbers `area_id` gives; a made world's from `world_find`): a room of the same world as a warp, another world as a door to it (the field starts there), from the world map as a landing. Taken when the field or map can go (no menu, no area change, no landing menu); one ask is kept for all mods and the last wins. 0, `-1` a bad number |
 | `travel_program(world, area, entrance, map, btl, evt) -> i32` | 1.21. As `travel`, entering the room by the map, battle and event programs named: the ones another player's room runs (`area_programs`), so that both are in the same room, or a boss fight's (its battle program places the boss and starts its mission). -1 for a program keeps the story's own. 0, `-1` a bad place or a program below -1 or past 32767 |
 | `area_programs(out) -> i32` | 1.21. Writes the map, battle and event programs the field's room runs (three i32); **0** when written, `-2` off the field |
+| `travel_cancel() -> i32` | 1.21. Takes back a `travel`, `travel_program` or `travel_world_map` the game has not begun: one is kept while a menu is open or another area change runs, and would be carried out long after it was right. Any mod's ask, since one is kept for all. 0 |
+| `story_on() -> i32` | 1.21. 1 while the field plays the game's story, whose events and flags a mission's end sets off and the player's save keeps; 0 in the sandbox. As the field last had it, off the field too |
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
@@ -2992,7 +2994,8 @@ What a mod that plays with others asks of the game as a whole.
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
 `session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
 from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`, and from 1.21
-`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`.
+`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`,
+`session::travel_cancel()`, `session::story_on()`.
 
 #### Cutscenes — 1.15
 
@@ -5614,7 +5617,7 @@ which can also be written by hand.
 | `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14); start one of an enemy's acts or motions, hold it still, turn it on a party member (1.18) |
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
 | `net` | UDP packets to and from games on the player's own network, or on a VPN this PC is on (1.21), only; never the internet (1.6). The Mods screen warns about it |
-| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), and read a room's programs and enter one by them (1.21) |
+| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), read a room's programs and enter one by them, take a travel back, and know a story game from the sandbox (1.21) |
 | `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
 
@@ -6005,7 +6008,8 @@ own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 `camp_page_close`, and event 46), and another player's body left for the mod to draw
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
 the others in another room (`players_fall_waits`), a room entered by its programs
-(`travel_program`, `area_programs`), and `net` between PCs on one VPN (`net_vpn_ip`)).
+(`travel_program`, `area_programs`), a travel taken back (`travel_cancel`), whether the
+field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -13197,6 +13201,18 @@ pub mod session {
         (unsafe { crate::sys::area_programs(o.as_mut_ptr()) } == 0).then(|| o.map(|p| p as i16))
     }
 
+    /// Takes back a travel the game has not begun: one is kept while a menu is
+    /// open or another area change runs. Host API 1.21.
+    pub fn travel_cancel() {
+        crate::sys::travel_cancel();
+    }
+
+    /// Whether the field plays the game's story: what a mission's end does
+    /// then counts for the player's save. False in the sandbox. Host API 1.21.
+    pub fn story_on() -> bool {
+        crate::sys::story_on() == 1
+    }
+
     /// From a field to the world map, as a world point's World Map.
     pub fn travel_world_map() -> Result<(), Error> {
         done(crate::sys::travel_world_map())
@@ -14634,6 +14650,10 @@ unsafe extern "C" {
     ) -> i32;
     /// 1.21
     pub fn area_programs(out: *mut i32) -> i32;
+    /// 1.21
+    pub safe fn travel_cancel() -> i32;
+    /// 1.21
+    pub safe fn story_on() -> i32;
 }
 ```
 
@@ -15483,6 +15503,8 @@ const NAMES: &[&str] = &[
     "net_vpn_ip",
     "area_programs",
     "travel_program",
+    "travel_cancel",
+    "story_on",
 ];
 
 impl Tour {
@@ -17227,6 +17249,10 @@ impl Tour {
             bad == Err(Argument),
             format!("a program of -2 {bad:?}"),
         );
+        session::travel_cancel();
+        self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
+        let story = session::story_on();
+        self.note("story_on", Verdict::Seen, format!("{story}"));
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

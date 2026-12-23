@@ -808,4 +808,8 @@ unsafe extern "C" {
     ) -> i32;
     /// 1.21
     pub fn area_programs(out: *mut i32) -> i32;
+    /// 1.21
+    pub safe fn travel_cancel() -> i32;
+    /// 1.21
+    pub safe fn story_on() -> i32;
 }
