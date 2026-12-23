@@ -1187,6 +1187,8 @@ pub struct ScriptBrain {
     /// Where the holder stood the last tick it carried him: his way out of
     /// its hold starts there (FUN_1403da250).
     pub sora_carried_from: Option<Vec3>,
+    /// A command he took had this script take hold of him since its last tick.
+    sora_just_taken: bool,
     /// Party members the script placed (`obj_set_pos` and the like on a
     /// member's stand-in): party list entry and place, for the host to
     /// stand the member there.
@@ -1803,6 +1805,7 @@ impl ScriptBrain {
             sora_placed: None,
             sora_carried: None,
             sora_carried_from: None,
+            sora_just_taken: false,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
             members_motions: Vec::new(),
@@ -2038,7 +2041,13 @@ impl ScriptBrain {
                 Some((n, id, o.sys.motion.serial))
             })
             .collect();
-        self.object.hold_or_let_go_of_player(&mut self.world, &env);
+        // FUN_1403b4980 tests this at the head of Sora's update, and the
+        // command he takes is carried out after it [I]: the act a command
+        // has the holder start has its motion, with its range 13, by the
+        // time of the next test, or M_EX670's Rodeo could never hold him.
+        if !std::mem::take(&mut self.sora_just_taken) {
+            self.object.hold_or_let_go_of_player(&mut self.world, &env);
+        }
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -4444,6 +4453,7 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
+        let was_held = self.holds_sora();
         self.object.fire(
             &mut self.world,
             &env,
@@ -4454,9 +4464,16 @@ impl ScriptBrain {
                 enemy::script::Slot::address(record),
             ],
         );
+        self.sora_just_taken = !was_held && self.holds_sora();
         self.drain_events();
         self.take_player_queue();
         self.record_faults();
+    }
+
+    /// Sora is attached to an object by this script (`obj_attach` on him).
+    fn holds_sora(&self) -> bool {
+        let sora = self.world.player_proxy.as_deref();
+        sora.is_some_and(|p| p.sys.attached.is_some())
     }
 
     /// FUN_1401cf370 (Genie's first update): his form command from the
