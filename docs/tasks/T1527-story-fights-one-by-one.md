@@ -23,7 +23,8 @@ walks to it. A fighter whose HP does not change under his blows is left alone fo
 one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and
 where a reaction command of its is on but he stands outside of it, he walks there, round its body.
 He casts Fire with three fighters close around him, or with one of Demyx's water forms beside him
-(fire ends one at once, by their script), and at anyone near him while he has no Cure to keep the
+(fire ends one at once, by their script; there he keeps his MP for it, neither healing by Cure nor
+going into Valor Form, which has no magic), and at anyone near him while he has no Cure to keep the
 MP for. He lets each Wild Dance play to its end. Shut in Zexion's book he takes the command that
 leads out when a page has it, and turns the page when it has not. When something
 stands between him and the fighter he looks for the way round over the room's floor
@@ -31,7 +32,8 @@ stands between him and the fighter he looks for the way round over the room's fl
 rider he is after; the cycle waits for one who has fallen behind (a test aid, no button of the game
 does that). He walks to a computer of the Dataspace wherever its Freeze shows from. With no fighter near he leads Minnie: on to the end of her walk while
 she is near, back to her when she is not, and he calls her. A fight
-he falls in is tried three times in all, with a different rhythm each time. The time limit is the
+he falls in is tried four times in all, with a different rhythm each time; where the mission failed
+on its clock or gauge he guards less from then on. The time limit is the
 list's own; an unattended room's usual end does not cut it short.
 
 The run script ends for good when the game's window is closed by hand.
@@ -42,7 +44,7 @@ The latest result of each fight. "Time" is in game ticks, 60 to a second; HP is 
 most he has.
 
 <!-- results -->
-85 of 220 tried: 81 won, 3 lost, 1 not finished.
+86 of 220 tried: 81 won, 4 lost, 1 not finished.
 
 | Step | World | Mission | Latest result | Time | HP |
 | --- | --- | --- | --- | --- | --- |
@@ -76,8 +78,8 @@ most he has.
 | 241 | Beast's Castle | BB05_MS104B | lost | 22363 | 0/30 |
 | 252 | Olympus Coliseum |  | won | 453 | 35/35 |
 | 254 | Olympus Coliseum | HE05_MS102 | won | 3977 | 21/35 |
-| 259 | Olympus Coliseum | HE07_MS103 | won | 8351 | 27/35 |
-| 282 | Olympus Coliseum | HE17_MS105 | lost | 5004 | 35/35 |
+| 259 | Olympus Coliseum | HE07_MS103 | lost | 4099 | 0/35 |
+| 282 | Olympus Coliseum | HE17_MS105 | lost | 920 | 0/35 |
 | 285 | Olympus Coliseum | HE08_MS106 | won | 3632 | lowest 6/35 |
 | 288 | Olympus Coliseum | HE08_MS107 | won | 4611 | 32/35 |
 | 291 | Olympus Coliseum | HE18_MS108 | won | 22438 | 21/40 |
@@ -110,7 +112,7 @@ most he has.
 | 437 | Port Royal | CA03_MS106 | won | 18317 | 50/50 |
 | 441 | Hollow Bastion |  | won | 1488 | 80/90 |
 | 464 | Hollow Bastion | HB34_FM_ZEX | won | 20352 | 56/90 |
-| 468 | Port Royal | CA10_MS107 | won | 4961 | 44/50 |
+| 468 | Port Royal | CA10_MS107 | won | 5475 | 21/50 |
 | 471 | Agrabah |  | won | 1581 | 43/50 |
 | 491 | Agrabah | AL10_MS102 | won | 4531 | 37/55 |
 | 495 | Agrabah | AL03_MS103 | won | 14617 | 50/50 |
@@ -126,11 +128,12 @@ most he has.
 | 611 | Space Paranoids | TR04_MS104 | won | 25952 | 34/60 |
 | 622 | Hollow Bastion | HB20_MS401 | won | 4626 | 60/60 |
 | 626 | Hollow Bastion | HB07_MS402 | won | 8777 | 65/65 |
-| 639 | Hollow Bastion | HB04_MS403 | lost | 2604 | 30/65 |
+| 639 | Hollow Bastion | HB04_MS403 | lost | 2604 | 25/65 |
 | 640 | Hollow Bastion | HB16_MS404A | won | 1760 | 65/65 |
 | 648 | Hollow Bastion | HB17_MS405 | not finished | 30000 | 35/65 |
 | 656 | Beast's Castle | BB04_MS201 | won | 5545 | 47/65 |
 | 663 | Hollow Bastion | HB38_FM_MAR | won | 22381 | 60/90 |
+| 683 | Space Paranoids | TR07_MS203 | won | 6334 | 70/70 |
 <!-- /results -->
 
 ## Game faults found by it
@@ -179,7 +182,17 @@ the air 800 to 2600 away and hardly got near him. It now runs until it is near.
 
 Demyx's water forms (step 282) end at once by the blows their script names (fire, reaction commands,
 another form's blow) and by no other: seen in play in every case, so no fault. The time runs out on
-the test player, which left its MP unused.
+the test player, which left its MP unused. With the MP kept for Fire the best tries were 93 of 100
+(step 282) and 41 of 50 (step 639).
+
+Cerberus (step 259) was won before T1560 while he hung in his jump act from tick 1800 on, his HP
+falling under blows he did not answer. Played again after it he jumps, turns, bites and breathes
+through the whole fight, his three Evade commands (38, 39, 41) came up in a row and were taken, and
+he beat the test player four times (best 155 of 436 HP left). No fault is seen in him; the test
+player stands in his bites. The Grim Reaper (step 468) was won again.
+
+The Solar Sailer (step 683) failed twice on its gauge, which fills faster the more the enemies on
+board weigh together, by its script, and was won on the third try.
 
 The Light Cycle race (step 597) was lost as long as the test player missed a turn: it hits the wall. It
 was won on the first try with every turn taken.

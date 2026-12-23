@@ -58,6 +58,8 @@ struct Run {
     given_up: Vec<(u64, u64)>,
     /// How often he fell in this fight before ([`TRIES`]).
     tries: u32,
+    /// The mission failed before, on its clock or gauge: he guards less.
+    hurries: bool,
     /// The Reversals taken in a row and when the last one was.
     reversals: u32,
     reversed_at: u64,
@@ -255,6 +257,7 @@ fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Val
     let step = list().and_then(|l| l.get(at)).map(|f| f.step);
     let (lowest, used, cures, guards) = run(|r| (r.lowest, r.used, r.cures, r.guards));
     let tries = run(|r| r.tries) + 1;
+    let hurries = run(|r| r.hurries) || result == "failed";
     let again = matches!(result, "fell" | "failed") && tries < TRIES;
     let name = if again {
         "story_fight_try"
@@ -276,6 +279,7 @@ fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Val
     game.event(record);
     if again {
         start(game, area, at, tries);
+        run(|r| r.hurries = hurries);
     } else {
         start(game, area, at + 1, 0);
     }
@@ -553,7 +557,9 @@ pub fn attack(tick: u64) -> bool {
     if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. || going_round() {
         return false;
     }
-    let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
+    // (Against the water forms the first rhythm did best.)
+    let tries = if water() { 0 } else { run(|r| r.tries) };
+    let near = [12, 17, 10][tries.min(2) as usize];
     let every = if on_ground(f.away) < STRIKE { near } else { 45 };
     tick.is_multiple_of(every)
 }
@@ -562,10 +568,7 @@ pub fn attack(tick: u64) -> bool {
 /// the Hydra's back). Not at Demyx's water forms, which hop: Wild Dance is
 /// begun from the ground only.
 pub fn jump(game: &Game, tick: u64) -> bool {
-    let above = match step() {
-        Some(281 | 638) => ABOVE * 2.,
-        _ => ABOVE,
-    };
+    let above = if water() { ABOVE * 2. } else { ABOVE };
     on() && tick.is_multiple_of(40)
         && !game.sora.player.action.airborne()
         && foe().is_some_and(|f| {
@@ -646,8 +649,14 @@ pub fn guard(tick: u64) -> bool {
     {
         return false;
     }
+    let hurried = water() || run(|r| r.hurries);
     run(|r| {
-        let due = tick >= r.guarded_at + 50 - 10 * u64::from(r.tries);
+        let wait = if hurried {
+            240
+        } else {
+            50 - 10 * u64::from(r.tries)
+        };
+        let due = tick >= r.guarded_at + wait;
         if due {
             r.guarded_at = tick;
             r.guards += 1;
@@ -768,7 +777,9 @@ pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
         return (None, None);
     }
     let cure = usize::from(player::magic::CURE);
-    if game.magic.as_ref().is_some_and(|m| m.levels[cure] > 0)
+    // (Cure takes all his MP: against the water forms that is his Fire.)
+    if !water()
+        && game.magic.as_ref().is_some_and(|m| m.levels[cure] > 0)
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 0
     {
@@ -792,7 +803,11 @@ pub const FIRE: f32 = 220.;
 /// forms at once), while the MP lasts.
 fn burn(game: &Game, tick: u64) -> Option<u8> {
     let fire = player::magic::FIRE;
-    let many = if run(|r| r.tries) > 0 { 2 } else { 3 };
+    let many = match run(|r| r.tries) {
+        _ if water() => 1,
+        0 => 3,
+        _ => 2,
+    };
     // Without Cure to save it for, his MP goes into any fight.
     let cure = usize::from(player::magic::CURE);
     let spare = (game.magic.as_ref()).is_some_and(|m| m.levels[cure] == 0);
@@ -808,8 +823,17 @@ fn burn(game: &Game, tick: u64) -> Option<u8> {
     ready.then_some(fire)
 }
 
+/// Demyx's water forms against the clock (steps 282 and 639): his Fire ends
+/// them, and Valor Form has none.
+fn water() -> bool {
+    matches!(step(), Some(281 | 638))
+}
+
 /// Asks for Valor Form when it can be taken.
 fn drive(game: &mut Game) -> bool {
+    if water() {
+        return false;
+    }
     let gauge = game.sora.player.drive;
     let Some(d) = game.drive.as_mut() else {
         return false;
