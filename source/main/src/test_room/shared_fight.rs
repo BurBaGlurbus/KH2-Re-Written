@@ -197,6 +197,8 @@ pub struct DrawnFight {
     pub class: u32,
     pub shapes: Vec<WorldShape>,
     pub targetable: bool,
+    /// It is on Sora's side: only what heals reaches it.
+    pub ally: bool,
     /// It holds the battle state from anywhere, or while this Sora is near
     /// (`Brain::keeps_battle`).
     pub battle: [bool; 2],
@@ -338,6 +340,7 @@ impl Default for DrawnFight {
             class: 0,
             shapes: Vec::new(),
             targetable: false,
+            ally: false,
             battle: [false; 2],
             gate: HitGate::OPEN,
             record: combat::HitRecord::new(false),
@@ -662,6 +665,9 @@ pub fn instance(aid: u8) -> u32 {
 /// The attack that held this id ended (`enemy_battle_hits::retire`).
 pub fn retired(aid: u8) {
     GENERATION[usize::from(aid)].fetch_add(1, Ordering::Relaxed);
+    for heard in lock(&INCOMING).iter_mut() {
+        heard.met.retain(|&m| m != aid);
+    }
 }
 
 fn live(n: u32) -> bool {
@@ -880,6 +886,9 @@ pub struct Incoming {
     heard: u64,
     /// Where each shape was when it was last tested.
     pub previous: HashMap<u8, [f32; 3]>,
+    /// The swings of this Sora's it has met (their hit ids), when a script
+    /// placed it (`ContactState::met`).
+    pub met: Vec<u8>,
 }
 
 /// Where the sweep to a shape starts: where the attack says it was a tick
@@ -922,6 +931,7 @@ fn hear_into(q: &mut Vec<Incoming>, me: u8, attacks: Vec<Aimed>, tick: u64) {
                 tested: None,
                 heard: tick,
                 previous: HashMap::new(),
+                met: Vec::new(),
             }),
         }
     }

@@ -212,6 +212,12 @@ impl EnemyClips for ClipView<'_> {
     fn root_place(&self, slot: usize, tick: u32) -> Vec3 {
         EnemyClips::root_place(self.base, slot, tick)
     }
+    fn root_yaw(&self, slot: usize, tick: u32) -> f32 {
+        EnemyClips::root_yaw(self.base, slot, tick)
+    }
+    fn root_turn(&self, slot: usize, tick: u32) -> f32 {
+        EnemyClips::root_turn(self.base, slot, tick)
+    }
     fn advance(&self, slot: usize, tick: u32) -> u32 {
         EnemyClips::advance(self.base, slot, tick)
     }
@@ -252,6 +258,8 @@ pub struct HostFacts {
     pub area_cost_rest: f32,
     /// Sora is off the ground (`obj_is_air` on him).
     pub player_air: bool,
+    /// The object mesh he stands on (`obj_is_ride` on him).
+    pub player_riding: Option<enemy::env::Riding>,
     /// Sora's form or summon time (sheet +0x1b4).
     pub drive_time: f32,
     /// Peter Pan is out with Tinker Bell (FUN_1403de320).
@@ -586,6 +594,9 @@ impl Env for BrainEnv<'_> {
     fn player_air(&self) -> bool {
         self.facts.player_air
     }
+    fn player_riding(&self) -> Option<enemy::env::Riding> {
+        self.facts.player_riding
+    }
     fn player_form(&self) -> i32 {
         self.facts.player_form
     }
@@ -682,7 +693,8 @@ impl Env for BrainEnv<'_> {
     /// FUN_1403b50f0 for Sora: 0x4000 his origin, 0x4001 the centre of his
     /// first enabled OBJ shape, both with his rotation, in the script's
     /// (engine) frame: the scene's (x, -y, -z) and the engine heading
-    /// pi - yaw. [U] His skeleton's own bones are not handed over.
+    /// pi - yaw, plus pi (`enemy_combat::origin_offset`). [U] His
+    /// skeleton's own bones are not handed over.
     fn bone_matrix(&self, object: u32, bone: u32) -> Option<[f32; 16]> {
         // The object's own skeleton: its origin (0x4000) or a posed bone.
         // Another fighter's object brings its own pose.
@@ -713,7 +725,7 @@ impl Env for BrainEnv<'_> {
             (PLAYER_OBJECT, 0x4001) => self.facts.player_centre,
             _ => return None,
         };
-        let (s, c) = (std::f32::consts::PI - self.player_yaw).sin_cos();
+        let (s, c) = (-self.player_yaw).sin_cos();
         let p = self.player;
         Some([
             c,
@@ -911,6 +923,10 @@ pub struct Carried {
     /// The spawn record's reaction command (+0x2c): what a REACTION shape
     /// with argument 0x83 offers (rc::shape_command).
     pub command: u16,
+    /// The record's spawn type (+0x1c), which a script asks for as the way
+    /// it appears (FUN_1403b50d0): 2 comes into being, the others stand
+    /// there. None: no record.
+    pub appear: Option<u8>,
 }
 
 impl Carried {
@@ -1088,6 +1104,9 @@ pub struct ScriptBrain {
     /// at once: FUN_1401a8700 with kind 2 (kn::UVScrollWork) on the bg
     /// model, and FUN_14016ef90 on every map object's model (+0x1b8).
     pub bg_belt: Option<[f32; 3]>,
+    /// `bg_hide` (1:36, false) and `bg_show` (1:37, true): the map groups
+    /// it switched, in order, for the room.
+    pub bg_groups: Vec<(u8, bool)>,
     pub bg_uv_speed: Option<f32>,
     /// `command_disable_group` (1:365, true) and `command_enable_group`
     /// (1:366, false) with their group, in call order.
@@ -1173,6 +1192,8 @@ pub struct ScriptBrain {
     /// Where the holder stood the last tick it carried him: his way out of
     /// its hold starts there (FUN_1403da250).
     pub sora_carried_from: Option<Vec3>,
+    /// A command he took had this script take hold of him since its last tick.
+    sora_just_taken: bool,
     /// Party members the script placed (`obj_set_pos` and the like on a
     /// member's stand-in): party list entry and place, for the host to
     /// stand the member there.
@@ -1753,6 +1774,7 @@ impl ScriptBrain {
             mulan_prizes: Vec::new(),
             tr_take_all: Vec::new(),
             bg_belt: None,
+            bg_groups: Vec::new(),
             bg_uv_speed: None,
             command_groups: Vec::new(),
             menu_switches: Vec::new(),
@@ -1788,6 +1810,7 @@ impl ScriptBrain {
             sora_placed: None,
             sora_carried: None,
             sora_carried_from: None,
+            sora_just_taken: false,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
             members_motions: Vec::new(),
@@ -1827,7 +1850,8 @@ impl ScriptBrain {
         rng: &mut ScriptRandom,
     ) -> Result<(), String> {
         let mut sys = Sysobj::new(0, position, yaw, stats, sstm);
-        sys.appear_way = 2;
+        // [Rewrite] One the room places without a record comes into being.
+        sys.appear_way = self.setup.carried.appear.map_or(2, i32::from);
         sys.set_class(self.setup.object_type, self.setup.target_type);
         self.entry_fields(&mut sys);
         self.fresh_world();
@@ -1884,14 +1908,18 @@ impl ScriptBrain {
             sys.medal = self.setup.carried.medals;
         }
         sys.entry_fly = self.setup.entry_flags >> 3 & 1 != 0;
-        // FUN_140411700, which every battle object's constructor starts
-        // with (types 3, 4, 12, 13, 21): team 2 (+0x4dc) unless
-        // FUN_1403baa60 (character 0x417 to 0x423).
-        if matches!(self.setup.object_type, 3 | 4 | 12 | 13 | 21)
-            && !(0x417..0x424).contains(&self.setup.character)
-        {
-            sys.team = 2;
-        }
+        // The team (+0x4dc) of the class the engine makes for the objentry's
+        // type (FUN_1403df930): 1 for the allies' (9, BTLNPC,
+        // FUN_140406940); 2 for the enemies' (ENEMYBASE, FUN_140411700)
+        // unless FUN_1403baa60 (character 0x417 to 0x423); 3 for the
+        // field's (FIELDOBJ, FUN_140419640) and the gimmicks' (13,
+        // GIMMICKOBJ, FUN_14041a210).
+        sys.team = match self.setup.object_type {
+            9 => SORA_TEAM.into(),
+            3 | 4 | 12 | 21 | 23 if !(0x417..0x424).contains(&self.setup.character) => 2,
+            2 | 5 | 6 | 8 | 11 | 13 | 14 => 3,
+            _ => sys.team,
+        };
     }
 
     fn fresh_world(&mut self) {
@@ -1927,7 +1955,7 @@ impl ScriptBrain {
         sys.model &= !enemy::sysobj::model_entry(sys.model);
         sys.sstm = sstm;
         // Its script's `btlobj_set_sheet` set these if it ran.
-        if sys.sheet == 0 {
+        if sys.sheet.is_none() {
             sys.hp = stats.max_hp;
             sys.stats = stats;
         }
@@ -2023,7 +2051,13 @@ impl ScriptBrain {
                 Some((n, id, o.sys.motion.serial))
             })
             .collect();
-        self.object.hold_or_let_go_of_player(&mut self.world, &env);
+        // FUN_1403b4980 tests this at the head of Sora's update, and the
+        // command he takes is carried out after it [I]: the act a command
+        // has the holder start has its motion, with its range 13, by the
+        // time of the next test, or M_EX670's Rodeo could never hold him.
+        if !std::mem::take(&mut self.sora_just_taken) {
+            self.object.hold_or_let_go_of_player(&mut self.world, &env);
+        }
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -2298,9 +2332,10 @@ impl ScriptBrain {
         std::mem::take(&mut self.strikes)
     }
 
-    /// Sora's guard turned an attack of the script back: it is marked
-    /// reflected and the script's reflect callback runs (FUN_1403d2140).
-    pub fn mark_attack_reflected(&mut self, slot: usize) {
+    /// Sora's attack of ATKP `turner` met one of the script's: it is marked
+    /// reflected (unless its row passes) and the script's reflect callback
+    /// runs (FUN_1403d2140).
+    pub fn mark_attack_reflected(&mut self, slot: usize, turner: u16, passes: bool) {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
@@ -2316,8 +2351,13 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        self.object
-            .attack_reflected(&mut self.world, &env, slot, PLAYER_OBJECT);
+        self.object.attack_reflected(
+            &mut self.world,
+            &env,
+            slot,
+            (PLAYER_OBJECT, i32::from(turner)),
+            passes,
+        );
         self.record_faults();
     }
 
@@ -2357,7 +2397,8 @@ impl ScriptBrain {
     /// The object's map collision body, from its model (the solver then
     /// keeps it out of the walls).
     /// The class `obj_set_bg_collision_type` set stays over the model's.
-    pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>) {
+    pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>, bodyless: bool) {
+        self.object.sys.bodyless = bodyless;
         let class = self.object.sys.map_class;
         self.object.sys.map_body = body.map(|mut b| {
             b.class = class.unwrap_or(b.class);
@@ -2825,6 +2866,13 @@ impl ScriptBrain {
                     self.pool_prizes
                         .push((model, words[1], [c(v[0]), c(v[1]), c(v[2])]));
                 }
+                Event::Service {
+                    name: name @ ("bg_hide" | "bg_show"),
+                    words,
+                    ..
+                } => self
+                    .bg_groups
+                    .push(((words[0] & 63) as u8, name == "bg_show")),
                 // FUN_14042e990: a NaN word is read as 0.
                 Event::Service {
                     name: "bg_set_belt_conveyor",
@@ -3862,8 +3910,8 @@ impl ScriptBrain {
     pub fn team(&self) -> i32 {
         self.object.sys.team
     }
-    /// The ENMP row `btlobj_set_sheet` bound (0 before any).
-    pub fn sheet(&self) -> i32 {
+    /// The ENMP row `btlobj_set_sheet` bound (none before any).
+    pub fn sheet(&self) -> Option<i32> {
         self.object.sys.sheet
     }
     /// The sheet's pools above pool 0 as (hp, max): the parts a boss's
@@ -3902,8 +3950,20 @@ impl ScriptBrain {
     pub fn pushes_player(&self) -> bool {
         self.object.sys.pushes_against(PLAYER_OBJECT)
     }
+    pub fn reacts(&self) -> bool {
+        self.object.reacts()
+    }
+    pub fn push_fixed(&self) -> bool {
+        self.object.push_fixed()
+    }
     pub fn targetable(&self) -> bool {
         self.object.targetable()
+    }
+    pub fn strikable(&self) -> bool {
+        self.object.strikable()
+    }
+    pub fn lockable(&self) -> bool {
+        self.object.lockable()
     }
     /// The spawn record's reaction command ([`Carried::command`]).
     pub fn spawn_command(&self) -> u16 {
@@ -3929,7 +3989,7 @@ impl ScriptBrain {
             (bit(9), rule::SPARED),
             (bit(10), rule::SPARED_BODY),
             (bit(11), rule::SPARED_BY_MEMBERS),
-            (sys.sheet == 0, rule::NO_SHEET),
+            (sys.sheet.is_none(), rule::NO_SHEET),
             (
                 sys.mode_flags() & 0x10 != 0 || sys.damage_in_air(),
                 rule::AIR,
@@ -4211,6 +4271,7 @@ impl ScriptBrain {
             .iter()
             .flatten()
             .filter(|o| !o.sys.gone && !o.sys.left && !o.sys.hit_shapes.is_empty())
+            .filter(|o| o.sys.flags & 1 << 3 == 0)
             .map(|o| {
                 let at = bevy::math::Vec3::from_array(o.sys.position);
                 let turn = bevy::math::Quat::from_rotation_y(o.sys.yaw);
@@ -4413,6 +4474,7 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
+        let was_held = self.holds_sora();
         self.object.fire(
             &mut self.world,
             &env,
@@ -4423,9 +4485,16 @@ impl ScriptBrain {
                 enemy::script::Slot::address(record),
             ],
         );
+        self.sora_just_taken = !was_held && self.holds_sora();
         self.drain_events();
         self.take_player_queue();
         self.record_faults();
+    }
+
+    /// Sora is attached to an object by this script (`obj_attach` on him).
+    fn holds_sora(&self) -> bool {
+        let sora = self.world.player_proxy.as_deref();
+        sora.is_some_and(|p| p.sys.attached.is_some())
     }
 
     /// FUN_1401cf370 (Genie's first update): his form command from the

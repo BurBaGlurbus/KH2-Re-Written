@@ -262,7 +262,7 @@ pub fn candidates(
     for actor in &gallery.actors {
         if let Some(battle) = &actor.battle
             && battle.error.is_none()
-            && battle.brain.targetable()
+            && battle.brain.lockable()
         {
             let groups = battle.assets.default_groups;
             let live = lock_shapes(
@@ -590,7 +590,7 @@ pub fn untargetable_but_present(
                 .iter()
                 .find(|a| a.id == actor)
                 .is_some_and(|a| match (&a.battle, &a.drawn_lock) {
-                    (Some(battle), _) => !battle.brain.targetable(),
+                    (Some(battle), _) => !battle.brain.lockable(),
                     (None, Some(lock)) => lock.shapes.is_empty(),
                     (None, None) => false,
                 })
@@ -621,7 +621,7 @@ fn pool_index(gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> u8 {
 }
 
 /// A target's HP pool, live: current and maximum HP of an enabled,
-/// targetable actor; a shape naming a pool above 0 reads that pool
+/// lockable actor; a shape naming a pool above 0 reads that pool
 /// (FUN_1403dd440: the target sheet's pool `index * 12`, +0 HP, +4 max).
 fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> Option<(i32, i32)> {
     let pool = pool_index(gallery, id);
@@ -640,7 +640,7 @@ fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> 
                 let lock = actor.drawn_lock.as_ref()?;
                 return (!lock.shapes.is_empty()).then_some((lock.hp, lock.max_hp));
             };
-            let battle = Some(battle).filter(|battle| battle.brain.targetable())?;
+            let battle = Some(battle).filter(|battle| battle.brain.lockable())?;
             match pool {
                 0 => Some((battle.brain.hp(), battle.assets.stats.max_hp)),
                 pool => battle.brain.pool(usize::from(pool)),

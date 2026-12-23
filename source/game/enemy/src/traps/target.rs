@@ -573,7 +573,7 @@ fn set_sheet(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(
     let n = args[1].as_int();
     let sheet = ctx.world.sheets.as_ref().and_then(|s| s.sheet(n));
     let sys = &mut ctx.object(id)?.sys;
-    sys.sheet = n;
+    sys.sheet = Some(n);
     if let Some(sheet) = sheet {
         sys.stats = sheet.stats;
         sys.hp = sheet.stats.max_hp;

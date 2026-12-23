@@ -37,7 +37,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Bumped when the bytes change shape.
-pub(super) const FORMAT: u8 = 10;
+pub(super) const FORMAT: u8 = 11;
 /// Enemies a message holds at most (the gallery's actors can be more: the
 /// others go in the next one).
 pub const MAX: usize = 24;
@@ -336,6 +336,9 @@ pub struct RoomShows {
     pub uv_speed: f32,
     pub tint: [u8; 3],
     pub vacuums: Vec<Option<enemy::world::Vacuum>>,
+    /// The map's groups the scripts have shown and hidden, a bit each
+    /// (`WorldSignals::script_groups`).
+    pub groups: [u64; 2],
 }
 
 impl Default for RoomShows {
@@ -345,6 +348,7 @@ impl Default for RoomShows {
             uv_speed: 1.,
             tint: NO_TINT,
             vacuums: Vec::new(),
+            groups: [0; 2],
         }
     }
 }
@@ -354,10 +358,12 @@ impl RoomShows {
         let pulls = &self.vacuums[..self.vacuums.len().min(MAX_PULLS)];
         let (belt, speed) = (self.belt != [0.; 3], self.uv_speed != 1.);
         let tint = self.tint != NO_TINT;
+        let groups = self.groups != [0; 2];
         w.u8(u8::from(belt)
             | u8::from(speed) << 1
             | u8::from(tint) << 2
-            | (pulls.iter().flatten().count() as u8) << 3);
+            | (pulls.iter().flatten().count() as u8) << 3
+            | u8::from(groups) << 6);
         if belt {
             self.belt.iter().for_each(|&v| w.f32(v));
         }
@@ -366,6 +372,12 @@ impl RoomShows {
         }
         if tint {
             self.tint.iter().for_each(|&v| w.u8(v));
+        }
+        if groups {
+            for g in self.groups {
+                w.u32(g as u32);
+                w.u32((g >> 32) as u32);
+            }
         }
         // (`vacuum_pull` reads no height.)
         for v in pulls.iter().flatten() {
@@ -399,8 +411,13 @@ impl RoomShows {
         if bits & 4 != 0 {
             m.tint = [r.u8()?, r.u8()?, r.u8()?];
         }
-        let n = usize::from(bits >> 3);
-        if n > MAX_PULLS {
+        if bits & 64 != 0 {
+            for g in &mut m.groups {
+                *g = u64::from(r.u32()?) | u64::from(r.u32()?) << 32;
+            }
+        }
+        let n = usize::from(bits >> 3 & 7);
+        if n > MAX_PULLS || bits & 128 != 0 {
             return None;
         }
         for _ in 0..n {
@@ -428,8 +445,15 @@ impl RoomShows {
 }
 
 /// What this game's enemies' scripts do to its room.
-fn room_of(gallery: &EnemyGallery, map: Option<&crate::area::MapWorld>) -> RoomShows {
-    let mut room = RoomShows::default();
+fn room_of(
+    gallery: &EnemyGallery,
+    map: Option<&crate::area::MapWorld>,
+    groups: [u64; 2],
+) -> RoomShows {
+    let mut room = RoomShows {
+        groups,
+        ..Default::default()
+    };
     if let Some(map) = map {
         (room.belt, room.uv_speed) = (map.belt, map.uv_speed);
     }
@@ -461,6 +485,13 @@ fn show_room(game: &mut Game, room: &RoomShows) {
         (map.belt, map.uv_speed) = (room.belt, room.uv_speed);
     }
     *lock(&TINT) = room.tint;
+    let had = game.world_signals.script_groups;
+    for (n, shown) in [(0, true), (1, false)] {
+        let new = room.groups[n] & !had[n];
+        let new = (0..64).filter(|bit| new >> bit & 1 != 0);
+        let new = new.map(|bit| (bit, shown));
+        game.world_signals.map_groups.extend(new);
+    }
     if !room.vacuums.is_empty() && !game.move_runner.holding() {
         let at = game.sora.player.position;
         let weight = game.sora_record.sora_weight;
@@ -469,8 +500,10 @@ fn show_room(game: &mut Game, room: &RoomShows) {
     }
 }
 
-/// [`Shown::blend`] of a motion that is all in.
+/// [`Shown::blend`] of a motion that is all in, and of one that is while its
+/// blend runs.
 const NO_BLEND: u8 = u8::MAX;
+const ALL_IN: u8 = 254;
 
 /// An enemy's own collision meshes as its game has them now: which are on (a
 /// bit each), whether they let what rides them off, and whether they are
@@ -588,7 +621,8 @@ mod fight {
     /// It holds the battle state from anywhere, or while a Sora is near.
     pub const BATTLE: u8 = 32;
     pub const BATTLE_NEAR: u8 = 64;
-    pub const ALL: u8 = 127;
+    /// It is on Sora's side (`enemy_battle_hits::sora_spares`).
+    pub const ALLY: u8 = 128;
 }
 
 /// One HIT shape of an enemy that is on, its centre from where it stands.
@@ -853,7 +887,7 @@ impl Shown {
         let shapes_of = |b: &[u8]| b.as_chunks::<ONE_BODY>().0.iter().map(Body::get).collect();
         let (&[fight, immune, body_n], after) = after.split_first_chunk::<3>()?;
         let body_n = usize::from(body_n);
-        if fight & !fight::ALL != 0 || body_n > MAX_BODY {
+        if body_n > MAX_BODY {
             return None;
         }
         (s.fight, s.immune) = (fight, immune);
@@ -1238,7 +1272,9 @@ fn shown_of(
     let (mut taking, mut solid) = (None, None);
     let mut parts = [shared_left::WHOLE; shared_left::PARTS];
     let mut made = Vec::new();
-    let (mut motion, mut blend) = (0, NO_BLEND);
+    // (One a script made is all in its new motion at once, but its place goes
+    // without that motion's turn while the blend runs.)
+    let (mut motion, mut blend) = (0, if a.made_blending { ALL_IN } else { NO_BLEND });
     let (mut stopped, mut cut) = (false, false);
     let mut centres = [[0; 3]; 2];
     let small = |v: f32| v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
@@ -1248,7 +1284,7 @@ fn shown_of(
         max_hp = b.assets.stats.max_hp;
         motion = b.brain.serial() as u16;
         if let Some(w) = b.brain.blend_weight() {
-            blend = (w * 254.).round() as u8;
+            blend = (w * f32::from(ALL_IN)).round() as u8;
         }
         stopped = b.brain.stopped();
         if let super::enemy_battle::Brain::Script(s) = &b.brain {
@@ -1283,12 +1319,14 @@ fn shown_of(
         // The shapes `enemy_target::candidates` gives this game's Sora.
         if b.brain.targetable() {
             let groups = b.assets.default_groups;
-            let live = super::enemy_target::lock_shapes(
-                &b.pose.targets,
-                |g| b.brain.group_on(g, groups),
-                &b.assets.unlockable_targets,
-            );
-            for (key, shape) in live {
+            let live = b.brain.lockable().then(|| {
+                super::enemy_target::lock_shapes(
+                    &b.pose.targets,
+                    |g| b.brain.group_on(g, groups),
+                    &b.assets.unlockable_targets,
+                )
+            });
+            for (key, shape) in live.into_iter().flatten() {
                 let (Ok(key), Some(l)) = (u8::try_from(key), lock.get_mut(locks)) else {
                     continue;
                 };
@@ -1302,7 +1340,7 @@ fn shown_of(
                 locks += 1;
             }
             // What `enemy_battle_hits::outgoing_contact` tests here.
-            if !untouchable {
+            if !untouchable && b.brain.strikable() {
                 if let super::enemy_battle::Brain::Script(s) = &b.brain {
                     taking = Some(s.taking());
                 }
@@ -1325,7 +1363,12 @@ fn shown_of(
         }
         // What `enemy_battle::tick` parts this game's Sora from.
         if b.brain.alive() && b.brain.pushes_sora() {
-            weight = b.assets.weight;
+            // (A weight of 0: nothing pushes it.)
+            weight = if b.brain.push_fixed() {
+                0.
+            } else {
+                b.assets.weight
+            };
             push = super::actor_push::shapes(&b.assets.obj_shapes, [0.; 3], a.yaw)
                 .iter()
                 .take(MAX_PUSH)
@@ -1358,6 +1401,10 @@ fn shown_of(
             (class & class_flag::ZAKO != 0, fight::ZAKO),
             (battle([f32::MAX; 3]), fight::BATTLE),
             (battle(b.brain.position()), fight::BATTLE_NEAR),
+            (
+                super::enemy_battle_hits::sora_spares(b.brain.team()),
+                fight::ALLY,
+            ),
         ] {
             if on {
                 bits |= bit;
@@ -1460,6 +1507,7 @@ fn reactions_of(a: &GalleryActor, tick: u64) -> Option<Reactions> {
         engaged,
         offers,
         records,
+        off: !b.brain.reaction_active(),
     })
 }
 
@@ -1599,7 +1647,7 @@ pub fn publish(
                 .as_ref()
                 .map_or_else(Default::default, |m| m.share.now()),
         ),
-        room: Some(room_of(&gallery, map)),
+        room: Some(room_of(&gallery, map, game.world_signals.script_groups)),
         refused: due_refused(game.tick),
     });
     shared_fight::told(noted as u32, &went);
@@ -1650,7 +1698,8 @@ impl Drawn {
         }
         let s = self.kept.get(&from)?;
         let past = (play - f64::from(from)) as f32;
-        let share = |s: &Shown| (s.blend != NO_BLEND).then(|| f32::from(s.blend) / 254.);
+        let share =
+            |s: &Shown| (s.blend != NO_BLEND).then(|| f32::from(s.blend) / f32::from(ALL_IN));
         let (mut at, mut yaw, mut key, mut blend) = (s.at, s.yaw, s.key, share(s));
         let mut carried = None;
         let same = |b: &Shown| (b.choice, b.motion) == (s.choice, s.motion);
@@ -2097,6 +2146,7 @@ fn drawn_fight(f: &mut shared_fight::DrawnFight, s: &Shown, here: Vec3) {
     f.class = (u32::from(on(fight::ENEMY)) * class_flag::ENEMY)
         | (u32::from(on(fight::ZAKO)) * class_flag::ZAKO);
     f.targetable = !s.body.is_empty();
+    f.ally = on(fight::ALLY);
     f.battle = [on(fight::BATTLE), on(fight::BATTLE_NEAR)];
     f.gate = gate_of(s.fight, s.immune);
     f.shapes.clear();
@@ -2516,10 +2566,13 @@ pub fn follow(
                     .collect(),
             });
         }
+        // It has turned with its motion's root there, as `turns_with_root` has
+        // it. (In a blow's motion of this game's own it has not.)
+        let turned = s.blend == NO_BLEND && motion & FLINCH == 0;
         if let Err(e) = gallery.pose_shown(
             id,
             (usize::from(choice), key),
-            (motion, blend),
+            (motion, blend, turned),
             (Vec3::from_array(at), yaw),
             shown,
         ) && tick.is_multiple_of(120)
@@ -2955,6 +3008,7 @@ mod tests {
                 attack: Some(77),
             }],
             records: [None, Some(5), None, None, None, None, None, None],
+            off: true,
         };
         let hidden = Shown {
             hidden: true,
@@ -2993,6 +3047,7 @@ mod tests {
             uv_speed: 1.5,
             tint: [10, 0x80, 0xff],
             vacuums: vec![pull(200.)],
+            groups: [1 << 40 | 2, 1],
         });
         m.refused = vec![(1, 812), (3, 9)];
         m.scale = (2, 7);
@@ -3094,6 +3149,7 @@ mod tests {
             uv_speed: 2.,
             tint: [1; 3],
             vacuums: vec![pull(1.); MAX_PULLS],
+            groups: [u64::MAX; 2],
         });
         full.refused = vec![(1, 2); MAX_REFUSED];
         let b = encode(&full);
@@ -3145,6 +3201,27 @@ mod tests {
             RoomShows::default()
         );
         assert_eq!(RoomShows::now(None, 0), RoomShows::default());
+    }
+
+    /// Who fights on Sora's side is no more struck in a guest's game than in
+    /// the host's.
+    #[test]
+    fn an_ally_of_the_battle_is_one_in_a_guest_s_game() {
+        use super::super::enemy_battle_hits::sora_spares;
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(sora_spares),
+            [true, true, false, false, false]
+        );
+        let mut f = shared_fight::DrawnFight::default();
+        for (bits, ally) in [(fight::ALLY | fight::BATTLE, true), (fight::ENEMY, false)] {
+            let s = Shown {
+                fight: bits,
+                ..one(1)
+            };
+            let back = decode(&encode(&message(vec![s], vec![], vec![]))).expect("read");
+            drawn_fight(&mut f, &back.list[0], Vec3::ZERO);
+            assert_eq!(f.ally, ally);
+        }
     }
 
     /// An object an enemy's script made keeps what struck it as it flies on,

@@ -891,6 +891,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let enemy_battle::Brain::Script(a) = &mut battle.brain else {
             continue;
         };
+        game.world_signals.map_groups.append(&mut a.bg_groups);
         // The belts (FUN_140431930) and the map's UV scrolls (FUN_140431980).
         if let super::RoomWorld::Map(w) = &mut game.world {
             let belt = a.bg_belt.take();

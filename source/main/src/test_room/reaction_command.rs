@@ -505,8 +505,8 @@ impl rc::Env for World<'_> {
             return false;
         }
         let owner = self.actors.iter().find(|a| a.id as u32 == owner);
-        if owner.is_some_and(is_drawn) {
-            return false;
+        if let Some(drawn) = owner.filter(|a| is_drawn(a)) {
+            return drawn.drawn_fight.as_ref().is_some_and(|f| f.reactions.off);
         }
         owner
             .and_then(|a| a.battle.as_ref())
@@ -1301,7 +1301,11 @@ pub fn tick(
         .take()
         .and_then(|k| match k.checked_sub(ENEMY_RECORD) {
             Some(r) => enemy_record(actors, r).map(|(owner, cmd)| (k, owner, cmd)),
-            None => enemy_deck(actors).and_then(|(owner, rows)| Some((k, owner, *rows.get(k)?))),
+            None => enemy_deck(actors).and_then(|(owner, rows)| {
+                // [Test aid] The story fights' player reads the rows.
+                let k = super::story_fights::deck_row(k, rows)?;
+                Some((k, owner, *rows.get(k)?))
+            }),
         });
     if let Some((k, owner, command)) = picked {
         let row = commands.rows.get(&command).copied();

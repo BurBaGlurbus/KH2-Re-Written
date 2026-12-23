@@ -5,7 +5,7 @@
 - Owner: story-fights thread
 - Prerequisites: T1547
 - Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built, and seen in the fight that shows it; the fight itself is not won yet
+- State: built, and seen in the fight that shows it; the fight is won
 - Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat2` and step 392 of the runs before it; listing of N_EX760_BTL_WILLY
 
 ## What was wrong
@@ -30,7 +30,7 @@ the air modes end it (`sysobj/air.rs`, `sysobj/frame.rs`).
 | Check | Result |
 | --- | --- |
 | After, step 392 (`runs/boatC`, `runs/peteB`) | PASS for the change: Pete leaves his shell each time and fights on, 783 HP down to 133 |
-| Step 392 won | FAIL: `boatC` ran out of time with Pete at 156 HP; in `peteB` he and Sora walked off the falling lift of the fourth scene (suspected, not traced) |
+| Step 392 won | PASS after T1552 to T1554 (`runs/platB`): first try, 11742 ticks. FAIL before: `boatC` ran out of time with Pete at 156 HP; in `peteB` he and Sora fell through the lift of the fourth scene, whose floor never came (T1552) |
 | `rustfmt --check` and `cargo clippy` on the touched files | PASS (no warning in the changed code) |
 | Full test suite | NOT RUN (owner's rule) |
 
@@ -41,7 +41,7 @@ motion there is not traced.
 
 ## Verdict
 
-PASS for the change. The fight is not won yet. Not compared by hand beside the original.
+PASS for the change, and the fight is won. Not compared by hand beside the original.
 
 ## Next task
 

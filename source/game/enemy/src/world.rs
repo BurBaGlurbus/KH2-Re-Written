@@ -1579,9 +1579,8 @@ pub struct World {
     /// list gives them all the same store.
     pub teamwork: Arc<Mutex<Teamwork>>,
     next_magic: u32,
-    /// The global control-off bits (DAT_142a171e8) and the hidden map parts.
+    /// The global control-off bits (DAT_142a171e8).
     pub control_off: Vec<u32>,
-    pub bg_hidden: u64,
     /// The stand-in traps reach when a script names Sora (see [`PLAYER_OBJECT`]).
     pub player_proxy: Option<Box<Object>>,
     /// The stand-in for the host's first party member, made the first time
@@ -1796,7 +1795,6 @@ impl Default for World {
             teamwork: Default::default(),
             next_magic: 0,
             control_off: Vec::new(),
-            bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
             member_proxies: Vec::new(),
@@ -2121,8 +2119,20 @@ impl World {
     /// holder's bone when the host knows it, else the holder's origin. `me` is
     /// the object the host runs itself, outside the list.
     pub fn follow_attachments(&mut self, env: &dyn Env, me: Option<&mut Object>) {
+        // FUN_1403b50f0's matrix of one of the holder's own bones: where it
+        // is, and the way what hangs on it faces. FUN_1403ccb90 turns the
+        // second and third axis of such a bone round for it, as FUN_1401a7af0
+        // turned the skeleton's, so its model stands along the bone's own
+        // axes and looks down the third. [I] Its lean is left out.
+        let on_bone = |holder: ObjId, bone: i32| {
+            let m = env.bone_matrix(holder, u32::try_from(bone).ok().filter(|b| *b < 0x4000)?)?;
+            Some(([m[12], -m[13], -m[14]], m[8].atan2(-m[10])))
+        };
         let place = |holder: ObjId, bone: i32, world: &World, own: Option<&Object>| {
             if let Some(p) = env.attach_point(holder, bone) {
+                return Some(p);
+            }
+            if let Some((p, _)) = on_bone(holder, bone).filter(|_| holder != PLAYER_OBJECT) {
                 return Some(p);
             }
             if holder == PLAYER_OBJECT {
@@ -2138,13 +2148,18 @@ impl World {
         // FUN_1403ccb90 on its holder's own frame: moved by where its own
         // motion's root is now, turned with the holder (FUN_1403c7b20: by
         // nothing while it blends), and without flag bit 1 it faces as the
-        // holder does. [U] A bone's own turn is not read here, and what Sora
-        // holds is placed by the host.
+        // holder does, or as the bone it hangs on. What Sora holds is placed
+        // by the host.
         let carry = |object: &mut Object, a: crate::sysobj::Attach, holder_yaw: Option<f32>| {
-            let Some(yaw) = holder_yaw.filter(|_| matches!(a.bone, 0x4000 | 0x4002)) else {
+            let yaw = holder_yaw.and_then(|yaw| match a.bone {
+                0x4000 | 0x4002 => Some(yaw),
+                bone => on_bone(a.to, bone).map(|(_, yaw)| yaw),
+            });
+            let Some(yaw) = yaw else {
                 return;
             };
             let sys = &mut object.sys;
+            let turn = sys.motion.root_yaw;
             if sys.motion.blend <= 0. {
                 let clips = env.clips(sys.model);
                 let root = clips.root_place(sys.motion.slot, sys.motion.tick);
@@ -2154,7 +2169,7 @@ impl World {
                 sys.position[2] += root[2] * cos - root[0] * sin;
             }
             if a.flags & 2 == 0 {
-                sys.yaw = yaw;
+                sys.yaw = yaw + turn;
             }
         };
         let facing = |holder: ObjId, world: &World, own: Option<&Object>| {
@@ -2466,16 +2481,6 @@ impl World {
             } else {
                 *word &= !bit;
             }
-        }
-    }
-
-    /// `trap_bg_hide` / `trap_bg_show`: whether map part `index` shows.
-    pub fn set_bg_part(&mut self, index: u32, shown: bool) {
-        let bit = 1u64 << (index & 63);
-        if shown {
-            self.bg_hidden &= !bit;
-        } else {
-            self.bg_hidden |= bit;
         }
     }
 
@@ -2845,6 +2850,7 @@ impl Ctx<'_> {
                 }
                 // His last step (+0xa38), for `obj_get_moved` (1:62) on him.
                 proxy.sys.moved = self.env.player_velocity();
+                proxy.sys.riding = self.env.player_riding();
                 if self.world.player_faced.is_none() {
                     proxy.sys.yaw = self.env.player_yaw();
                 }

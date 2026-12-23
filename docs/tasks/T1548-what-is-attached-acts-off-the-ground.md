@@ -5,7 +5,7 @@
 - Owner: story-fights thread
 - Prerequisites: T1547
 - Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built, and seen in the fight that shows it; the fight itself is not won yet
+- State: built; the fight that shows it is won
 - Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat6` (before), `runs/boat7` (after), step 389; routines in `dec8`; listing of F_WI390
 
 ## What was wrong
@@ -30,7 +30,7 @@ The wait asks whether the object is attached first (`object.rs`, `tick_acts`).
 | --- | --- |
 | Before (`boat6`) | `roll_crane` waits at its first instruction from tick 2661 to the end |
 | After (`boat7`) | PASS: the crane swings out at tick 2661 and offers its command |
-| Step 389 won | FAIL: the crane swings to the wrong place, because the boat is not turned by its own motion (T1551, open) |
+| Step 389 won | PASS with T1549, T1551 and T1553 (`runs/boatF`, first try, 45 of 45 HP) |
 | `rustfmt --check` and `cargo clippy` on the touched files | PASS (no warning in the changed code) |
 | Full test suite | NOT RUN (owner's rule) |
 

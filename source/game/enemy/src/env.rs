@@ -17,6 +17,14 @@ pub trait Clips {
     fn root_place(&self, _slot: usize, _tick: u32) -> Vec3 {
         [0.; 3]
     }
+    /// The root's heading at `tick`, in model space.
+    fn root_yaw(&self, _slot: usize, _tick: u32) -> f32 {
+        0.
+    }
+    /// The root's turn over the step after `tick`.
+    fn root_turn(&self, _slot: usize, _tick: u32) -> f32 {
+        0.
+    }
     /// Motion clock producer: the native 0 -> 2 first step, then +1.
     fn advance(&self, _slot: usize, tick: u32) -> u32 {
         tick.saturating_add(1)
@@ -189,6 +197,10 @@ pub trait Env {
     /// Whether the map blocks the line between two points.
     fn line_blocked(&self, from: Vec3, to: Vec3) -> bool {
         self.line_hit(from, to).is_some()
+    }
+    /// The object mesh Sora stands on (obj+0x9d8, `obj_is_ride` on him).
+    fn player_riding(&self) -> Option<Riding> {
+        None
     }
     /// Whether Sora is off the ground (`obj_is_air` on him).
     fn player_air(&self) -> bool {

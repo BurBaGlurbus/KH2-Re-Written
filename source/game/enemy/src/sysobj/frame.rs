@@ -43,6 +43,8 @@ impl Sysobj {
                 m.tick = 0;
                 m.blend = 0.;
                 m.blend_elapsed = 0;
+                m.root_yaw = clips.root_yaw(m.slot, 0);
+                m.root_turn += m.root_yaw;
                 stepped = true;
             } else {
                 m.blend = m.blend_duration - m.blend_elapsed as f32;
@@ -50,6 +52,8 @@ impl Sysobj {
         } else {
             m.tick = clips.advance(m.slot, m.tick);
             m.root_step = clips.root_delta(m.slot, old);
+            m.root_turn += clips.root_turn(m.slot, old);
+            m.root_yaw = clips.root_yaw(m.slot, m.tick);
             stepped = true;
         }
         if stepped {
@@ -114,6 +118,24 @@ impl Sysobj {
         }
     }
 
+    /// FUN_1403b7ca0: the object turns by what its motion's root turned, and
+    /// so does the heading it is after (+0x7a8). A carried object has its
+    /// holder's heading instead.
+    fn take_root_turn(&mut self) {
+        let turn = std::mem::take(&mut self.motion.root_turn);
+        if turn == 0. || self.attached.is_some() {
+            return;
+        }
+        self.yaw = wrap(self.yaw + turn);
+        self.wish_yaw = self.wish_yaw.map(|yaw| wrap(yaw + turn));
+    }
+
+    /// The heading the root's steps are along (FUN_1403b7ca0): the object's
+    /// without the turn its motion's root has made.
+    pub(super) fn root_frame(&self) -> f32 {
+        self.yaw - self.motion.root_yaw
+    }
+
     /// The rest of a frame after the script: heading, root motion, physics.
     pub fn end_tick(&mut self, env: &dyn Env) {
         if self.gone {
@@ -146,6 +168,7 @@ impl Sysobj {
             let step = self.turn_rate.max(0.) * 2.;
             self.yaw = wrap(self.yaw + delta.clamp(-step, step));
         }
+        self.take_root_turn();
         // FUN_1403cc730: the alpha fade (+0xa08), then the texture fade
         // (+0xaa4), run with the frame.
         self.fade.step(1.0);
@@ -206,7 +229,7 @@ impl Sysobj {
             // walk sets a request of speed 1 along her facing on top of her
             // walk clip's root motion.
             let root = self.motion.root_step;
-            let (sin, cos) = self.yaw.sin_cos();
+            let (sin, cos) = self.root_frame().sin_cos();
             let request = if self.move_speed > 0. {
                 self.move_direction.map(|v| v * self.move_speed)
             } else {

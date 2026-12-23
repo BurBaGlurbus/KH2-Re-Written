@@ -42,7 +42,9 @@ impl Player {
     }
 
     /// A script's `method_obj_jump` on him (FUN_1403cbb00): the apex above where
-    /// he stands and a speed along the heading, under the motion he plays.
+    /// he stands and a speed along the heading, under the motion he plays. With
+    /// JUMP started on him by the same script it is his own jump, which waits
+    /// for JUMP's take-off but can't be cut (the hung platform F_WI360).
     pub fn script_jump(&mut self, direction: [f32; 3], height: f32, speed: f32) {
         let len = direction[0].hypot(direction[2]);
         let dir = if len > 0. {
@@ -50,6 +52,21 @@ impl Player {
         } else {
             [0.; 2]
         };
+        if let Some(blend) = self.script_leap.take() {
+            self.pending_jump = Some((height, dir.map(|d| d * speed)));
+            self.jump_cut = JumpCut::default();
+            self.vertical_speed = 0.;
+            self.quick_run = None;
+            self.scripted_air = false;
+            self.cast = None;
+            self.action = Action::Jump;
+            self.frame = 0;
+            self.lifted = false;
+            self.blend = blend;
+            self.begin_blend();
+            self.arm();
+            return;
+        }
         self.arc = actor_physics::Arc::launch(self.position[1], height);
         self.sampler.reset();
         self.air_velocity = [dir[0] * speed, dir[1] * speed];
@@ -358,6 +375,10 @@ impl Player {
     /// and replaces what was queued.
     pub fn capture_motion(&mut self, motion: u16, blend: f32, clips: &Clips) -> bool {
         self.queued.clear();
+        if motion == 3 && clips.scripted_clip(motion).is_none() {
+            self.script_leap = Some(blend);
+            return true;
+        }
         let grounded = std::mem::take(&mut self.on_ground_mode);
         let started = self.start_motion_id(motion, blend, clips);
         if started && grounded {

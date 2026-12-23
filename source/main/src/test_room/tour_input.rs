@@ -141,6 +141,19 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         if game.unattended.autoplay_end == AUTOPLAY_TALK_END || game.tours.npc {
             // The talk room's and the townspeople's unattended runs stand still.
             (Vec2::ZERO, false, false)
+        } else if game.sora.player.cycle_tuning.is_some() && super::story_fights::on() {
+            if super::current_event::is_current(game) {
+                (Vec2::ZERO, false, false)
+            } else {
+                let goal = cycle_goal_stick(game);
+                let (side, swings) = super::story_fights::ride(game, tick);
+                let stick = if goal == Vec2::ZERO {
+                    Vec2::X * side
+                } else {
+                    goal
+                };
+                (stick, false, swings)
+            }
         } else if game.sora.player.cycle_tuning.is_some()
             && visual::env::var("KH2RW_CYCLE_ATTACK") == Some("aim")
         {
@@ -399,7 +412,8 @@ pub fn casts(
 /// stick leans toward it (a goal zone narrower than the lane). Not a rule of
 /// the original.
 fn cycle_goal_stick(game: &Game) -> Vec2 {
-    let goal = visual::env::var("KH2RW_CYCLE_GOAL").and_then(|v| {
+    let goal = visual::env::var("KH2RW_CYCLE_GOAL").or(super::story_fights::gate());
+    let goal = goal.and_then(|v| {
         let (x, z) = v.split_once(':')?;
         Some(Vec3::new(
             x.trim().parse().ok()?,

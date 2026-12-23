@@ -325,32 +325,41 @@ impl Object {
         }
     }
 
-    /// A guard turned the attack back (FUN_1403d2140): it is marked reflected
-    /// by `reflecter`, and the reflect callback runs with the AI object it
-    /// was registered with, the attack and the reflecter.
+    /// `reflecter`'s attack of ATKP `turner` met this one (FUN_1403d2140):
+    /// it is marked reflected unless it passes (its row's RefactSelf 2), and
+    /// the reflect callback runs with the AI object it was registered with,
+    /// the attack and the other attack. That one has no object here: a record
+    /// stands in for it while the callback runs, as in [`Self::attack_reached`].
     pub fn attack_reflected(
         &mut self,
         world: &mut World,
         env: &dyn Env,
         slot: usize,
-        reflecter: ObjId,
+        (reflecter, turner): (ObjId, i32),
+        passes: bool,
     ) {
         let Some(Some(a)) = world.attacks.get_mut(slot) else {
             return;
         };
         a.reflect_count = a.reflect_count.wrapping_add(1);
-        a.flags |= crate::attack::flag::REFLECTED;
-        a.reflecter = Some(reflecter);
+        if !passes {
+            a.flags |= crate::attack::flag::REFLECTED;
+            a.reflecter = Some(reflecter);
+        }
         let (callback, by) = (a.reflect_callback, a.callback_object);
         let Some((entry, ai)) = callback else {
             return;
         };
-        let args = [
-            Slot::address(ai),
-            Slot::address(crate::world::ATTACK_HANDLES + 0x100 * slot as u32),
-            Slot::address(object_handle(reflecter)),
-        ];
+        let mut other = crate::attack::Attack::new(Some(reflecter), turner, -1, 0, 1);
+        world.attack_serial += 1;
+        other.serial = world.attack_serial;
+        let other = world.add_attack(other);
+        let handle = |i: usize| Slot::address(crate::world::ATTACK_HANDLES + 0x100 * i as u32);
+        let args = [Slot::address(ai), handle(slot), handle(other)];
         self.run_callback_of(world, env, by, entry, &args);
+        if let Some(s) = world.attacks.get_mut(other) {
+            *s = None;
+        }
     }
 
     /// Run a callback on the object that registered it: `self`, or one of the
@@ -597,6 +606,25 @@ impl Object {
             self.sys.move_speed = 0.;
         }
         self.finish_ground(world, env);
+    }
+
+    /// FUN_1403ba4c0: it offers its reaction commands. Not while its script
+    /// has them off (`obj_set_flag(6)`, +0x120 bit 6) or range 0x22 of its
+    /// motion holds (+0x18c bit 27).
+    pub fn reacts(&self) -> bool {
+        self.targetable()
+            && self.sys.flags & 1 << 6 == 0
+            && self.sys.motion.flags.word & 0x800_0000 == 0
+    }
+
+    /// FUN_1403ba7d0 besides a zero weight: nothing pushes it. Its script
+    /// says so (`obj_set_flag(2)`, +0x120 bit 2), range 0x1f of its motion
+    /// does (+0x18c bit 25), its mode does (+0xc bit 2), or it is carried.
+    pub fn push_fixed(&self) -> bool {
+        self.sys.flags & 1 << 2 != 0
+            || self.sys.motion.flags.word & 0x200_0000 != 0
+            || self.sys.attached.is_some()
+            || self.sys.mode_flags() & 4 != 0
     }
 
     /// FUN_1403b9090's ground transition, after the solve: the act manager's

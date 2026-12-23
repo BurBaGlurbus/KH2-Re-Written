@@ -160,7 +160,10 @@ fn fight_foe(
             let given_up = super::story_fights::given_up(a.id, game.tick);
             // (One thrown high up comes down by itself: another first.)
             let high = at.y - sora.y > 450.;
-            let rank = if near < 400. && !given_up && !high {
+            // (Nor one its script lets nothing hit, while another stands:
+            // the steamboat that sucks Sora in, in Pete's last fight.)
+            let out = !b.brain.strikable();
+            let rank = if near < 400. && !given_up && !high && !out {
                 near
             } else {
                 let far = (at - sora).length();
@@ -168,6 +171,13 @@ fn fight_foe(
                     + far
                     + if b.brain.targetable() { 0. } else { 1e6 }
                     + if given_up { 1e5 } else { 0. }
+                    + match (out, gallery.catalog.entries[a.entry].object_type) {
+                        (false, _) => 0.,
+                        // (A boss hides for a while: near it, not under
+                        // Dark Thorn's chandelier.)
+                        (true, 3) => 3000.,
+                        (true, _) => 1e6,
+                    }
                     + if high { 5000. } else { 0. }
             };
             let act = b.brain.description().to_lowercase();
@@ -193,7 +203,9 @@ fn fight_foe(
                 })
                 .map(|(s, _, command)| {
                     let first = super::story_fights::worth_any_way(*command as u16);
-                    (s.centre - (sora + Vec3::Y * 85.), s.radius, first)
+                    let wide = !super::story_fights::shown_far_off(*command as u16);
+                    let radius = if wide { s.radius } else { 0. };
+                    (s.centre - (sora + Vec3::Y * 85.), radius, first)
                 })
                 .min_by(|a, b| a.0.length().total_cmp(&b.0.length()))
                 .filter(|&(way, radius, first)| {
@@ -232,6 +244,21 @@ fn fight_foe(
         .map(|(_, f)| super::story_fights::Foe { crowd, ..f })
 }
 
+/// It left the room without dying.
+fn left_alive(a: &enemy_gallery::GalleryActor) -> bool {
+    (a.battle.as_ref()).is_some_and(|b| b.brain.gone() && !b.brain.died())
+}
+
+/// Whether a spawn record's enemy that left alive is made again by its group
+/// (spawn type 2). FUN_1403ffd90: such a one stays in its unit's count and
+/// joins it no second time; any other that leaves alive is counted down as
+/// a dead one is.
+fn made_again(objects: &[::area::SpawnObject], serial: u16) -> bool {
+    (objects.iter())
+        .flat_map(|o| o.point.entities.iter())
+        .any(|e| e.serial == serial && e.spawn_type == 2)
+}
+
 fn units_tick(
     state: &mut AreaEnemies,
     gallery: &enemy_gallery::EnemyGallery,
@@ -243,8 +270,13 @@ fn units_tick(
         let actor = gallery.actors.iter().find(|a| a.spawn_serial == serial);
         match actor {
             Some(a) => {
+                let left = left_alive(a);
+                if left && made_again(objects, serial) {
+                    state.unit_seen.remove(&serial);
+                    continue;
+                }
                 state.unit_seen.insert(serial);
-                if a.battle.as_ref().is_some_and(|b| !b.brain.alive()) {
+                if left || a.battle.as_ref().is_some_and(|b| !b.brain.alive()) {
                     down.push(serial);
                 }
             }
@@ -286,6 +318,18 @@ fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
     }
     made_one(state, s.point);
     state.unit_of.insert(s.entity.serial, s.point);
+}
+
+/// An enemy its group makes: the room's load counted it already, and its
+/// maker (FUN_1403fe6f0) adds nothing, so one made again after its death
+/// (a wave that starts over) counts down once more but not up.
+fn rejoin_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
+    if state.made.get(s.point).is_none_or(|&n| n == 0) {
+        return join_unit(state, source, s);
+    }
+    if counted(source, s.entity.object) && s.entity.serial != 0 {
+        state.unit_of.entry(s.entity.serial).or_insert(s.point);
+    }
 }
 
 /// A unit counts one more made enemy: +0x28 rises and +0x24 takes it.
@@ -633,6 +677,7 @@ fn place(
     let at = at.unwrap_or(Vec3::new(x, -y, -z));
     let carried = super::enemy_script::Carried {
         command: s.entity.reaction,
+        appear: Some(s.entity.spawn_type),
         ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
     };
     gallery.queue_spawn_with(
@@ -675,6 +720,7 @@ fn resume(
     );
     let carried = super::enemy_script::Carried {
         command: s.entity.reaction,
+        appear: Some(s.entity.spawn_type),
         ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
     };
     let args = [s.entity.arg1 as i32, s.entity.arg2 as i32];
@@ -1482,7 +1528,7 @@ pub fn tick(
             let at = free_point(&mut state, &env, flying, g.place, Vec3::new(x, -y, -z));
             let world = area.current.world;
             if let Some(p) = place(&mut gallery, &g.spawn, Some(at), game.sephiroth, world) {
-                join_unit(&mut state, &area.source, &g.spawn);
+                rejoin_unit(&mut state, &area.source, &g.spawn);
                 placed.push(p);
             } else {
                 // Not made (the list is full): off the made list again, so a
@@ -1711,6 +1757,9 @@ pub fn tick(
         let objects = &mut area.current.state.objects;
         if !died || !stays_down(objects, serial) {
             state.listed.remove(serial);
+        }
+        if !died && made_again(objects, serial) {
+            state.unit_seen.remove(&serial);
         }
         if let Some(o) =
             (objects.iter_mut()).find(|o| o.point.entities.iter().any(|e| e.serial == serial))

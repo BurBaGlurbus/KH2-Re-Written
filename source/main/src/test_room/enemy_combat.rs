@@ -14,6 +14,23 @@ type Result<T> = std::result::Result<T, String>;
 /// evaluation they are from.
 pub type Skeleton = (Vec<[[f32; 4]; 4]>, data::motion_eval::Evaluated);
 
+/// What of its motion's root an actor's pose keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootPose {
+    /// All of it: the actor stays where it is and the pose moves.
+    Kept,
+    /// The actor has moved by it; the pose keeps its turn.
+    Moved,
+    /// The actor has moved and turned by it (FUN_1403ccb90).
+    Turned,
+}
+
+impl RootPose {
+    pub fn of(turned: bool) -> Self {
+        if turned { Self::Turned } else { Self::Moved }
+    }
+}
+
 /// The attack table of these bytes: the one read last when they are the same.
 fn attack_table(bytes: &[u8]) -> Result<std::sync::Arc<battle_tables::AttackTable>> {
     type Read = (Vec<u8>, std::sync::Arc<battle_tables::AttackTable>);
@@ -206,6 +223,8 @@ pub struct EnemyCombat {
     /// The map collision body (see [`map_body`]); `None` for the classes
     /// whose constructor is not traced, which keep the host's movement.
     pub map_body: Option<enemy::env::MapBody>,
+    /// The model has no such shape, so the object never meets the map.
+    pub bodyless: bool,
     /// Body shapes (kind 1, groups on by default) and objentry weight
     /// (+0x50): Sora and it push each other apart (FUN_14040ad70).
     pub obj_shapes: Vec<object_collision::Entry>,
@@ -257,7 +276,7 @@ pub fn mesh_matrix(bone: i32, bones: &ActorBones, position: Vec3, yaw: f32) -> O
     // [`origin_offset`], a bone's through its matrix less the root its
     // position already carries.
     let local = match bone {
-        0x4000 => Mat4::from_diagonal(Vec4::new(-1., -1., 1., 1.)),
+        0x4000 => flip,
         b if b >= 0 => {
             Mat4::from_translation(-bones.removed_root) * *bones.matrices.get(b as usize)?
         }
@@ -295,15 +314,17 @@ pub fn centre_offsets(entries: &[object_collision::Entry], groups: u32) -> [Vec3
 /// objentry types 3 and 12 (bosses, FUN_1403f8da0), 4 and 21 (ordinary
 /// enemies, FUN_140419e30 / FUN_14041ab50) on FUN_1403db840 and type 13 on
 /// FUN_14041a210, which all start with FUN_140411700. Every object's base
-/// (FUN_1403d2da0 -> FUN_1403da940) reads the body; type 9 (FUN_140406940:
+/// (FUN_1403d2da0 -> FUN_1403da940) reads the body; type 23 (FUN_14041a800)
+/// starts as they do; type 9 (FUN_140406940:
 /// Beast's Castle's servants, the Sidecar) clears the class bits of +0x740,
-/// so it walks on the polygons Sora does (class 0).
+/// so it walks on the polygons Sora does (class 0). Types 8 and 14, a room's
+/// fixtures, are FUN_140419640's: class 1 whatever the entry says.
 fn map_body(
     collision: &[object_collision::Entry],
     object_type: u8,
     flags: u16,
 ) -> Option<enemy::env::MapBody> {
-    if !matches!(object_type, 3 | 4 | 9 | 12 | 13 | 21) {
+    if !matches!(object_type, 3 | 4 | 8 | 9 | 12 | 13 | 14 | 21 | 23) {
         return None;
     }
     let e = collision.iter().find(|e| e.kind == 0 || e.kind == 4)?;
@@ -312,10 +333,10 @@ fn map_body(
         height: f32::from(e.height),
         offset: f32::from(e.position_height),
         mode: u32::from(e.kind != 0),
-        class: if object_type == 9 {
-            0
-        } else {
-            1 + u32::from(flags >> 3 & 1)
+        class: match object_type {
+            9 => 0,
+            8 | 14 => 1,
+            _ => 1 + u32::from(flags >> 3 & 1),
         },
     })
 }
@@ -438,6 +459,7 @@ impl EnemyCombat {
             .find(|e| e.kind == 1)
             .map_or(0., |e| f32::from(e.radius));
         let map_body = map_body(&collision, object.object_type, object.flags);
+        let bodyless = !collision.iter().any(|e| e.kind == 0 || e.kind == 4);
         let obj_shapes = collision
             .iter()
             .filter(|e| e.kind == 1 && default_groups >> (e.group & 31) & 1 != 0)
@@ -602,6 +624,7 @@ impl EnemyCombat {
             patn,
             wall_radius,
             map_body,
+            bodyless,
             obj_shapes,
             weight,
             centres,
@@ -678,9 +701,9 @@ impl EnemyCombat {
         frame: f32,
         position: Vec3,
         yaw: f32,
-        apply_root: bool,
+        root_pose: RootPose,
     ) -> Result<(ShapePose, ActorBones)> {
-        let (pose, bones, _) = self.sample_kept(kind, motion, frame, position, yaw, apply_root)?;
+        let (pose, bones, _) = self.sample_kept(kind, motion, frame, position, yaw, root_pose)?;
         Ok((pose, bones))
     }
 
@@ -692,24 +715,26 @@ impl EnemyCombat {
         frame: f32,
         position: Vec3,
         yaw: f32,
-        apply_root: bool,
+        root_pose: RootPose,
     ) -> Result<(ShapePose, ActorBones, Skeleton)> {
         if !position.is_finite() || !yaw.is_finite() || !frame.is_finite() {
             return Err("combat pose inputs must be finite".into());
         }
         // The shapes follow the bones only: the skeleton is evaluated without
         // skinning the model's vertices, which nothing here reads.
-        let skeleton = kind
-            .model
-            .skinning
-            .evaluated_matrices(&motion.motion, frame)
-            .map_err(|e| e.to_string())?;
+        let skinning = &kind.model.skinning;
+        let skeleton = if root_pose == RootPose::Turned {
+            skinning.unturned_matrices(&motion.motion, frame)
+        } else {
+            skinning.evaluated_matrices(&motion.motion, frame)
+        }
+        .map_err(|e| e.to_string())?;
         let (matrices, evaluated) = &skeleton;
         if !kind.model.skinning.bones_match(matrices) {
             return Err("skin matrix count mismatch".into());
         }
         let matrices: Vec<_> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
-        let root = if apply_root {
+        let root = if root_pose == RootPose::Kept {
             Vec3::ZERO
         } else {
             Vec3::from_array(evaluated.root_translation)
@@ -841,11 +866,13 @@ fn reaction_shapes(entries: &[object_collision::Entry], bones: usize) -> Vec<(Hi
 }
 
 /// A shape on the actor's origin (FUN_1403b50f0 case 0x4000) is offset by the
-/// object's rotation (+0x40) in engine axes, where up is -y and the engine yaw
-/// is pi minus the scene's: in the frame a scene yaw turns, x and y change sign.
-/// [`attack_shapes`]'s `[0, -200, -281]` of B_BB100 stands above the floor.
+/// object's rotation (+0x40) in engine axes, where up is -y. That rotation is
+/// the heading plus pi: an object looks along its matrix's -z (FUN_1403b56e0
+/// reads an attached one's heading so, FUN_1403b7ca0 turns the motion's step
+/// by either). So the offset goes to the scene like any point of a model:
+/// `[0, -200, -281]` of B_BB100's attack is 200 over the floor, 281 ahead.
 pub fn origin_offset(offset: Vec3) -> Vec3 {
-    Vec3::new(-offset.x, -offset.y, offset.z)
+    Vec3::new(offset.x, -offset.y, -offset.z)
 }
 
 /// The kind-18 camera-collision spheres FUN_140167c20 collects through

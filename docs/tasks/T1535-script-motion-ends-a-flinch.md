@@ -51,5 +51,4 @@ This is for every enemy whose act starts on the hit that sets it off, not the Hy
 
 ## Verdict
 
-PASS at run level for the length of the stun. The Hydra's fight is not won yet, and what command 238
-opens has not been played. Next: T1527's list.
+PASS at run level for the length of the stun. The Hydra's fight was won later, with T1536 to T1543. Next: T1527's list.

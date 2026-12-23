@@ -102,7 +102,7 @@ impl Sysobj {
     /// strength turns the direction round.
     pub fn push(&mut self, direction: Vec3, strength: f32) {
         if self.can_be_pushed() {
-            let bonus = if self.sheet != 0 {
+            let bonus = if self.sheet.is_some() {
                 self.hitback_addition as f32
             } else {
                 0.
@@ -300,6 +300,20 @@ impl Object {
             && !self.sys.left
     }
 
+    /// FUN_1403ba900, asked of every target by FUN_1403d2060 and
+    /// FUN_1403cff40: an attack may meet its HIT shapes. Its script shuts
+    /// that with `obj_set_flag(3)` (+0x120 bit 3), as Pete's does while he
+    /// lies beaten on his boat.
+    pub fn strikable(&self) -> bool {
+        self.targetable() && self.sys.flags & 1 << 3 == 0
+    }
+
+    /// FUN_1403ba260's flag: its TARGET shapes can be locked onto. Its
+    /// script shuts that with `obj_set_flag(5)` (+0x120 bit 5).
+    pub fn lockable(&self) -> bool {
+        self.targetable() && self.sys.flags & 1 << 5 == 0
+    }
+
     /// BTLOBJ vt+0xc0 of the enemy classes (FUN_1403dbb90, then
     /// FUN_140410d60): the revenge gauge takes the hit's RevengeDamage
     /// first; then, unless the object ignores damage (pattern bit 13), is
@@ -402,7 +416,7 @@ impl Object {
     /// copy) and takes nothing: Twilight Town's cargo cart and Struggle
     /// ball are pushed by hits forever.
     fn apply_damage(&mut self, world: &mut World, env: &dyn Env, hit: &Hit<'_>) -> i32 {
-        if self.sys.sheet == 0 {
+        if self.sys.sheet.is_none() {
             return 0;
         }
         let pool = usize::from(hit.pool);

@@ -40,6 +40,16 @@ impl Sysobj {
         m.blend_elapsed = 2;
         m.blend = (m.blend_duration - 2.).max(0.);
         m.root_step = [0.; 3];
+        // FUN_1403c73c0 clears the root it last read (+0xec) at a switch, so
+        // the heading a motion starts with counts as a turn too; under a
+        // blend it does when that ends. What the motion before turned this
+        // tick stays.
+        m.root_yaw = if m.blend > 0. {
+            0.
+        } else {
+            clips.root_yaw(slot, 0)
+        };
+        m.root_turn += m.root_yaw;
         // A new motion's attacks have landed nothing yet (FUN_1403c88c0).
         self.attack_hit = false;
         let m = &mut self.motion;

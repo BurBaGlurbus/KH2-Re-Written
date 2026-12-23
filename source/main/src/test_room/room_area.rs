@@ -982,6 +982,8 @@ pub fn area_transition(params: AreaTransitionParams) {
         "area":next.area,"banner":banner}),
     );
     area.bg_mask = next.state.setup.bg_mask;
+    game.world_signals.map_groups.clear();
+    game.world_signals.script_groups = [0; 2];
     // FUN_1403ee1d0 at the end of the area loader.
     if let Some(rt) = game.enemy.as_mut() {
         rt.battle_level =

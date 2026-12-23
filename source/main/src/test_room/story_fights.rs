@@ -58,6 +58,8 @@ struct Run {
     given_up: Vec<(u64, u64)>,
     /// How often he fell in this fight before ([`TRIES`]).
     tries: u32,
+    /// The mission failed before, on its clock or gauge: he guards less.
+    hurries: bool,
     /// The Reversals taken in a row and when the last one was.
     reversals: u32,
     reversed_at: u64,
@@ -255,6 +257,7 @@ fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Val
     let step = list().and_then(|l| l.get(at)).map(|f| f.step);
     let (lowest, used, cures, guards) = run(|r| (r.lowest, r.used, r.cures, r.guards));
     let tries = run(|r| r.tries) + 1;
+    let hurries = run(|r| r.hurries) || result == "failed";
     let again = matches!(result, "fell" | "failed") && tries < TRIES;
     let name = if again {
         "story_fight_try"
@@ -276,6 +279,7 @@ fn finish(game: &mut Game, area: &AreaRes, result: &str, detail: serde_json::Val
     game.event(record);
     if again {
         start(game, area, at, tries);
+        run(|r| r.hurries = hurries);
     } else {
         start(game, area, at + 1, 0);
     }
@@ -438,7 +442,8 @@ impl Run {
             self.round = None;
             return None;
         }
-        next.map(|c| c - sora)
+        // (Far enough for `story_drive::chase`, which stops within reach.)
+        next.map(|c| (c - sora).with_y(0.).normalize_or_zero() * 1000.)
     }
 }
 
@@ -552,20 +557,88 @@ pub fn attack(tick: u64) -> bool {
     if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. || going_round() {
         return false;
     }
-    let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
+    // (Against the water forms the first rhythm did best.)
+    let tries = if water() { 0 } else { run(|r| r.tries) };
+    let near = [12, 17, 10][tries.min(2) as usize];
     let every = if on_ground(f.away) < STRIKE { near } else { 45 };
     tick.is_multiple_of(every)
 }
 
 /// He jumps at a fighter above him, and at a command that comes up there (on
-/// the Hydra's back).
+/// the Hydra's back). Not at Demyx's water forms, which hop: Wild Dance is
+/// begun from the ground only.
 pub fn jump(game: &Game, tick: u64) -> bool {
+    let above = if water() { ABOVE * 2. } else { ABOVE };
     on() && tick.is_multiple_of(40)
         && !game.sora.player.action.airborne()
         && foe().is_some_and(|f| {
             let to = f.call.unwrap_or(f.away);
-            to.y > ABOVE && on_ground(to) < STRIKE * 1.5
+            to.y > above && on_ground(to) < STRIKE * 1.5
         })
+}
+
+/// The Light Cycle's way: the turns he takes (as `KH2RW_CYCLE_TURN` has them)
+/// and the gate he makes for (`KH2RW_CYCLE_GOAL`), by the step. The first
+/// race goes round for as long as riders come, the second has an end.
+pub fn turns() -> Option<&'static str> {
+    match step()? + 1 {
+        597 => Some("arrow"),
+        _ => Some("arrow,arrow,arrow,arrow,right,arrow"),
+    }
+}
+
+pub fn gate() -> Option<&'static str> {
+    (step()? + 1 == 598).then_some("-64:-975")
+}
+
+/// The rider he is after on the Light Cycle, in the cycle's own frame: x to
+/// his left, z ahead.
+fn rider(game: &Game) -> Option<Vec3> {
+    let yaw = game.sora.player.yaw;
+    foe().map(|f| bevy::math::Quat::from_rotation_y(yaw).inverse() * f.away)
+}
+
+/// On the Light Cycle he comes alongside the rider he is after, as far off as
+/// his swing reaches (14 to 277 to the side, T880), and swings at it. The
+/// stick's x and whether he swings; he keeps off the walls beside the lane.
+pub fn ride(game: &Game, tick: u64) -> (f32, bool) {
+    const BESIDE: f32 = 150.;
+    const MARGIN: f32 = 250.;
+    let Some(to) = rider(game) else {
+        return (0., false);
+    };
+    let left = if to.x < 0. { -1. } else { 1. };
+    if to.z.abs() < 200. && (30. ..340.).contains(&to.x.abs()) && tick.is_multiple_of(6) {
+        return (-left, true);
+    }
+    let over = to.x - left * BESIDE;
+    if over.abs() < 40. || to.z.abs() > 3000. {
+        return (0., false);
+    }
+    // (What the swing's own lean takes him by is made good here too.)
+    let side = over.signum();
+    let (s, c) = game.sora.player.yaw.sin_cos();
+    let at = game.sora.player.position;
+    let body = player::Body {
+        radius: game.params.radius,
+        height: game.params.height,
+        step: game.params.step_height,
+    };
+    let aside = [c * side * MARGIN, 0., -s * side * MARGIN];
+    let world: &dyn player::World = &game.world;
+    let moved = world.collide(at, aside, false, &body).position;
+    // The room keeps the last floor's slope for his next move: his own again.
+    world.collide(at, [0.; 3], false, &body);
+    let free = (moved[0] - at[0]).hypot(moved[2] - at[2]) > MARGIN * 0.9;
+    (if free { -side } else { 0. }, false)
+}
+
+/// He lets a rider behind him come up: the second of a pair stays there, out
+/// of his swing's reach (T834). No button of the original's does this.
+pub fn hangs_back(game: &mut Game) {
+    if on() && rider(game).is_some_and(|to| to.z < -80. && to.length() < 5000.) {
+        game.sora.player.cycle.speed = 0.;
+    }
 }
 
 /// He guards as a near fighter attacks, for as long as the attack goes on.
@@ -576,8 +649,14 @@ pub fn guard(tick: u64) -> bool {
     {
         return false;
     }
+    let hurried = water() || run(|r| r.hurries);
     run(|r| {
-        let due = tick >= r.guarded_at + 50 - 10 * u64::from(r.tries);
+        let wait = if hurried {
+            240
+        } else {
+            50 - 10 * u64::from(r.tries)
+        };
+        let due = tick >= r.guarded_at + wait;
         if due {
             r.guarded_at = tick;
             r.guards += 1;
@@ -639,16 +718,38 @@ const REVERSALS: [u16; 2] = [0x45, 0x1aa];
 pub const ONE_TWO: [u16; 2] = [346, 420];
 
 /// The commands he goes any way for: Phil One-Two stuns the Hydra's heads,
-/// which grow back otherwise, and the crane swung out over the bank (274) is
-/// the only way up to what Pete stole.
+/// which grow back otherwise, the crane swung out over the bank (274) is the
+/// only way up to what Pete stole, and Space Paranoids' computers are won by
+/// their Freeze.
 pub fn worth_any_way(command: u16) -> bool {
-    command == ONE_TWO[0] || command == 274
+    command == ONE_TWO[0] || command == 274 || shown_far_off(command)
+}
+
+/// Freeze (516, 517) shows from anywhere around a computer, dimmed until he
+/// is near it and faces it.
+pub fn shown_far_off(command: u16) -> bool {
+    matches!(command, 516 | 517)
 }
 
 /// Whether Phil One-Two is left alone at `tick`: the heads lie stunned, and
 /// he strikes them.
 pub fn spent(command: u16, tick: u64) -> bool {
     command == ONE_TWO[0] && run(|r| r.stunned_at).is_some_and(|at| (at..at + 1000).contains(&tick))
+}
+
+/// The commands that let Sora out of Zexion's book (his script's TR11).
+const OUT_OF_THE_BOOK: [u16; 4] = [711, 762, 763, 764];
+/// A page of the book is turned with this one.
+const TURN: u16 = 714;
+
+/// The row he picks of an enemy's deck where the menu picked `k`: in
+/// Zexion's book the way out, and nothing on a page without it.
+pub fn deck_row(k: usize, rows: [u16; 4]) -> Option<usize> {
+    let book = |c: &u16| (TURN - 4..=TURN).contains(c) || (730..=799).contains(c);
+    if !on() || !rows.iter().any(book) {
+        return Some(k);
+    }
+    rows.iter().position(|c| OUT_OF_THE_BOOK.contains(c))
 }
 
 /// Wild Dance with a water form, and its next press.
@@ -676,7 +777,9 @@ pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
         return (None, None);
     }
     let cure = usize::from(player::magic::CURE);
-    if game.magic.as_ref().is_some_and(|m| m.levels[cure] > 0)
+    // (Cure takes all his MP: against the water forms that is his Fire.)
+    if !water()
+        && game.magic.as_ref().is_some_and(|m| m.levels[cure] > 0)
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 0
     {
@@ -700,10 +803,17 @@ pub const FIRE: f32 = 220.;
 /// forms at once), while the MP lasts.
 fn burn(game: &Game, tick: u64) -> Option<u8> {
     let fire = player::magic::FIRE;
-    let many = if run(|r| r.tries) > 0 { 2 } else { 3 };
+    let many = match run(|r| r.tries) {
+        _ if water() => 1,
+        0 => 3,
+        _ => 2,
+    };
+    // Without Cure to save it for, his MP goes into any fight.
+    let cure = usize::from(player::magic::CURE);
+    let spare = (game.magic.as_ref()).is_some_and(|m| m.levels[cure] == 0);
     // One his blows leave at 1 HP goes by fire (Demyx's water forms).
     let ready = tick.is_multiple_of(6)
-        && foe().is_some_and(|f| f.crowd >= many || f.crowd > 0 && f.hp == 1)
+        && foe().is_some_and(|f| f.crowd >= many || f.crowd > 0 && (f.hp == 1 || spare))
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 20
         && game
@@ -713,8 +823,17 @@ fn burn(game: &Game, tick: u64) -> Option<u8> {
     ready.then_some(fire)
 }
 
+/// Demyx's water forms against the clock (steps 282 and 639): his Fire ends
+/// them, and Valor Form has none.
+fn water() -> bool {
+    matches!(step(), Some(281 | 638))
+}
+
 /// Asks for Valor Form when it can be taken.
 fn drive(game: &mut Game) -> bool {
+    if water() {
+        return false;
+    }
     let gauge = game.sora.player.drive;
     let Some(d) = game.drive.as_mut() else {
         return false;

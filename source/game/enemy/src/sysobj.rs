@@ -59,6 +59,11 @@ pub struct Motion {
     pub flags: Flags,
     /// Root displacement of this tick's clock step, in model space.
     pub root_step: Vec3,
+    /// +0xf8: the root's heading now (0 while a blend runs), which the shown
+    /// pose goes without.
+    pub root_yaw: f32,
+    /// +0x108: the root's turn the object has not taken yet.
+    root_turn: f32,
 }
 
 impl Motion {
@@ -426,6 +431,9 @@ pub struct Sysobj {
     /// host sets it from the model; without it the object moves by
     /// [`Env::movement`].
     pub map_body: Option<crate::env::MapBody>,
+    /// obj+0x9b8 bit 0 clear on an object whose host knows its model: it
+    /// has no body, so the map neither holds it up nor lets it fall.
+    pub bodyless: bool,
     /// The collision class `obj_set_bg_collision_type` (1:200) set (obj+0x740
     /// bits 3-6); it stands over the class the model's body gives.
     pub map_class: Option<u32>,
@@ -502,8 +510,9 @@ pub struct Sysobj {
     /// sub-table its motion windows' attacks are read from (FUN_14040f1c0 ->
     /// FUN_1403cf830 -> FUN_1403eafc0's key `(id << 8 | sub) << 8`).
     pub attack_level: u8,
-    /// The battle parameter sheet (ENMP) number the script bound.
-    pub sheet: i32,
+    /// The battle parameter sheet (ENMP) number the script bound; none
+    /// before it binds one. Row 0 is a row like any other: Silver Rock's.
+    pub sheet: Option<i32>,
     /// +0x8c8 bit 6: sunk and slithering (Shadow).
     pub shadow_move: bool,
     /// +0x134: turn rate parameter (radians per tick; scripts pass 0 for it).
@@ -632,8 +641,6 @@ pub struct Sysobj {
     /// +0xd24..+0xd33: the knock-back request (`obj_hitback` writes the
     /// direction and strength, `obj_clear_hitback` zeroes it).
     pub hitback: [f32; 4],
-    /// +0x9d8: the object that rides this one (0 = none).
-    pub rider: u32,
     /// The objentry's type byte (+4), which FUN_1403b5dc0 reads for any
     /// object but the leader.
     pub objentry_type: u8,
@@ -956,6 +963,7 @@ impl Sysobj {
             wished: [0.; 3],
             moved: [0.; 3],
             map_body: None,
+            bodyless: false,
             map_class: None,
             no_floor: false,
             floor_normal: [0., -1., 0.],
@@ -990,7 +998,7 @@ impl Sysobj {
             prize_range: 0,
             hitback_addition: 0,
             attack_level: 0,
-            sheet: 0,
+            sheet: None,
             shadow_move: false,
             turn_rate: 0.,
             jump_motions: JumpMotions::default(),
@@ -1046,7 +1054,6 @@ impl Sysobj {
             medal: 0,
             presents: 0,
             hitback: [0.; 4],
-            rider: 0,
             objentry_type: 0,
             pirate_entry: false,
             shade_state: 0,

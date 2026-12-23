@@ -50,6 +50,9 @@ pub struct Offer {
     pub attack: Option<u32>,
 }
 
+/// Beside the count of [`Reactions::offers`]: they are off.
+const OFF: u8 = 0x80;
+
 /// What an enemy offers now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reactions {
@@ -59,6 +62,9 @@ pub struct Reactions {
     pub offers: Vec<Offer>,
     /// The commands its script put on his menu's records, for that player.
     pub records: [Option<u16>; 8],
+    /// Its script or its motion keeps its commands off now
+    /// (`Brain::reaction_active`).
+    pub off: bool,
 }
 
 impl Default for Reactions {
@@ -67,6 +73,7 @@ impl Default for Reactions {
             engaged: FREE,
             offers: Vec::new(),
             records: [None; 8],
+            off: false,
         }
     }
 }
@@ -75,7 +82,7 @@ impl Reactions {
     pub(super) fn put(&self, w: &mut Writer) {
         w.u8(self.engaged);
         let offers = &self.offers[..self.offers.len().min(MAX_OFFERS)];
-        w.u8(offers.len() as u8);
+        w.u8(offers.len() as u8 | if self.off { OFF } else { 0 });
         for o in offers {
             w.u16(o.command);
             w.u8(o.group);
@@ -94,7 +101,8 @@ impl Reactions {
 
     pub(super) fn get(r: &mut Reader) -> Option<Reactions> {
         let engaged = r.u8()?;
-        let n = usize::from(r.u8()?);
+        let bits = r.u8()?;
+        let (n, off) = (usize::from(bits & !OFF), bits & OFF != 0);
         if n > MAX_OFFERS {
             return None;
         }
@@ -125,6 +133,7 @@ impl Reactions {
             engaged,
             offers,
             records,
+            off,
         })
     }
 
@@ -140,6 +149,7 @@ impl Reactions {
 pub struct Drawn {
     pub offers: Vec<(Offer, Vec3)>,
     pub records: [Option<u16>; 8],
+    pub off: bool,
 }
 
 impl Drawn {
@@ -155,6 +165,7 @@ impl Drawn {
             } else {
                 [None; 8]
             },
+            off: r.off,
         }
     }
 }
@@ -998,6 +1009,7 @@ mod tests {
                 attack: None,
             }],
             records: [Some(7), None, None, None, None, None, None, None],
+            off: false,
         };
         let at = Vec3::new(100., 0., 0.);
         let free = Drawn::of(&r, 2, at);
