@@ -449,6 +449,8 @@ pub struct ModHooks {
     sounds: Vec<(usize, SoundOp)>,
     /// Gone off since the last frame: their textures and voices go.
     dropped: Vec<usize>,
+    /// For how many ticks each slot that went off has been `dropped`.
+    went_off: HashMap<usize, u32>,
     slots: usize,
     models: ModModels,
     /// The mods' own meshes: made and deleted (taken by the frame's
@@ -1042,6 +1044,7 @@ pub fn tick(
     game.mod_ui.begin();
     if hooks.restarts != code::restarts() {
         hooks.restarts = code::restarts();
+        hooks.went_off.clear();
         hooks.music_reads.clear();
         hooks.silence = true;
     }
@@ -1711,8 +1714,16 @@ pub fn tick(
             merged.rumble.append(&mut r.rumble);
         }
         for (i, s) in rt.slots.iter().enumerate() {
-            if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
+            if !rt.running(i)
+                && matches!(s.status, code_mods::Status::Off(_))
+                && *h.went_off.entry(i).or_default() < OFF_TICKS
+            {
+                *h.went_off.entry(i).or_default() += 1;
                 h.dropped.push(i);
+                // What it had made is not given to a presentation again.
+                outside.textures.retain(|(slot, _), _| *slot != i);
+                outside.clips.retain(|(slot, _), _| *slot != i);
+                outside.fonts.retain(|(slot, _), _| *slot != i);
             }
         }
     });
@@ -2077,6 +2088,10 @@ fn canvas_point(x: f32, y: f32, width: f32, height: f32) -> [f32; 2] {
         (y - top) / ph.max(1.) * 720.,
     ]
 }
+
+/// How long a mod that went off is `dropped`: what it asked for in its last
+/// tick (a looping sound, a texture) may reach a frame after the first drop.
+const OFF_TICKS: u32 = 60;
 
 /// [Rewrite] The code mods off the field (host API 1.3): what the outside
 /// ticks keep between them. Host-wide (kept across the parts); the field
