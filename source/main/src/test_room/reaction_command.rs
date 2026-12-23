@@ -1305,10 +1305,14 @@ pub fn tick(
         });
     if let Some((k, owner, command)) = picked {
         let row = commands.rows.get(&command).copied();
+        // FUN_1403b21d0 asks the manager's vt+0x20 (FUN_1403b1e90) first:
+        // FUN_1403b6950 on Sora, as for a reaction command. Hit on the crane
+        // of Pete's boat (276) waits for the window of the swing before it.
+        let taken = row.is_some_and(|r| rc::usable(&r, &sora, None, battle));
         game.event(serde_json::json!({"event":"enemy_deck_pick","tick":tick,
             "row":k,"command":command,"command_name":crate::dev_names::command(command),
-            "owner":owner}));
-        if row.is_some_and(|r| r.exec != 0) {
+            "owner":owner,"taken":taken}));
+        if taken && row.is_some_and(|r| r.exec != 0) {
             if let Some(&counter) = commands.counters.get(&command) {
                 game.hit_state.command_presses.push(counter);
             }
