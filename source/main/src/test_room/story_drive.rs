@@ -1381,7 +1381,7 @@ fn play_on(game: &mut Game, area: &AreaRes, drive: &mut Drive, tick: u64) {
     if !game.target_state.target_locked && standing > 0 {
         game.input_queues.lock_queued = true;
     }
-    drive.play_idle = if standing == 0 {
+    drive.play_idle = if standing == 0 && !super::story_fights::leading() {
         drive.play_idle + 1
     } else {
         0

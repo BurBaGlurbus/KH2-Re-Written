@@ -5,7 +5,7 @@
 - Owner: Claude for burba (story thread)
 - Prerequisites: T1522 (checkpoints), T1525 (the full run the list comes from), T1526, T1528
 - Build/source identity: test exes built from local main with this aid and other threads'
-  uncommitted work in the same checkout; the latest, `KH2RW-fj`, has T1528, T1530 and T1531.
+  uncommitted work in the same checkout; the latest, `KH2RW-fax`, has the fixes to T1543.
 - State: in progress. Paused by the owner 2026-12-22, resumed on their word 2026-12-23.
 
 ## Aim
@@ -22,7 +22,11 @@ goes into Valor Form in a long fight. Where the goal is the exit, or nothing is 
 walks to it. A fighter whose HP does not change under his blows is left alone for a while. Against
 one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and
 where a reaction command of its is on but he stands outside of it, he walks there, round its body.
-He casts Fire with three fighters close around him, and lets each Wild Dance play to its end. A fight
+He casts Fire with three fighters close around him, or with one of Demyx's water forms beside him
+(fire ends one at once, by their script), and lets each Wild Dance play to its end. When something
+stands between him and the fighter he looks for the way round over the room's floor
+(`test_room/story_path.rs`). With no fighter near he leads Minnie: on to the end of her walk while
+she is near, back to her when she is not, and he calls her. A fight
 he falls in is tried three times in all, with a different rhythm each time. The time limit is the
 list's own; an unattended room's usual end does not cut it short.
 
@@ -34,7 +38,7 @@ The latest result of each fight. "Time" is in game ticks, 60 to a second; HP is 
 most he has.
 
 <!-- results -->
-37 of 220 tried: 34 won, 1 lost, 2 not finished.
+50 of 220 tried: 48 won, 2 lost, 0 not finished.
 
 | Step | World | Mission | Latest result | Time | HP |
 | --- | --- | --- | --- | --- | --- |
@@ -44,7 +48,7 @@ most he has.
 | 19 | Twilight Town |  | won | 1682 | 20/20 |
 | 58 | Twilight Town | TT04_MS301 | won | 1175 | 19/20 |
 | 61 | Twilight Town |  | won | 2402 | 20/20 |
-| 64 | Twilight Town | TT34_MS304 | not finished | 18000 | 20/20 |
+| 64 | Twilight Town | TT34_MS304 | won | 19283 | 19/20 |
 | 77 | Twilight Town | TT05_MS401 | won | 2192 | 20/20 |
 | 79 | Twilight Town | TT05_MS402 | won | 4630 | 20/20 |
 | 80 | Twilight Town |  | won | 1901 | 20/20 |
@@ -64,15 +68,28 @@ most he has.
 | 218 | Beast's Castle |  | won | 802 | 27/30 |
 | 227 | Beast's Castle | BB11_MS102 | won | 7058 | 30/30 |
 | 235 | Beast's Castle | BB03_MS103 | won | 442 | 30/30 |
-| 240 | Beast's Castle | BB05_MS104A | not finished | 18000 | 14/30 |
-| 241 | Beast's Castle | BB05_MS104B | lost | 5649 | 0/30 |
+| 240 | Beast's Castle | BB05_MS104A | won | 19907 | 20/30 |
+| 241 | Beast's Castle | BB05_MS104B | lost | 11495 | 0/30 |
 | 252 | Olympus Coliseum |  | won | 453 | 35/35 |
 | 254 | Olympus Coliseum | HE05_MS102 | won | 3977 | 21/35 |
 | 259 | Olympus Coliseum | HE07_MS103 | won | 8351 | 27/35 |
+| 282 | Olympus Coliseum | HE17_MS105 | lost | 5004 | 35/35 |
 | 285 | Olympus Coliseum | HE08_MS106 | won | 3632 | lowest 6/35 |
+| 288 | Olympus Coliseum | HE08_MS107 | won | 4611 | 32/35 |
+| 291 | Olympus Coliseum | HE18_MS108 | won | 22438 | 21/40 |
+| 296 | Land of Dragons |  | won | 821 | 40/40 |
+| 298 | Land of Dragons | MU02_MS103A | won | 1623 | 40/40 |
 | 302 | Land of Dragons | MU02_MS103B | won | 3593 | lowest 31/40 |
+| 307 | Land of Dragons | MU01_MS103C | won | 3743 | 39/40 |
 | 310 | Land of Dragons | MU03_MS104 | won | 970 | 39/40 |
+| 313 | Land of Dragons | MU05_MS105 | won | 4948 | 40/40 |
 | 316 | Land of Dragons | MU07_MS106 | won | 3771 | 23/40 |
+| 324 | Land of Dragons | MU08_MS107 | won | 7285 | 27/40 |
+| 327 | Land of Dragons | MU09_MS108 | won | 5303 | 33/45 |
+| 342 | Hollow Bastion |  | won | 1240 | 45/45 |
+| 353 | Disney Castle | DC02_MS100 | won | 2780 | 45/45 |
+| 356 | Disney Castle | DC00_MS101 | won | 9614 | 45/45 |
+| 367 | Timeless River | WI01_MS101 | won | 2312 | 45/45 |
 | 414 | Port Royal | CA02_MS103 | won | 2212 | 50/50 |
 | 471 | Agrabah |  | won | 1581 | 43/50 |
 <!-- /results -->
@@ -104,6 +121,17 @@ Hits in the time after a hit do nothing, in play as by the code traced before. S
 came up and were taken in every try (3 to 6 pairs), Donald cured and the party used potions. So the
 numbers are right. He lost by how the test player played the second half of the fight: it swung at
 the air 800 to 2600 away and hardly got near him. It now runs until it is near.
+
+Demyx's water forms (step 282) end at once by the blows their script names (fire, reaction commands,
+another form's blow) and by no other: seen in play in every case, so no fault. The time runs out on
+the test player, which left its MP unused.
+
+The morale of step 307 falls from 100 to nothing in a minute and the mission is cleared by the
+defeats: the test player first lost to the tents in its way, then won in 3743 ticks.
+
+Suspected, not shown: Shan Yu (step 327) stood in `mode_revenge_boss` from tick 1994 on, at his
+least HP and unhurt by every blow, in one try; the next try was won. With `KH2RW_AREA_DEBUG` on, the
+log now names what each scripted fighter's act waits for (`act_waits`), to catch it again.
 
 ## What is left
 

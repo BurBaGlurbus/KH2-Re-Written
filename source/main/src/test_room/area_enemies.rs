@@ -1487,10 +1487,14 @@ pub fn tick(
         // [Test aid] `KH2RW_AREA_DEBUG`: what the fighters' scripts made.
         if game.tick.is_multiple_of(60) && visual::env::var("KH2RW_AREA_DEBUG").is_some() {
             for a in &gallery.actors {
-                if let Some(enemy_battle::Brain::Script(s)) = a.battle.as_ref().map(|b| &b.brain)
-                    && let made = s.made_seen()
-                    && !made.is_empty()
-                {
+                let Some(enemy_battle::Brain::Script(s)) = a.battle.as_ref().map(|b| &b.brain)
+                else {
+                    continue;
+                };
+                game.event(serde_json::json!({"event":"act_waits","tick":tick,
+                    "actor":a.id,"waits":s.act_waits()}));
+                let made = s.made_seen();
+                if !made.is_empty() {
                     game.event(serde_json::json!({"event":"script_made","tick":tick,
                         "actor":a.id,"made":made}));
                 }
@@ -1498,7 +1502,20 @@ pub fn tick(
         }
         let nearest = if super::story_fights::on() {
             let foe = fight_foe(&game, &gallery, sora);
-            let way = super::story_fights::after(foe, game.tick);
+            let body = player::Body {
+                radius: game.params.radius,
+                height: game.params.height,
+                step: game.params.step_height,
+            };
+            let way = super::story_fights::after(foe, game.tick, &game.world, &body, sora);
+            let led = (gallery.actors.iter())
+                .filter(|a| gallery.catalog.entries[a.entry].model_name == "N_DC010_BTL")
+                .find_map(|a| Some(Vec3::from_array(a.battle.as_ref()?.brain.position()) - sora));
+            let tag = (area.current.state.objects.iter())
+                .filter(|o| o.point.kind == 4)
+                .find_map(|o| o.zones.first())
+                .map(|z| Vec3::new(z.center[0], sora.y, -z.center[2]) - sora);
+            let way = way.or(super::story_fights::leads(led.zip(tag)));
             if super::story_fights::lets_go() && game.target_state.target_locked {
                 game.input_queues.lock_queued = true;
             }

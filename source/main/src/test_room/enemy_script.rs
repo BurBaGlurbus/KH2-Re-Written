@@ -4174,6 +4174,22 @@ impl ScriptBrain {
             .collect()
     }
 
+    /// [Test aid] What an act waits on, for the log: the act, its queue, the
+    /// air, flinch and no-control gates, the words behind them, and a fault.
+    pub fn act_waits(&self) -> serde_json::Value {
+        let (o, s) = (&self.object, &self.object.sys);
+        let act = o.acts.current.map(|i| &o.acts.table[i].name);
+        serde_json::json!({
+            "act": act.map(|n| String::from_utf8_lossy(n).to_string()),
+            "queued": o.acts.queued(), "priority": o.acts.priority,
+            "act_flags": o.acts.flags, "main_ended": o.script.main_ended,
+            "air": s.air_blocked(), "stunned": s.hit_stunned(),
+            "no_control": s.no_control(), "mode": s.mode_flags(),
+            "ranges": s.motion.flags.word, "flags": s.flags,
+            "slot": s.motion.slot, "fault": self.fault,
+        })
+    }
+
     /// The objects the script made that have HIT spheres, placed in the
     /// scene by their position and heading.
     pub fn made_targets(&self) -> Vec<MadeTarget> {

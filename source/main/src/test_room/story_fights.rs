@@ -63,6 +63,11 @@ struct Run {
     reversed_at: u64,
     /// The last press of Wild Dance.
     danced_at: u64,
+    /// The nearest he has been to a fighter out of his reach and since when;
+    /// and when he set out round what stands between them, with the corners
+    /// of the way (the next one last).
+    nearing: Option<(f32, u64)>,
+    round: Option<(u64, Vec<Vec3>)>,
     /// When the pot last came down on the Hydra (Phil One-Two's second press).
     stunned_at: Option<u64>,
 }
@@ -350,7 +355,13 @@ pub fn answers(game: &mut Game, area: &AreaRes, index: usize, signal: i32) -> bo
 /// locked on to, else the nearest. One he has struck at from near for six
 /// seconds with nothing to show is left
 /// alone for a while ([`given_up`]). The way to him, across the floor.
-pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
+pub fn after(
+    foe: Option<Foe>,
+    tick: u64,
+    world: &dyn player::World,
+    body: &player::Body,
+    sora: Vec3,
+) -> Option<[f32; 2]> {
     let foe = foe.filter(|_| !leaving(tick));
     let near = foe.filter(|f| f.call.is_none() && on_ground(f.away) < STRIKE);
     run(|r| {
@@ -367,13 +378,70 @@ pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
             r.lets_go = true;
         }
     });
+    let plain = foe.filter(|f| f.call.is_none() && !f.slams);
+    if run(|r| r.round.is_none() && r.stands_off(plain, tick))
+        && let Some(f) = plain
+        && let Some(mut corners) = super::story_path::find(world, body, sora, sora + f.away)
+    {
+        corners.reverse();
+        run(|r| r.round = Some((tick, corners)));
+    }
     *FOE.lock().unwrap_or_else(|e| e.into_inner()) = foe;
+    if let Some(way) = run(|r| r.next_corner(sora, plain, tick)) {
+        return Some([way.x, way.z]);
+    }
     // Away from a slam, whose wave reaches far across the floor.
     let turn = |f: &Foe| if f.slams { -1. } else { 1. };
     foe.map(|f| match f.call {
         Some(way) => [way.x, way.z],
         None => [f.away.x * turn(&f), f.away.z * turn(&f)],
     })
+}
+
+impl Run {
+    /// Most of a second out of reach of the fighter and no nearer to it: a
+    /// tent or a wall is in the way (MU01_MS103C's camp).
+    fn stands_off(&mut self, foe: Option<Foe>, tick: u64) -> bool {
+        let far = foe.map_or(0., |f| on_ground(f.away));
+        if far <= STRIKE * 0.8 {
+            self.nearing = None;
+            return false;
+        }
+        match self.nearing {
+            Some((best, since)) if far > best - 30. && since <= tick => {
+                let stands = tick >= since + 45;
+                if stands {
+                    self.nearing = None;
+                }
+                stands
+            }
+            _ => {
+                self.nearing = Some((far, tick));
+                false
+            }
+        }
+    }
+
+    /// The next corner of the way round, until he is through or the fighter
+    /// is near.
+    fn next_corner(&mut self, sora: Vec3, foe: Option<Foe>, tick: u64) -> Option<Vec3> {
+        let (made, corners) = self.round.as_mut()?;
+        while corners.last().is_some_and(|&c| on_ground(c - sora) < 60.) {
+            corners.pop();
+        }
+        let near = foe.is_some_and(|f| on_ground(f.away) < STRIKE * 0.5);
+        let next = corners.last().copied();
+        if near || next.is_none() || !(*made..*made + 600).contains(&tick) {
+            self.round = None;
+            return None;
+        }
+        next.map(|c| c - sora)
+    }
+}
+
+/// Whether he is on his way round something.
+fn going_round() -> bool {
+    run(|r| r.round.is_some())
 }
 
 /// The way to a command that comes up behind a large fighter (the Hydra's
@@ -393,6 +461,26 @@ pub fn around(way: Vec3, body: Vec3) -> Vec3 {
     let side = Vec3::new(inward.z, 0., -inward.x);
     let side = side * if side.dot(flat) < 0. { -1. } else { 1. };
     (side - inward * ((ROOM - far) / 300.)) * 1000.
+}
+
+/// Whether he has someone to lead ([`leads`]).
+static LEADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The way with no fighter left and someone to bring along: Minnie offers the
+/// end of her walk (DC02_MS100, DC00_MS101) inside the room's tag zone. He
+/// goes on to the zone while she is near and back for her when she is not;
+/// her Call Over he takes like any command.
+pub fn leads(to: Option<(Vec3, Vec3)>) -> Option<[f32; 2]> {
+    LEADS.store(to.is_some(), std::sync::atomic::Ordering::Relaxed);
+    let (her, zone) = to?;
+    let way = if on_ground(her) > 900. { her } else { zone };
+    Some([way.x, way.z])
+}
+
+/// Whether [`play_on`](super::story_drive) leaves him where he is with no
+/// fighter standing.
+pub fn leading() -> bool {
+    LEADS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether he makes for the door a fight ends at: with no fighter left, or
@@ -451,11 +539,11 @@ const GUARD: f32 = 420.;
 /// one: a large one's middle is farther off than its body.
 pub fn attack(tick: u64) -> bool {
     let Some(f) = foe() else {
-        return !leaving(tick) && tick.is_multiple_of(60);
+        return !leaving(tick) && !leading() && tick.is_multiple_of(60);
     };
     // (A swing at one far off only stops him: he hardly got to Dark Thorn,
     // who crosses the hall in a leap.)
-    if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. {
+    if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. || going_round() {
         return false;
     }
     let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
@@ -496,9 +584,9 @@ pub fn guard(tick: u64) -> bool {
 /// with no fighter standing (a gate's, taken again and again, keeps him from
 /// walking on), and not a fourth Reversal in a row before he has struck for
 /// a while (the Twilight Thorn offers the next as the last one ends).
-/// None: not his to say (no fighter stands).
+/// None: not his to say (no fighter stands, nor anyone he leads).
 pub fn press(command: u16, tick: u64) -> Option<bool> {
-    if !on() || foe().is_none() {
+    if !on() || foe().is_none() && !leading() {
         return None;
     }
     if spent(command, tick) {
@@ -595,8 +683,9 @@ pub const FIRE: f32 = 220.;
 /// forms at once), while the MP lasts.
 fn burn(game: &Game, tick: u64) -> Option<u8> {
     let fire = player::magic::FIRE;
-    let ready = tick.is_multiple_of(30)
-        && foe().is_some_and(|f| f.crowd >= 3)
+    // One his blows leave at 1 HP goes by fire (Demyx's water forms).
+    let ready = tick.is_multiple_of(6)
+        && foe().is_some_and(|f| f.crowd >= 3 || f.crowd > 0 && f.hp == 1)
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 20
         && game
