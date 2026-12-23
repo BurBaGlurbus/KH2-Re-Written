@@ -122,6 +122,14 @@ static REFUSED: Mutex<Queue<(u8, u32)>> = Mutex::new(VecDeque::new());
 static TINT: Mutex<[u8; 3]> = Mutex::new(NO_TINT);
 const NO_TINT: [u8; 3] = [0x80; 3];
 
+/// A script of the enemies another player's game runs holds this Sora and
+/// keeps him from harm.
+static SHIELDED: AtomicBool = AtomicBool::new(false);
+
+pub fn shielded() -> bool {
+    SHIELDED.load(Ordering::Relaxed)
+}
+
 /// The tint the enemies another player's game runs give the room.
 pub fn room_tint() -> [u8; 3] {
     *lock(&TINT)
@@ -339,6 +347,9 @@ pub struct RoomShows {
     /// The map's groups the scripts have shown and hidden, a bit each
     /// (`WorldSignals::script_groups`).
     pub groups: [u64; 2],
+    /// The players (a bit each, by slot) a script that holds them keeps from
+    /// harm (`enemy::world::player_shielded`).
+    pub shields: u8,
 }
 
 impl Default for RoomShows {
@@ -349,6 +360,7 @@ impl Default for RoomShows {
             tint: NO_TINT,
             vacuums: Vec::new(),
             groups: [0; 2],
+            shields: 0,
         }
     }
 }
@@ -363,7 +375,8 @@ impl RoomShows {
             | u8::from(speed) << 1
             | u8::from(tint) << 2
             | (pulls.iter().flatten().count() as u8) << 3
-            | u8::from(groups) << 6);
+            | u8::from(groups) << 6
+            | u8::from(self.shields != 0) << 7);
         if belt {
             self.belt.iter().for_each(|&v| w.f32(v));
         }
@@ -378,6 +391,9 @@ impl RoomShows {
                 w.u32(g as u32);
                 w.u32((g >> 32) as u32);
             }
+        }
+        if self.shields != 0 {
+            w.u8(self.shields);
         }
         // (`vacuum_pull` reads no height.)
         for v in pulls.iter().flatten() {
@@ -416,8 +432,11 @@ impl RoomShows {
                 *g = u64::from(r.u32()?) | u64::from(r.u32()?) << 32;
             }
         }
+        if bits & 128 != 0 {
+            m.shields = r.u8()?;
+        }
         let n = usize::from(bits >> 3 & 7);
-        if n > MAX_PULLS || bits & 128 != 0 {
+        if n > MAX_PULLS {
             return None;
         }
         for _ in 0..n {
@@ -457,8 +476,10 @@ fn room_of(
     if let Some(map) = map {
         (room.belt, room.uv_speed) = (map.belt, map.uv_speed);
     }
-    let battles = gallery.actors.iter().filter_map(|a| a.battle.as_ref());
-    for b in battles {
+    let battles = (gallery.actors.iter()).filter_map(|a| Some((a.chase_slot, a.battle.as_ref()?)));
+    for (after, b) in battles {
+        let held = after.filter(|_| super::enemy_battle::shields(after, after, Some(b)));
+        room.shields |= held.and_then(|n| 1u8.checked_shl(n.into())).unwrap_or(0);
         let super::enemy_battle::Brain::Script(s) = &b.brain else {
             continue;
         };
@@ -2218,6 +2239,7 @@ fn end_shown(shared: &mut SharedEnemies, game: &mut Game, one: Option<u32>) {
             shared.cues.stop(game);
             shared.room = None;
             show_room(game, &RoomShows::default());
+            SHIELDED.store(false, Ordering::Relaxed);
             shared.left_on.drain().map(|(_, l)| l).collect()
         }
     };
@@ -2415,6 +2437,8 @@ pub fn follow(
     }
     let room = RoomShows::now(shared.room.as_ref(), shared.quiet);
     show_room(&mut game, &room);
+    let me = 1u8.checked_shl(shared.me.into()).unwrap_or(0);
+    SHIELDED.store(room.shields & me != 0, Ordering::Relaxed);
     // Drawn enemies the host no longer has leave, and with them what their
     // scripts left on for this Sora. (His own can still be asked of him by one
     // whose actor is not made yet.)
@@ -3048,6 +3072,7 @@ mod tests {
             tint: [10, 0x80, 0xff],
             vacuums: vec![pull(200.)],
             groups: [1 << 40 | 2, 1],
+            shields: 6,
         });
         m.refused = vec![(1, 812), (3, 9)];
         m.scale = (2, 7);
@@ -3150,6 +3175,7 @@ mod tests {
             tint: [1; 3],
             vacuums: vec![pull(1.); MAX_PULLS],
             groups: [u64::MAX; 2],
+            shields: u8::MAX,
         });
         full.refused = vec![(1, 2); MAX_REFUSED];
         let b = encode(&full);

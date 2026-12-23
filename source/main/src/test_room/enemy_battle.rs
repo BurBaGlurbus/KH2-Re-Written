@@ -560,7 +560,7 @@ impl Brain {
     }
     pub fn mark_script_attack(&mut self, slot: usize) {
         if let Self::Script(a) = self {
-            a.mark_attack_hit(slot);
+            a.mark_attack_hit(enemy::world::PLAYER_OBJECT, slot);
         }
     }
     /// Sora's attack of ATKP `turner` met a script attack; `passes`: its own
@@ -1657,6 +1657,13 @@ fn drop_older_player_hooks(actors: &mut [super::enemy_gallery::GalleryActor]) {
     }
 }
 
+/// The script of an actor after `after` (another player's slot; None: this
+/// game's Sora) keeps the Sora of `seat` from harm.
+pub fn shields(seat: Option<u8>, after: Option<u8>, battle: Option<&BattleActor>) -> bool {
+    after == seat
+        && matches!(battle.map(|b| &b.brain), Some(Brain::Script(s)) if s.shields_player())
+}
+
 /// The ENMP row an actor's assets are first read with.
 pub fn first_binding(entry: &Entry) -> EnemyBinding {
     let port = hand_port(entry);
@@ -2158,6 +2165,14 @@ pub fn tick(
         if let Some(i) = swapped {
             super::rival::swap(&mut game, &mut rivals[i]);
         }
+        // (The scripts after the same Sora see what one of them set on him.
+        // One that went without undoing it no longer counts.)
+        let seat = actor.chase_slot;
+        let mut same = before.iter().chain(&*after);
+        enemy::world::set_player_shielded(
+            shields(seat, actor.chase_slot, Some(&*battle))
+                || same.any(|a| shields(seat, a.chase_slot, a.battle.as_ref())),
+        );
         battle.started = true;
         // `KH2RW_CYCLE_BRAKE=<units>` [Test]: on the Light Cycle, while a
         // live rider rides behind Sora within that distance, Sora's kept
@@ -2268,9 +2283,10 @@ pub fn tick(
                 a.facts.stick = toward;
             }
             a.facts.player_air = game.sora.player.in_air();
+            // ([U] What another player rides his game does not say.)
             a.facts.player_riding = match &game.world {
-                RoomWorld::Map(map) => map.riding(),
-                RoomWorld::Triangles(_) => None,
+                RoomWorld::Map(map) if swapped.is_none() => map.riding(),
+                _ => None,
             }
             .map(|(owner, mesh)| enemy::env::Riding { owner, mesh });
             a.facts.player_centre = super::SORA_OBJ[2];
@@ -2950,6 +2966,11 @@ pub fn tick(
         }
     }
     game.rivals = rivals;
+    let mut all = gallery.actors.iter();
+    enemy::world::set_player_shielded(
+        super::shared_enemies::shielded()
+            || all.any(|a| shields(None, a.chase_slot, a.battle.as_ref())),
+    );
     let rt = game.enemy.as_mut().expect("combat session retained");
     rt.rng = rng;
     rt.next_group = groups;

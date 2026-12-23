@@ -769,8 +769,8 @@ pub struct ScriptAttack {
     pub radius: f32,
     /// Sora's team (1) is in the attack's team mask.
     pub hits_sora: bool,
-    /// The enemies' team (2) is in the attack's team mask.
-    pub hits_enemies: bool,
+    /// The attack's team mask (+0x39).
+    pub teams: u8,
     /// What its hits measure their direction from: a script's attack is a
     /// `YS::ATTACK_MAGIC` (FUN_1404373e0).
     pub strike: combat::StrikeFrom,
@@ -899,7 +899,7 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
                 previous: Some(v(a.previous)),
                 radius: a.current_radius(),
                 hits_sora: a.can_hit_team(SORA_TEAM),
-                hits_enemies: a.can_hit_team(2),
+                teams: a.team_mask,
                 strike: attack_strike_from(a),
                 rc: (a.rc.0 > 0).then(|| ScriptRc {
                     command: a.rc.0 as u16,
@@ -2170,7 +2170,7 @@ impl ScriptBrain {
 
     /// An attack of the script struck Sora: it records the strike and the
     /// script's hit callback runs (FUN_1403d1730).
-    pub fn mark_attack_hit(&mut self, slot: usize) {
+    pub fn mark_attack_hit(&mut self, victim: u32, slot: usize) {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
@@ -2187,7 +2187,7 @@ impl ScriptBrain {
             fx: &self.fx,
         };
         self.object
-            .attack_struck(&mut self.world, &env, slot, PLAYER_OBJECT);
+            .attack_struck(&mut self.world, &env, slot, victim);
         self.record_faults();
     }
 
@@ -3707,8 +3707,11 @@ impl ScriptBrain {
 
     /// The same for a motion window's attack `param_id` that reached another
     /// fighter's object `victim` (lent into this world for the call).
-    pub fn attack_reached_object(&mut self, victim: u32, param_id: i32) {
-        self.attack_reached(victim, None, param_id);
+    pub fn attack_reached_object(&mut self, victim: u32, slot: Option<usize>, param_id: i32) {
+        if let Some(slot) = slot {
+            self.mark_attack_hit(victim, slot);
+        }
+        self.attack_reached(victim, slot, param_id);
     }
 
     fn attack_reached(&mut self, victim: u32, slot: Option<usize>, param_id: i32) {
@@ -4109,11 +4112,18 @@ impl ScriptBrain {
             .then_some(h)
     }
 
+    /// This script has set Sora's "cannot be damaged" (flag bit 8).
+    pub fn shields_player(&self) -> bool {
+        (self.world.player_proxy.as_deref()).is_some_and(|p| p.sys.flags & 1 << 8 != 0)
+    }
+
     /// Another object hooked Sora: this script's hook on him stops (its
-    /// thread is dropped at its next step).
+    /// thread is dropped at its next step), and with it what it would have
+    /// undone at its end.
     pub fn drop_player_hook(&mut self) {
         if let Some(p) = self.world.player_proxy.as_deref_mut() {
             p.sys.hook = None;
+            p.sys.flags &= !(1 << 8);
         }
     }
 

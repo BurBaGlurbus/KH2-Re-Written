@@ -826,10 +826,13 @@ fn unit_group(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
 
 /// 1:225 FUN_14042bcb0: vt+0xb8 of a player-type object, "cannot be
 /// damaged" (FUN_1403a8ec0 -> FUN_1403d65a0 for Sora: his invulnerable
-/// ranges and timers, which the host knows); 0 for any other object.
+/// ranges and timers, which the host knows, and his flag bit 8, which any
+/// script may set); 0 for any other object.
 fn is_star(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let star = match ctx.sys_ref_ai(m, args[0].value) {
-        Ok(crate::world::SysRef::Player) => ctx.env.player_invulnerable(),
+        Ok(crate::world::SysRef::Player) => {
+            ctx.env.player_invulnerable() || crate::world::player_shielded()
+        }
         _ => false,
     };
     args[0] = Slot::int(star as i32);

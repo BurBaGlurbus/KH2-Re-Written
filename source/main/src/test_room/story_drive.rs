@@ -1411,7 +1411,8 @@ fn play_on(game: &mut Game, area: &AreaRes, drive: &mut Drive, tick: u64) {
     game.event(
         serde_json::json!({"event":"story_drive","tick":tick,"how":"play","scripted":false,
         "standing":standing,"group":at,"hp":game.sora.vitals.hp,"mp":game.sora.player.mp.cur,
-        "at":game.sora.player.position,"foe":super::story_fights::foe_seen()}),
+        "at":game.sora.player.position,"foe":super::story_fights::foe_seen(),
+            "shielded":enemy::world::player_shielded()}),
     );
 }
 

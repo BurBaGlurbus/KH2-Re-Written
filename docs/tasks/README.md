@@ -1074,6 +1074,8 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1561](T1561-a-script-knows-how-it-came.md) | A script is told how its object came into the room, so what stands there stays as it stands (#221) | PASS at run level (step 603, won); by hand NOT RUN |
 | [T1562](T1562-swings-meet-attacks.md) | Sora's swings meet the attacks of others: Aura Sphere sends Hercules' ball off (#221) | PASS at run level (step 739); by hand NOT RUN |
 | [T1563](T1563-allies-are-on-soras-side.md) | The allies of a battle are on Sora's side: he no longer hurts Hercules (#221) | PASS at run level (step 739); by hand NOT RUN |
+| [T1564](T1564-what-a-script-throws-strikes-others.md) | What a script throws strikes the others too: Hades can be hurt (#221) | PASS at run level (step 739); by hand NOT RUN |
+| [T1565](T1565-sora-held-by-one-is-held-for-all.md) | Sora held by one enemy is held for all: the Bolt Towers no longer hang (#221) | PASS at run level (step 752); by hand NOT RUN |
 | [T1550](T1550-a-menu-command-waits-for-its-window.md) | A command an enemy puts on the menu is taken when Sora's motion lets it in: his swings on Pete's crane play out (#221) | PASS at run level (step 389, won); by hand NOT RUN |
 | [T1540](T1540-performance-sweep.md) | Performance sweep of the whole code base: 14 commits, 7 to 21 % less CPU time in the four scenes measured (story scene, Hunny Slider, a room load, a crowd battle), the room echo free in silence | PASS for the scenes measured; world map, shop, chest, eh17 and turned off mod by hand NOT RUN |
 | [T1570](T1570-a-party-s-holes-closed.md) | A party's fights, falls and losses, the same in every player's game | PASS at unit level; no run of the game. |
