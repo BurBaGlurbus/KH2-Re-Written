@@ -283,6 +283,12 @@ impl Object {
         self.sys.revenge += f32::from(hit.revenge);
         let mask = self.sys.active_patterns();
         if mask & 1 << 13 != 0 {
+            // The object is told nothing, the missions are (FUN_140410d60
+            // calls FUN_1403f47b0 on both ways out): Twilight Town's first
+            // Dusk ends its fight at 30 hits that do nothing to it.
+            self.sys.damage_attacker = Some(PLAYER_TARGET);
+            self.sys.damage_amount = 0;
+            self.sys.damage_count = self.sys.damage_count.wrapping_add(1);
             return None;
         }
         if self.sys.state_flags & state_flag::DEAD_MARKED != 0 || self.sys.invulnerable() {
@@ -332,6 +338,9 @@ impl Object {
             }
             self.react(env);
         }
+        // FUN_1403f47b0: the missions' OBJ_DAMAGE, for one with no battle
+        // sheet as well.
+        self.sys.damage_count = self.sys.damage_count.wrapping_add(1);
         Some(damage)
     }
 
@@ -374,7 +383,6 @@ impl Object {
             ..combat::TargetState::full(self.sys.stats.max_hp)
         };
         let mut d = combat::damage_with(hit.attacker, hit.attack, &self.sys.stats, &state);
-        self.sys.damage_count = self.sys.damage_count.wrapping_add(1);
         if matches!(hit.attack.attack_type, 5 | 6) {
             self.sys.damage_amount = d;
             self.change_hp(world, env, d, pool);
