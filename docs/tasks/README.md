@@ -1080,3 +1080,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1540](T1540-performance-sweep.md) | Performance sweep of the whole code base: 14 commits, 7 to 21 % less CPU time in the four scenes measured (story scene, Hunny Slider, a room load, a crowd battle), the room echo free in silence | PASS for the scenes measured; world map, shop, chest, eh17 and turned off mod by hand NOT RUN |
 | [T1570](T1570-a-party-s-holes-closed.md) | A party's fights, falls and losses, the same in every player's game | PASS at unit level; no run of the game. |
 | [T1571](T1571-a-party-goes-further.md) | A party goes further: by programs, over a VPN, and safe on getting up | PASS at unit level; no run of the game. |
+| [T1572](T1572-guests-keep-the-enemies-new-rules.md) | A party's guests keep the enemies' new rules (T1549 to T1565 joined with T1570 and T1571) | Unfinished: the review's fixes were never compiled; no run of the game. |

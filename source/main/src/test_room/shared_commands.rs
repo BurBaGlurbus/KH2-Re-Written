@@ -884,15 +884,22 @@ pub fn take_presses(
         };
         let held = engaged(a, tick);
         let offered = a.battle.as_ref().is_some_and(|b| {
+            // (`Search::consider`: none of its own while it does not react; the
+            // rows of its deck are taken all the same.)
+            let on = b.brain.reaction_active()
+                || p.command == player::mickey::command::REVIVE
+                || matches!(&b.brain, super::enemy_battle::Brain::Script(s)
+                    if s.offers.contains(&Some(p.command)));
             b.error.is_none()
                 && b.brain.alive()
                 && (held == Some(Some(seat))
-                    || p.attack.is_some()
-                    || b.brain.reaction_offered(
-                        i32::from(p.command),
-                        i32::from(p.group),
-                        b.assets.default_groups,
-                    ))
+                    || on
+                        && (p.attack.is_some()
+                            || b.brain.reaction_offered(
+                                i32::from(p.command),
+                                i32::from(p.group),
+                                b.assets.default_groups,
+                            )))
         });
         let taken = offered && held.is_none_or(|who| who == Some(seat));
         if taken {

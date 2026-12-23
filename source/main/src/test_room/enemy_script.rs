@@ -4117,6 +4117,14 @@ impl ScriptBrain {
         (self.world.player_proxy.as_deref()).is_some_and(|p| p.sys.flags & 1 << 8 != 0)
     }
 
+    /// It is after another player's Sora from now on: whom it kept from harm
+    /// is not that one.
+    pub fn unshield_player(&mut self) {
+        if let Some(p) = self.world.player_proxy.as_deref_mut() {
+            p.sys.flags &= !(1 << 8);
+        }
+    }
+
     /// Another object hooked Sora: this script's hook on him stops (its
     /// thread is dropped at its next step), and with it what it would have
     /// undone at its end.

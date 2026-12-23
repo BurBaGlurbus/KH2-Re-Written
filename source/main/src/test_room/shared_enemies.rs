@@ -501,17 +501,18 @@ fn room_of(
 /// The room of a game that shows another's enemies is as their scripts have
 /// it there: `requests` moves his Sora by the belt, and by the pull with the
 /// rest of what a script moves him by (`shared_commands::take_move`).
-fn show_room(game: &mut Game, room: &RoomShows) {
+///
+/// `groups`: which of the map's groups their scripts have shown and hidden,
+/// and which the room itself shows. None: no word of it now, they stay.
+fn show_room(game: &mut Game, room: &RoomShows, groups: Option<([u64; 2], u64)>) {
     if let super::room_area::RoomWorld::Map(map) = &mut game.world {
         (map.belt, map.uv_speed) = (room.belt, room.uv_speed);
     }
     *lock(&TINT) = room.tint;
-    let had = game.world_signals.script_groups;
-    for (n, shown) in [(0, true), (1, false)] {
-        let new = room.groups[n] & !had[n];
-        let new = (0..64).filter(|bit| new >> bit & 1 != 0);
-        let new = new.map(|bit| (bit, shown));
-        game.world_signals.map_groups.extend(new);
+    if let Some((now, room)) = groups {
+        let had = std::mem::replace(&mut game.world_signals.script_groups, now);
+        let orders = group_orders(had, now, room);
+        game.world_signals.map_groups.extend(orders);
     }
     if !room.vacuums.is_empty() && !game.move_runner.holding() {
         let at = game.sora.player.position;
@@ -519,6 +520,21 @@ fn show_room(game: &mut Game, room: &RoomShows) {
         let pull = enemy::world::vacuum_pull(&room.vacuums, at, 0, weight, 1.);
         shared_commands::add_move(shared_commands::step(pull));
     }
+}
+
+/// What takes the map's groups from what the scripts `had` shown and hidden to
+/// what they have `now`: one they have to do with no more is again as the
+/// `room` has it (the fight tried again).
+fn group_orders(had: [u64; 2], now: [u64; 2], room: u64) -> impl Iterator<Item = (u8, bool)> {
+    let on = |bits: u64, n: u8| bits >> n & 1 != 0;
+    let of = move |[shown, hidden]: [u64; 2], n| {
+        on(shown, n)
+            .then_some(true)
+            .or(on(hidden, n).then_some(false))
+    };
+    (0..64)
+        .filter(move |&n| of(had, n) != of(now, n))
+        .map(move |n| (n, of(now, n).unwrap_or(on(room, n))))
 }
 
 /// [`Shown::blend`] of a motion that is all in, and of one that is while its
@@ -1731,7 +1747,11 @@ impl Drawn {
             let far = shared_clock::length([0, 1, 2].map(|k| b.at[k] - s.at[k]));
             if far <= shared_clock::PUT_THERE * span {
                 at = [0, 1, 2].map(|k| s.at[k] + (b.at[k] - s.at[k]) * part);
-                yaw += shared_clock::turn(s.yaw, b.yaw) * part;
+                // (While its motion blends in, the root's turn is in the pose,
+                // then in the yaw: between the two there is nothing halfway.)
+                if s.blend == NO_BLEND || b.blend != NO_BLEND {
+                    yaw += shared_clock::turn(s.yaw, b.yaw) * part;
+                }
             }
             if same(b) {
                 key += (b.key - s.key).max(0.) * part;
@@ -1884,6 +1904,7 @@ impl SharedEnemies {
     fn heard_load(&mut self, load: u8) {
         if self.load.replace(load).is_some_and(|was| was != load) {
             self.forget_room();
+            self.room = None;
         }
     }
 
@@ -1981,6 +2002,15 @@ pub fn other_soras(game: &Game) -> impl Iterator<Item = &super::rival::Rival> {
         .filter(move |r| host && r.control == super::rival::Control::Remote)
 }
 
+/// The actor is after this game's Sora (None) or another player's.
+fn turn_to(a: &mut GalleryActor, to: Option<u8>) {
+    if std::mem::replace(&mut a.chase_slot, to) != to
+        && let Some(super::enemy_battle::Brain::Script(s)) = a.battle.as_mut().map(|b| &mut b.brain)
+    {
+        s.unshield_player();
+    }
+}
+
 /// [Rewrite design] The party host's game: which Sora each of its fighting
 /// actors goes after (`GalleryActor::chase_slot`), this game's or another
 /// player's: the nearest standing one, looked for again now and then. The
@@ -1993,7 +2023,7 @@ pub fn choose_chase(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         .collect();
     if others.is_empty() {
         for a in actors.iter_mut() {
-            a.chase_slot = None;
+            turn_to(a, None);
         }
         return;
     }
@@ -2009,7 +2039,7 @@ pub fn choose_chase(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         };
         // He is in a command of its, or its script holds him: it stays his.
         if let Some(who) = shared_commands::engaged(a, tick) {
-            a.chase_slot = who;
+            turn_to(a, who);
             continue;
         }
         if matches!(&battle.brain,
@@ -2044,7 +2074,7 @@ pub fn choose_chase(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         };
         let to = (near_slot != u8::MAX).then_some(near_slot);
         if change && a.chase_slot != to {
-            a.chase_slot = to;
+            turn_to(a, to);
             a.chase_since = tick;
             if let Some(b) = a.battle.as_mut() {
                 b.reached = None;
@@ -2238,7 +2268,7 @@ fn end_shown(shared: &mut SharedEnemies, game: &mut Game, one: Option<u32>) {
         None => {
             shared.cues.stop(game);
             shared.room = None;
-            show_room(game, &RoomShows::default());
+            show_room(game, &RoomShows::default(), None);
             SHIELDED.store(false, Ordering::Relaxed);
             shared.left_on.drain().map(|(_, l)| l).collect()
         }
@@ -2436,7 +2466,10 @@ pub fn follow(
         shared.asks.extend(asks.map(|a| (tick, a)));
     }
     let room = RoomShows::now(shared.room.as_ref(), shared.quiet);
-    show_room(&mut game, &room);
+    let word = shared.room.is_some() && shared.quiet <= ROOM_QUIET;
+    let own = area.as_ref().filter(|_| word);
+    let own = own.map(|a| (room.groups, a.current.state.setup.bg_mask));
+    show_room(&mut game, &room, own);
     let me = 1u8.checked_shl(shared.me.into()).unwrap_or(0);
     SHIELDED.store(room.shields & me != 0, Ordering::Relaxed);
     // Drawn enemies the host no longer has leave, and with them what their
@@ -3645,6 +3678,20 @@ mod tests {
         assert_eq!((up.at, up.yaw), ([1., -2., 3.5], 0.25));
         assert_eq!(up.parts, worn());
         assert_eq!(shared_left::take((3, 2)), shared_left::Left::default());
+    }
+
+    /// What the scripts show and hide of the map, as the host's game says it.
+    #[test]
+    fn the_map_s_groups_follow_the_host_s_word_both_ways() {
+        let orders = |had, now| group_orders(had, now, 0b0101).collect::<Vec<_>>();
+        // One shown, one hidden; the same word again orders nothing.
+        assert_eq!(orders([0; 2], [2, 1]), [(0, false), (1, true)]);
+        assert_eq!(orders([2, 1], [2, 1]), []);
+        // One turned the other way.
+        assert_eq!(orders([2, 0], [0, 2]), [(1, false)]);
+        // The fight tried again: both are as the room has them.
+        assert_eq!(orders([2, 1], [0; 2]), [(0, true), (1, false)]);
+        assert_eq!(orders([1 << 63, 0], [0; 2]), [(63, false)]);
     }
 
     /// The game that runs the room loads it again (a fight tried again): who

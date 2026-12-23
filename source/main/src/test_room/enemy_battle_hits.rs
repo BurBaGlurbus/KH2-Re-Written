@@ -1886,7 +1886,7 @@ fn actor_hears(
             }
             // (FUN_1403d2140: an attack a script made tells its own callback
             // only, never its owner.)
-            if script_slot.is_none() {
+            if report.slot.is_none() {
                 turned_back(battle, actor.error, &rows[0], guard.0);
             }
         }
@@ -1908,7 +1908,6 @@ fn drawn_takes_hit(
     (id, at, yaw): (u64, Vec3, f32),
     fight: &mut super::shared_fight::DrawnFight,
 ) {
-    fight.record.tick(1., false);
     let volumes = cx.volumes;
     let mut met = None;
     for v in volumes {
@@ -2595,7 +2594,12 @@ fn swings_meet_shared(cx: &mut Hits<'_>, actors: &mut [GalleryActor]) {
     }
     let sstm = cx.rt.enemy.sstm;
     let mut attacks = shared_fight::take_attacks();
+    // The enemies whose motion a swing turned: its other windows end with it.
+    let mut turned: Vec<u32> = Vec::new();
     for heard in attacks.iter_mut().filter(|h| h.fresh && !h.attack.direct) {
+        if heard.attack.slot.is_none() && turned.contains(&heard.attack.actor) {
+            continue;
+        }
         if !ensure_attack_rows(cx.rt, heard.attack.atkp, heard.attack.sub) {
             continue;
         }
@@ -2635,12 +2639,22 @@ fn swings_meet_shared(cx: &mut Hits<'_>, actors: &mut [GalleryActor]) {
             (None, Some(d)) => d.1.mark(aid),
             (None, None) => {}
         }
+        let recoils = row.reflect_motion != 0 || row.reflect_act.get().is_some();
+        if a.slot.is_none() && row.refact_self != 2 && recoils {
+            turned.push(a.actor);
+        }
         let element = guard_turns(cx, n, (ids.0, a.atkp, &row), &from, contact, toward);
         let met = Met::Turned {
             guard: (volumes[n].atkp, volumes[n].sub),
             element: element as u8,
         };
         shared_fight::note_report(cx.tick, report_of(a, contact - cx.sora_at, met));
+    }
+    let ended =
+        |a: &shared_fight::Aimed| a.slot.is_none() && !a.direct && turned.contains(&a.actor);
+    for heard in attacks.iter().filter(|h| ended(&h.attack)) {
+        let ids = shared_ids(cx, &heard.attack);
+        cx.vitals.record.mark(ids.0);
     }
     shared_fight::keep_attacks(attacks);
 }
@@ -3648,6 +3662,11 @@ pub fn tick(
             sora_body.iter().map(|b| (b.0, b.1)),
         );
     }
+    // (Before the swings meet anything, as `contacts_begin`.)
+    let drawn = actors.iter_mut().filter(|a| a.battle.is_none());
+    for fight in drawn.filter_map(|a| a.drawn_fight.as_mut()) {
+        fight.record.tick(1., false);
+    }
     if super::shared_enemies::following() && !sheltered {
         swings_meet_shared(&mut cx, actors);
     }
@@ -3656,9 +3675,8 @@ pub fn tick(
         let Some((actor, after_it)) = rest.split_first_mut() else {
             continue;
         };
-        let after = actor
-            .chase_slot
-            .and_then(|slot| seats.iter().find(|s| s.0 == slot).copied());
+        let chase = actor.chase_slot;
+        let after = chase.and_then(|slot| seats.iter().find(|s| s.0 == slot).copied());
         let Some(battle) = actor.battle.as_mut() else {
             // A party guest's copy of one of the host's enemies.
             if let Some(fight) = actor.drawn_fight.as_mut() {
@@ -3695,6 +3713,17 @@ pub fn tick(
         }
         actor_aim_and_prizes(&mut cx, &mut actor, battle);
         contacts_begin(battle);
+        // (What its script runs of here asks about the Sora it is after.)
+        let own_shield = enemy::world::player_shielded();
+        let shield_of = |seat: Option<u8>, battle: &super::enemy_battle::BattleActor| {
+            let shields = super::enemy_battle::shields;
+            let mut rest = before.iter().chain(&*after_it);
+            shields(seat, chase, Some(battle))
+                || rest.any(|a| shields(seat, a.chase_slot, a.battle.as_ref()))
+        };
+        if after.is_some() {
+            enemy::world::set_player_shielded(shield_of(chase, battle));
+        }
         if !battle.paused
             && !battle.rules.harmless
             && battle.brain.alive()
@@ -3720,10 +3749,18 @@ pub fn tick(
         }
         for (slot, report) in reports.iter().filter(|(_, r)| r.actor == id) {
             if let Some(&from) = seats.iter().find(|s| s.0 == *slot) {
+                enemy::world::set_player_shielded(shield_of(Some(*slot), battle));
                 actor_hears(&mut cx, &mut actor, battle, from, report);
+                enemy::world::set_player_shielded(match after {
+                    Some(_) => shield_of(chase, battle),
+                    None => own_shield,
+                });
             }
         }
         script_objects_take_hits(&mut cx, &mut actor, battle);
+        if after.is_some() {
+            enemy::world::set_player_shielded(own_shield);
+        }
         if battle.paused || !battle.brain.alive() || battle.brain.serial() != battle.serial {
             continue;
         }

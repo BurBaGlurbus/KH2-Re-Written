@@ -366,6 +366,21 @@ fn count_waiting(state: &mut AreaEnemies, source: &AreaSource, objects: &[::area
     }
 }
 
+/// The units of a room taken over made the fallen too, in the other player's
+/// game: one made again there counts up no more (`rejoin_unit`), here neither.
+fn count_fallen(
+    made: &mut [i32],
+    counted: impl Fn(u32) -> bool,
+    objects: &[::area::SpawnObject],
+    fell: impl Fn(u16) -> bool,
+) {
+    for (made, o) in made.iter_mut().zip(objects) {
+        let own = o.point.entities.iter();
+        let fallen = own.filter(|e| e.serial != 0 && counted(e.object) && fell(e.serial));
+        *made += fallen.count() as i32;
+    }
+}
+
 /// The map as the free-point search sees it (as the script brain's
 /// `line_hit_polygon`: mask bit 16 takes the attack ray).
 struct MapEnv<'a> {
@@ -970,6 +985,10 @@ pub fn tick(
         left.beaten
             .retain(|&s| stays_down(&area.current.state.objects, s));
         left.beaten.extend(kept);
+        // One that left alive is made again by its group, here as there.
+        let (beaten, objects) = (&left.beaten, &area.current.state.objects);
+        left.fallen
+            .retain(|s| beaten.contains(s) || !made_again(objects, *s));
         let (left_out, standing) = (left.fallen.len(), left.standing.len());
         state.taken_over = Some(left);
         state.placed = None;
@@ -1088,6 +1107,13 @@ pub fn tick(
             }
         }
         count_waiting(&mut state, &area.source, &area.current.state.objects);
+        if taken_over.is_some() {
+            let counts = |object| counted(&area.source, object);
+            let fell = state.kept.clone();
+            count_fallen(&mut state.made, counts, &area.current.state.objects, |s| {
+                fell.contains(&s)
+            });
+        }
         // (A room taken over was entered long ago.)
         if taken_over.is_none() {
             // Port Royal's prize objects leave their medals (medal_scatter.rs).

@@ -1215,14 +1215,18 @@ fn field_after_step(
             }
         }
         for (bit, state) in std::mem::take(&mut game.world_signals.map_groups) {
-            let [shown, hidden] = &mut game.world_signals.script_groups;
-            let (to, from) = if state {
-                (shown, hidden)
-            } else {
-                (hidden, shown)
-            };
-            *to |= 1 << bit;
-            *from &= !(1 << bit);
+            // (A party guest's come from the game that runs the room's enemies,
+            // which says what stands: `shared_enemies::show_room`.)
+            if !super::shared_enemies::following() {
+                let [shown, hidden] = &mut game.world_signals.script_groups;
+                let (to, from) = if state {
+                    (shown, hidden)
+                } else {
+                    (hidden, shown)
+                };
+                *to |= 1 << bit;
+                *from &= !(1 << bit);
+            }
             if switch_map_group(&mut *game, a, bit, state) {
                 game.event(serde_json::json!({"event":"map_group","tick":tick,
                     "group":bit,"shown":state,"bg_mask":format!("{:#x}", a.bg_mask)}));
