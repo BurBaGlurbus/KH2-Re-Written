@@ -28,7 +28,7 @@ code again before it was changed. The mod's part of the same work is its MP-016.
 | Suction and moving floors only for the runner | Confirmed | The room's belt, its picture's speed and up to four pulls go with the enemies' message (`RoomShows`); the lights a boss turns down too |
 | Guests could not hit what a boss's script makes | Partly right: their Keyblade did, in the runner's game; their spells, shots and limits did not, and they saw nothing of it | Up to 16 such objects go with their enemy (`Made`), each guest judges his own blows on them and hears what became of them |
 | The same attacks always fell out of a full message | Confirmed | What found no room has its turn in the next one |
-| An enemy looked dead for up to a second and stood up | Partly right: its gauge was empty and the lock-on let go; no death motion | A blow the runner's game does not take is answered at once (`REFUSED`), and the guess taken back. The one second is left for a lost answer |
+| An enemy looked dead for up to a second and stood up | Partly right: its gauge was empty and the lock-on let go; no death motion | A blow the runner's game does not take is answered at once (`REFUSED`), and the guess taken back. A second and a half (90 ticks) is left for a lost answer |
 
 Formats: other players' states 10, enemies 10, duel hits 2. A game of another build is refused when
 it joins, as before. Host API 1.21.
