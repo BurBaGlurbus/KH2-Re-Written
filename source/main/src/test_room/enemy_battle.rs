@@ -1021,7 +1021,7 @@ pub struct BattleActor {
     /// It has had its first update.
     started: bool,
     /// The ENMP row its assets were read with, until its OBJ_INIT has said.
-    sheet_row: u16,
+    sheet_row: Option<u16>,
     /// [Rewrite debug] The debug menu's spawn options it was made with.
     pub rules: SpawnRules,
     /// [Rewrite design] When its attack last reached the player it is after.
@@ -1731,7 +1731,7 @@ impl BattleActor {
         }
         let port = hand_port(entry);
         let binding = first_binding(entry);
-        let sheet_row = binding.enmp_id;
+        let sheet_row = Some(binding.enmp_id);
         // Both read once for the source (`enemy_prepare`), most often ahead
         // as the area was entered.
         let assets = super::enemy_prepare::combat(source, entry, kind, binding, level, difficulty)?;
@@ -2426,13 +2426,12 @@ pub fn tick(
                 }
             }
         }
-        // The row OBJ_INIT bound (0: it bound none, the stand-in stays). Its
+        // The row OBJ_INIT bound (it bound none: the stand-in stays). Its
         // EXP, prize and strength are the host's.
-        let read_with = std::mem::take(&mut battle.sheet_row);
-        if read_with != 0
+        if let Some(read_with) = battle.sheet_row.take()
             && let Brain::Script(me) = &battle.brain
-            && let Ok(row) = u16::try_from(me.sheet())
-            && row != 0
+            && let Some(row) = me.sheet()
+            && let Ok(row) = u16::try_from(row)
             && row != read_with
             && let Ok(assets) = super::enemy_prepare::combat(
                 &gallery.source,

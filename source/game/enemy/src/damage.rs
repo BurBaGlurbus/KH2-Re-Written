@@ -102,7 +102,7 @@ impl Sysobj {
     /// strength turns the direction round.
     pub fn push(&mut self, direction: Vec3, strength: f32) {
         if self.can_be_pushed() {
-            let bonus = if self.sheet != 0 {
+            let bonus = if self.sheet.is_some() {
                 self.hitback_addition as f32
             } else {
                 0.
@@ -416,7 +416,7 @@ impl Object {
     /// copy) and takes nothing: Twilight Town's cargo cart and Struggle
     /// ball are pushed by hits forever.
     fn apply_damage(&mut self, world: &mut World, env: &dyn Env, hit: &Hit<'_>) -> i32 {
-        if self.sys.sheet == 0 {
+        if self.sys.sheet.is_none() {
             return 0;
         }
         let pool = usize::from(hit.pool);

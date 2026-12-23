@@ -656,7 +656,7 @@ fn damage_parts(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resul
 /// battle sheet `n` (the sheet is per object here already).
 fn dup_sheet(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
-    ctx.object(id)?.sys.sheet = args[1].as_int();
+    ctx.object(id)?.sys.sheet = Some(args[1].as_int());
     Ok(())
 }
 

@@ -510,8 +510,9 @@ pub struct Sysobj {
     /// sub-table its motion windows' attacks are read from (FUN_14040f1c0 ->
     /// FUN_1403cf830 -> FUN_1403eafc0's key `(id << 8 | sub) << 8`).
     pub attack_level: u8,
-    /// The battle parameter sheet (ENMP) number the script bound.
-    pub sheet: i32,
+    /// The battle parameter sheet (ENMP) number the script bound; none
+    /// before it binds one. Row 0 is a row like any other: Silver Rock's.
+    pub sheet: Option<i32>,
     /// +0x8c8 bit 6: sunk and slithering (Shadow).
     pub shadow_move: bool,
     /// +0x134: turn rate parameter (radians per tick; scripts pass 0 for it).
@@ -997,7 +998,7 @@ impl Sysobj {
             prize_range: 0,
             hitback_addition: 0,
             attack_level: 0,
-            sheet: 0,
+            sheet: None,
             shadow_move: false,
             turn_rate: 0.,
             jump_motions: JumpMotions::default(),

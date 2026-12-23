@@ -1942,7 +1942,7 @@ impl ScriptBrain {
         sys.model &= !enemy::sysobj::model_entry(sys.model);
         sys.sstm = sstm;
         // Its script's `btlobj_set_sheet` set these if it ran.
-        if sys.sheet == 0 {
+        if sys.sheet.is_none() {
             sys.hp = stats.max_hp;
             sys.stats = stats;
         }
@@ -3885,8 +3885,8 @@ impl ScriptBrain {
     pub fn team(&self) -> i32 {
         self.object.sys.team
     }
-    /// The ENMP row `btlobj_set_sheet` bound (0 before any).
-    pub fn sheet(&self) -> i32 {
+    /// The ENMP row `btlobj_set_sheet` bound (none before any).
+    pub fn sheet(&self) -> Option<i32> {
         self.object.sys.sheet
     }
     /// The sheet's pools above pool 0 as (hp, max): the parts a boss's
@@ -3959,7 +3959,7 @@ impl ScriptBrain {
             (bit(9), rule::SPARED),
             (bit(10), rule::SPARED_BODY),
             (bit(11), rule::SPARED_BY_MEMBERS),
-            (sys.sheet == 0, rule::NO_SHEET),
+            (sys.sheet.is_none(), rule::NO_SHEET),
             (
                 sys.mode_flags() & 0x10 != 0 || sys.damage_in_air(),
                 rule::AIR,
