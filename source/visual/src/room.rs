@@ -1269,6 +1269,33 @@ where
     }
 }
 
+/// Sets a mesh's vertex colours unless it already holds them, as
+/// [`set_positions`] does its positions.
+pub fn set_colors(meshes: &mut Assets<Mesh>, id: impl Into<AssetId<Mesh>>, colors: Vec<[f32; 4]>) {
+    let id = id.into();
+    let held = meshes
+        .get(id)
+        .and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR));
+    let mut same_size = false;
+    if let Some(VertexAttributeValues::Float32x4(held)) = held {
+        if *held == colors {
+            return;
+        }
+        same_size = held.len() == colors.len();
+    }
+    if same_size
+        && crate::mesh_upload::active()
+        && let Some(mesh) = meshes.get_mut_untracked(id)
+    {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        crate::mesh_upload::changed(id);
+        return;
+    }
+    if let Some(mut mesh) = meshes.get_mut(id) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    }
+}
+
 /// How many items `positions` yields: its exact size hint when it has one
 /// (the callers' `map`s over slices do), else a count of a clone of it.
 fn exact_len(positions: &(impl Iterator<Item = [f32; 3]> + Clone)) -> usize {

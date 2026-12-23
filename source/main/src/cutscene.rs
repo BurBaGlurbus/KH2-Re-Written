@@ -460,7 +460,7 @@ fn show_actor(
             let at = before.motion_frame((state.animation.start - before.start) as f32);
             let skinning = &actor.model.skinning;
             let (_, from) = skinning
-                .sample_evaluated(from_motion, motion_sample(from_motion, at))
+                .evaluated_matrices(from_motion, motion_sample(from_motion, at))
                 .ok()?;
             let n = skinning.bones.len();
             if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
@@ -2113,18 +2113,18 @@ fn present(
             _ if fade <= 0. => Visibility::Hidden,
             _ => Visibility::Inherited,
         };
-        // The second skin is on the first skin's mesh.
-        if second {
+        // The second skin is on the first skin's mesh; a hidden part is
+        // written again before it next shows.
+        if second || *visibility == Visibility::Hidden {
             continue;
         }
         let Some(pose) = poses.get(&part.actor) else {
             continue;
         };
-        let positions: Vec<[f32; 3]> = event.actors[part.actor].model.parts[part.part]
+        let positions = event.actors[part.actor].model.parts[part.part]
             .indices
             .iter()
-            .map(|&i| pose[i as usize])
-            .collect();
+            .map(|&i| pose[i as usize]);
         // A lit object's corners with normals take the rig's colour; a
         // corner without one keeps the plain colour.
         let normals = &event.actors[part.actor].model.parts[part.part].corner_normals;
@@ -2148,11 +2148,9 @@ fn present(
                     })
                     .collect::<Vec<[f32; 4]>>()
             });
-        if let Some(mut mesh) = meshes.get_mut(&handle.0) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-            if let Some(colours) = lit {
-                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-            }
+        visual::room::set_positions(&mut meshes, &handle.0, positions);
+        if let Some(colours) = lit {
+            visual::room::set_colors(&mut meshes, &handle.0, colours);
         }
     }
     // The exe's camera output negates y and z (FUN_1402d3d40) into its

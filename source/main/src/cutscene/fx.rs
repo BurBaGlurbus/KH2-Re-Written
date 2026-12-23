@@ -61,12 +61,16 @@ fn actor_pose(actors: &[ActorRuntime], timeline: &Timeline, id: i16, frame: f32)
     let motion = actor.motions.get(&state.animation.name)?;
     // As the presenter poses it: the record's loop, then the file's own.
     let sample = super::motion_sample(motion, state.animation.motion_frame(state.elapsed));
-    let (pose, _) = actor.model.skinning.sample_evaluated(motion, sample).ok()?;
-    let bones = pose
-        .matrix_bits
-        .iter()
-        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-        .collect();
+    // (Only the bones: nothing here reads the vertices.)
+    let (matrices, _) = actor
+        .model
+        .skinning
+        .evaluated_matrices(motion, sample)
+        .ok()?;
+    let bones: Vec<Mat4> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
+    if bones.iter().any(|m| !m.is_finite()) {
+        return None;
+    }
     let root = match state.placement {
         Some(p) => super::frame::actor_transform(p.position, p.rotation, Vec3::ONE).to_matrix(),
         None => Mat4::IDENTITY,

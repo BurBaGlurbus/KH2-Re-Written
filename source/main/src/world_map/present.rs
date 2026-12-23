@@ -88,6 +88,14 @@ pub(super) fn motion_time(motion: &InterpolatedMotion, ticks: f32) -> f32 {
     }
 }
 
+/// Bone matrices as a pose holds them (`ModelPose::matrix_bits`).
+fn matrix_bits(matrices: &[[[f32; 4]; 4]]) -> Vec<[u32; 16]> {
+    matrices
+        .iter()
+        .map(|m| std::array::from_fn(|i| m[i / 4][i % 4].to_bits()))
+        .collect()
+}
+
 pub(super) fn to_scene(p: [f32; 3]) -> Vec3 {
     Vec3::new(p[0], -p[1], -p[2])
 }
@@ -153,8 +161,18 @@ pub(super) fn present(
             .with_rotation(Quat::from_rotation_y(std::f32::consts::PI - a.yaw));
         if let Some(model) = &a.model
             && let Some(m) = a.motions.get(&a.motion)
-            && let Ok((pose, evaluated)) =
-                model.skinning.sample_evaluated(m, motion_time(m, a.time))
+            && let Ok((pose, mut matrices, evaluated)) = if skin.is_some() {
+                // (Skinned on the GPU: only the bones.)
+                model
+                    .skinning
+                    .evaluated_matrices(m, motion_time(m, a.time))
+                    .map(|(matrices, e)| (Vec::new(), matrix_bits(&matrices), e))
+            } else {
+                model
+                    .skinning
+                    .sample_evaluated(m, motion_time(m, a.time))
+                    .map(|(p, e)| (p.position_bits, p.matrix_bits, e))
+            }
         {
             let bones = model.skinning.bones.len();
             // (The evaluation's joints and the pose's matrices are moved, not
@@ -163,8 +181,7 @@ pub(super) fn present(
             joints.truncate(bones);
             let mut positions = poses.remove(&root.0).unwrap_or_default();
             positions.clear();
-            positions.extend(pose.position_bits.iter().map(|p| p.map(f32::from_bits)));
-            let mut matrices = pose.matrix_bits;
+            positions.extend(pose.iter().map(|p| p.map(f32::from_bits)));
             // A motion change with a blend over 2 ticks crossfades from the
             // last shown joints (FUN_1403c86a0; the clock starts at 2 and
             // counts one tick before the first frame, as the field's Sora).
@@ -186,7 +203,10 @@ pub(super) fn present(
                         .map(|b| b.header_i32[1])
                         .collect();
                     let blended = data::motion_eval::blend_poses(&parents, from, &joints, weight);
-                    if let Ok(p) = model.skinning.pose_from_worlds(&blended) {
+                    if skin.is_some() {
+                        matrices = matrix_bits(&model.skinning.matrices_from_worlds(&blended));
+                        joints = blended;
+                    } else if let Ok(p) = model.skinning.pose_from_worlds(&blended) {
                         positions.clear();
                         positions.extend(p.position_bits.iter().map(|v| v.map(f32::from_bits)));
                         matrices = p.matrix_bits;
