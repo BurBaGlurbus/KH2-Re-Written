@@ -20,8 +20,8 @@ template, three working examples and the build steps.
 3. Target `wasm32-unknown-unknown` with the kit's workspace (`modding/`); no WASI, no
    threads, no files, no clock and no sockets of the operating system inside a mod (a
    crate that opens one fails). The only network is the host API's `net` group: UDP
-   over IPv4 to and from the player's own network (LAN), never the internet. Pure-Rust
-   crates that do not need the operating system are fine.
+   over IPv4 to and from the player's own network (LAN), or a VPN this PC is on, never
+   the internet. Pure-Rust crates that do not need the operating system are fine.
 4. List in `mod.json` `"permissions"` every group whose functions the mod calls, and no
    others; the game refuses a module that imports a function of an unlisted group.
 5. Keep `tick` under the time limit (16 ms by default): heavy work goes in `init`.
@@ -486,7 +486,7 @@ Each function's own text is the contract; these are the rules behind them.
 | What | Returns |
 | --- | --- |
 | A function that writes one fixed block and may have nothing to write | **1** when it wrote, 0 when there was nothing: `player_position`, `player_velocity`, `player_root`, `camera_get`, `mouse_delta`, `mouse_position`, `raycast`, `enemy_get`, `event_next`, `model_bounds`, `drive_gauge`, `party_member`, `other_at` (1 with a point on the screen, 0 shown but off it), and 1.13's `pad_state`, `enemy_state`, `lock_target`, `hud_text_size` and `settings_value` |
-| The four reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `area_programs` (negative when there is nothing) |
+| The five reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `net_vpn_ip` and `area_programs` (negative when there is nothing) |
 | A function that writes text or a list | the full length or count (it writes no more than `cap`) |
 | A request | 0 when taken, or the new thing's id, handle or voice (above 0; a socket's handle and a binding's start at 0) |
 | No field, no Sora | `-2` from the whole-number reads (`player_hp`, `player_bones`, `area_id`, `party_count`, `munny`, ...); 0 from the block reads above and from `player_yaw`, `camera_fov`, `collision_count`, `enemy_count` |
@@ -2939,11 +2939,19 @@ names (no DNS). Only addresses of a local network are reached or heard: the priv
 and a private network's own broadcast, taken to be `x.y.z.255` (the broadcast of a /24; on
 a network with another mask, send to 255.255.255.255). A packet to anywhere else is refused
 (`-1`) before it is sent, and packets from elsewhere are dropped: a mod cannot reach a
-server on the internet. Addresses that are neither are refused too, among them the ranges
-VPNs and carriers use (100.64.0.0/10, which Tailscale and such hand out) and every IPv6
-address: two players joined only by such a network cannot reach each other. The Mods
-screen says a mod with this permission uses the network, and Windows may ask the player to
-let the game through its firewall the first time.
+server on the internet. Every IPv6 address is refused too. The Mods screen says a mod with
+this permission uses the network, and Windows may ask the player to let the game through
+its firewall the first time.
+
+From 1.21 the players may be on one **VPN** instead. A VPN that gives private addresses is a
+network as any other. Three give their PCs addresses that are not private ones: Hamachi
+(25.0.0.0/8), Radmin VPN (26.0.0.0/8) and Tailscale (100.64.0.0/10). The first two are other
+people's addresses on the internet, the third the carriers' own, so such an address is
+reached and heard only while this PC is on that VPN itself: a packet to it would leave from
+this PC's own address of the same range, and what goes to the internet would not. A mod
+needs nothing for it; older mods get it too. On any other PC those ranges are refused as
+before. The way is looked up in the system's own table and kept for five seconds; at most
+four new addresses are looked up in a tick (past that, `-1`: send again on the next).
 
 An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 
@@ -2955,12 +2963,13 @@ An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 | `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, port 0, too long, past 64 sends in this tick of the mod's, no such socket), `-5` the system refused |
 | `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length (0 also for an empty packet), 0 none waiting, `-1` no such socket, `-5` the system reported an error |
 | `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); **0** when written (not 1), `-4` when the PC's route out does not leave from a local address |
+| `net_vpn_ip(out) -> i32` | 1.21. Writes this PC's address on a VPN whose addresses are not private ones (above), the first it is on: what a friend on that VPN types. **0** when written, `-4` when it is on none |
 
 The functions answer on every screen, so a lobby on the title keeps its players.
 
 SDK: `net::Socket::open(port)`, `.send(addr, &bytes)`, `.recv(&mut buf) -> Option<(len,
 Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)`,
-`Addr::parse(text, port)`, `net::local_ip()`, `net::PACKET`, `net::SENDS_PER_TICK`.
+`Addr::parse(text, port)`, `net::local_ip()`, `net::vpn_ip()` (1.21), `net::PACKET`, `net::SENDS_PER_TICK`.
 
 ---
 
@@ -3457,9 +3466,10 @@ What the host API does not offer. Each would come as new functions in a later mi
 version (the marks on this page say what has come so far):
 
 - **The network beyond the player's own.** `net` (1.6) is UDP over IPv4 to local-network
-  addresses only (the private ranges, link-local, loopback and broadcast; 4 sockets, 8192
-  bytes a packet, 64 sends a tick). No TCP, no names, no IPv6, no internet and no VPN or
-  carrier ranges: by design, so a mod cannot reach a server or report on the player.
+  addresses only (the private ranges, link-local, loopback and broadcast, and from 1.21 the
+  addresses of a VPN this PC is on; 4 sockets, 8192 bytes a packet, 64 sends a tick). No TCP,
+  no names, no IPv6 and no internet: by design, so a mod cannot reach a server or report on
+  the player.
 - **Talk between mods.** A mod reaches no other mod, by design. (They do share the game:
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written
@@ -4953,8 +4963,8 @@ as through a door, and from the world map as a landing.
 ### Packets between games on one network (`net`)
 
 Needs `"api": "1.6"`. A mod has UDP only, and only to and from addresses of the player's
-own network (LAN): a packet to anywhere else is refused, so there is no server on the
-internet to reach. The Mods screen tells the player the mod uses the network.
+own network (LAN), or of a VPN this PC is on (1.21): a packet to anywhere else is refused,
+so there is no server on the internet to reach. The Mods screen tells the player the mod uses the network.
 
 ```rust
 // in init
@@ -5495,7 +5505,7 @@ its code reads (host API 1.13). It installs and turns on and off the same way.
 
 A program compiled to WebAssembly (`wasm32-unknown-unknown`), run by the game inside a
 sandbox. The program sees nothing of the computer: no files, no network but the
-player's own LAN (the `net` group, 1.6, never the internet), no other programs, no
+player's own LAN and a VPN the PC is on (the `net` group, 1.6, never the internet), no other programs, no
 clock. It sees only what the game hands it through the **host API**: the
 pad and keys, Sora's state, the room's collision, the camera, a HUD canvas, a sound
 output, a private cache folder, and files the player chose for it. That is the whole
@@ -5603,7 +5613,7 @@ which can also be written by hand.
 | `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3); read Sora's numbers and what he wears, fill the Drive gauge (1.13); read each spell's level, the Drive forms' and the summons' levels, set a spell's level (1.14). The Mods screen warns about it |
 | `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14); start one of an enemy's acts or motions, hold it still, turn it on a party member (1.18) |
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
-| `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
+| `net` | UDP packets to and from games on the player's own network, or on a VPN this PC is on (1.21), only; never the internet (1.6). The Mods screen warns about it |
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), and read a room's programs and enter one by them (1.21) |
 | `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
@@ -5787,8 +5797,9 @@ Named here so no one looks for them; each would be a later API version:
   world map draw their HUD and play their sound.
 - The internet. The `net` group (1.6) is UDP over IPv4 to and from the player's own
   network only: private ranges (10.x, 172.16 to 172.31, 192.168.x), link-local
-  (169.254.x), loopback and broadcast. A public address, a VPN's shared range
-  (100.64.0.0/10), TCP, IPv6 and names (DNS) are not reached, so a mod cannot reach a
+  (169.254.x), loopback and broadcast; from 1.21 also a VPN's own range (Hamachi 25.x,
+  Radmin VPN 26.x, Tailscale 100.64.0.0/10), only while this PC is on that VPN itself. A
+  public address, TCP, IPv6 and names (DNS) are not reached, so a mod cannot reach a
   server or report on the player. By design (burba), not a gap.
 - Talking between mods: by design (burba, 2026-11-29), not a gap.
 - File Explorer's picker on Linux and Android: there the launcher browses for a `needs`
@@ -5993,8 +6004,8 @@ every `bind` with the inputs the player chose (`binding_inputs`), an entry of th
 own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 `camp_page_close`, and event 46), and another player's body left for the mod to draw
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
-the others in another room (`players_fall_waits`), and a room entered by its programs
-(`travel_program`, `area_programs`)).
+the others in another room (`players_fall_waits`), a room entered by its programs
+(`travel_program`, `area_programs`), and `net` between PCs on one VPN (`net_vpn_ip`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -12982,8 +12993,9 @@ pub mod party {
 
 /// Other games on the player's own network: UDP packets to and from
 /// addresses of the LAN only (private ranges, link-local, loopback,
-/// broadcast). Needs the `net` permission; the Mods screen says so. Host
-/// API 1.6.
+/// broadcast), and from host API 1.21's game of a VPN this PC is on
+/// ([`net::vpn_ip`]). Needs the `net` permission; the Mods screen says so.
+/// Host API 1.6.
 pub mod net {
     use crate::Error;
 
@@ -13049,7 +13061,7 @@ pub mod net {
             crate::sys::net_port(self.0).max(0) as u16
         }
         /// Sends `data` (at most [`PACKET`] bytes) to `to`, which must be
-        /// on the LAN.
+        /// on the LAN, or on a VPN this PC is on.
         pub fn send(self, to: Addr, data: &[u8]) -> Result<(), Error> {
             let a = to.bytes();
             // SAFETY: six address bytes and `data` are readable.
@@ -13090,6 +13102,16 @@ pub mod net {
         let mut o = [0u8; 4];
         // SAFETY: four bytes are writable.
         (unsafe { crate::sys::net_local_ip(o.as_mut_ptr()) } == 0).then_some(o)
+    }
+
+    /// This PC's address on a VPN whose range is not a private one
+    /// (Hamachi's 25.x, Radmin VPN's 26.x, Tailscale's 100.64.0.0/10), when
+    /// it is on one: what a friend on that VPN types. (A VPN with private
+    /// addresses is a network as any other.) Host API 1.21.
+    pub fn vpn_ip() -> Option<[u8; 4]> {
+        let mut o = [0u8; 4];
+        // SAFETY: four bytes are writable.
+        (unsafe { crate::sys::net_vpn_ip(o.as_mut_ptr()) } == 0).then_some(o)
     }
 }
 
@@ -14600,6 +14622,8 @@ unsafe extern "C" {
     /// 1.21
     pub safe fn players_fall_waits(on: i32) -> i32;
     /// 1.21
+    pub fn net_vpn_ip(out: *mut u8) -> i32;
+    /// 1.21
     pub safe fn travel_program(
         world: i32,
         area: i32,
@@ -14954,13 +14978,13 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.21 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.21 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs and this PC's address on a VPN; it sends nothing. F8 hides it.",
   "code": "mod.wasm",
   "api": "1.21",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
-  "permissions": ["input", "player", "control", "camera", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room"],
+  "permissions": ["input", "player", "control", "camera", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room", "net"],
   "settings": [
     {
       "id": "tour",
@@ -15456,6 +15480,7 @@ const NAMES: &[&str] = &[
     "other_body",
     // Host API 1.21.
     "players_fall_waits",
+    "net_vpn_ip",
     "area_programs",
     "travel_program",
 ];
@@ -17186,6 +17211,9 @@ impl Tour {
             waits.iter().all(Result::is_ok),
             format!("on and off {waits:?}"),
         );
+        // This PC on a VPN or not: both are right.
+        let vpn = kh2mod::net::vpn_ip();
+        self.note("net_vpn_ip", Verdict::Seen, format!("{vpn:?}"));
         let programs = session::programs();
         self.judge(
             "area_programs",

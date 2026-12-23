@@ -1,10 +1,12 @@
 //! Host API 1.6 `net`: a mod talks to other players' games on the player's
 //! own network (the LAN) with UDP packets. Only addresses of a local network
-//! are reached or heard: private ranges, link-local, loopback and broadcast.
-//! Nothing on the internet is, so a mod cannot reach a server or report on
-//! the player. [rewrite design: the original has no mods]
+//! are reached or heard: private ranges, link-local, loopback and broadcast,
+//! and from 1.21 those of a VPN this PC is on ([`Routes`]). Nothing on the
+//! internet is, so a mod cannot reach a server or report on the player.
+//! [rewrite design: the original has no mods]
 
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::time::{Duration, Instant};
 
 /// Sockets one mod may hold.
 pub const SOCKETS: usize = 4;
@@ -21,6 +23,122 @@ pub fn local(ip: Ipv4Addr) -> bool {
         // A private network's own broadcast (192.168.1.255).
         let o = ip.octets();
         o[3] == 255 && Ipv4Addr::new(o[0], o[1], o[2], 0).is_private()
+    }
+}
+
+/// The ranges VPNs give their PCs that are not private ones, each with its
+/// length in bits and an address in it that any PC on that VPN has a way to:
+/// Hamachi's, Radmin VPN's, Tailscale's. The first two are other people's
+/// addresses on the internet, the third a carrier's own.
+const VPNS: [(Ipv4Addr, u32, Ipv4Addr); 3] = [
+    (
+        Ipv4Addr::new(25, 0, 0, 0),
+        8,
+        Ipv4Addr::new(25, 255, 255, 254),
+    ),
+    (
+        Ipv4Addr::new(26, 0, 0, 0),
+        8,
+        Ipv4Addr::new(26, 255, 255, 254),
+    ),
+    (
+        Ipv4Addr::new(100, 64, 0, 0),
+        10,
+        Ipv4Addr::new(100, 100, 100, 100),
+    ),
+];
+/// An address on the internet: its way is this PC's way out.
+const OUTSIDE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+/// How long the way to an address is remembered, how many are, and how many
+/// new ones are looked up in a tick.
+const ROUTE_KEPT: Duration = Duration::from_secs(5);
+const ROUTES: usize = 32;
+const ROUTES_A_TICK: u32 = 4;
+
+/// Which of [`VPNS`] an address is of.
+fn vpn(ip: Ipv4Addr) -> Option<usize> {
+    let of = |net: Ipv4Addr, bits: u32| (u32::from(ip) ^ u32::from(net)) >> (32 - bits) == 0;
+    VPNS.iter().position(|&(net, bits, _)| of(net, bits))
+}
+
+/// The address of this PC a packet to `to` would leave from (a UDP connect
+/// sends nothing).
+fn leaves_from(to: Ipv4Addr) -> Option<Ipv4Addr> {
+    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.set_broadcast(true).ok()?;
+    s.connect((to, 9)).ok()?;
+    match s.local_addr().ok()? {
+        SocketAddr::V4(a) if !a.ip().is_unspecified() => Some(*a.ip()),
+        _ => None,
+    }
+}
+
+/// The ways out of this PC, by which an address of a VPN's range is allowed:
+/// only when a packet to it would leave from this PC's own address in that
+/// range (it is on that VPN), and what goes to the internet would not (its
+/// address there is not simply one of that range).
+struct Routes {
+    /// [`leaves_from`], or a test's own.
+    ask: fn(Ipv4Addr) -> Option<Ipv4Addr>,
+    known: Vec<(Ipv4Addr, Instant, Option<Ipv4Addr>)>,
+    outside: Option<(Instant, Option<Ipv4Addr>)>,
+    /// Looked up this tick.
+    asked: u32,
+}
+
+impl Default for Routes {
+    fn default() -> Self {
+        Routes {
+            ask: leaves_from,
+            known: Vec::new(),
+            outside: None,
+            asked: 0,
+        }
+    }
+}
+
+impl Routes {
+    fn route(&mut self, to: Ipv4Addr, now: Instant) -> Option<Ipv4Addr> {
+        let fresh = |at: Instant| now.saturating_duration_since(at) < ROUTE_KEPT;
+        if let Some(k) = self.known.iter().find(|k| k.0 == to && fresh(k.1)) {
+            return k.2;
+        }
+        if self.asked >= ROUTES_A_TICK {
+            return None;
+        }
+        self.asked += 1;
+        let from = (self.ask)(to);
+        self.known.retain(|k| k.0 != to);
+        if self.known.len() >= ROUTES {
+            self.known.remove(0);
+        }
+        self.known.push((to, now, from));
+        from
+    }
+
+    /// Whether this PC is on the VPN `ip` is an address of.
+    fn allows(&mut self, ip: Ipv4Addr, now: Instant) -> bool {
+        let Some(range) = vpn(ip) else {
+            return false;
+        };
+        if self.route(ip, now).and_then(vpn) != Some(range) {
+            return false;
+        }
+        let outside = match self.outside {
+            Some((at, from)) if now.saturating_duration_since(at) < ROUTE_KEPT => from,
+            _ => {
+                let from = (self.ask)(OUTSIDE);
+                self.outside = Some((now, from));
+                from
+            }
+        };
+        outside.and_then(vpn) != Some(range)
+    }
+
+    /// This PC's address on the first VPN it is on.
+    fn vpn_ip(&mut self, now: Instant) -> Option<Ipv4Addr> {
+        let on = VPNS.iter().find(|(.., there)| self.allows(*there, now))?;
+        self.route(on.2, now)
     }
 }
 
@@ -42,12 +160,7 @@ pub fn decode(b: &[u8]) -> Option<SocketAddrV4> {
 /// leaves from (a UDP connect sends nothing). None when that is not a
 /// local network's.
 pub fn local_ip() -> Option<Ipv4Addr> {
-    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    s.connect((Ipv4Addr::new(8, 8, 8, 8), 9)).ok()?;
-    match s.local_addr().ok()? {
-        std::net::SocketAddr::V4(a) if local(*a.ip()) && !a.ip().is_unspecified() => Some(*a.ip()),
-        _ => None,
-    }
+    leaves_from(OUTSIDE).filter(|&ip| local(ip))
 }
 
 /// A mod's sockets.
@@ -56,6 +169,7 @@ pub struct Sockets {
     open: Vec<Option<UdpSocket>>,
     /// Packets sent in this tick of the mod's.
     sent: u32,
+    routes: Routes,
 }
 
 impl Sockets {
@@ -99,6 +213,12 @@ impl Sockets {
     /// stands still while a screen loads, when the mod still ticks.)
     pub fn begin_tick(&mut self) {
         self.sent = 0;
+        self.routes.asked = 0;
+    }
+
+    /// This PC's address on the VPN it is on, when it has one.
+    pub fn vpn_ip(&mut self) -> Option<Ipv4Addr> {
+        self.routes.vpn_ip(Instant::now())
     }
 
     /// Sends `data` to `to`. Bytes sent; Err(None) for a
@@ -110,13 +230,14 @@ impl Sockets {
         to: SocketAddrV4,
         data: &[u8],
     ) -> Result<usize, Option<std::io::Error>> {
-        if !local(*to.ip()) || to.port() == 0 || data.len() > PACKET {
-            return Err(None);
-        }
-        if self.sent >= SENDS_PER_TICK {
+        if to.port() == 0 || data.len() > PACKET || self.sent >= SENDS_PER_TICK {
             return Err(None);
         }
         self.get(handle).ok_or(None)?;
+        let ip = *to.ip();
+        if !local(ip) && !self.routes.allows(ip, Instant::now()) {
+            return Err(None);
+        }
         self.sent += 1;
         let s = self.get(handle).ok_or(None)?;
         s.send_to(data, to).map_err(Some)
@@ -125,14 +246,17 @@ impl Sockets {
     /// The next packet from a local address: its length and sender. Ok(None)
     /// when none waits. Packets from elsewhere are dropped.
     pub fn recv(
-        &self,
+        &mut self,
         handle: i32,
         out: &mut [u8],
     ) -> Result<Option<(usize, SocketAddrV4)>, Option<std::io::Error>> {
-        let s = self.get(handle).ok_or(None)?;
+        let i = usize::try_from(handle).map_err(|_| None)?;
+        let s = self.open.get(i).and_then(Option::as_ref).ok_or(None)?;
+        let routes = &mut self.routes;
+        let mut near = |ip: Ipv4Addr| local(ip) || routes.allows(ip, Instant::now());
         loop {
             match s.recv_from(out) {
-                Ok((n, std::net::SocketAddr::V4(from))) if local(*from.ip()) => {
+                Ok((n, SocketAddr::V4(from))) if near(*from.ip()) => {
                     return Ok(Some((n, from)));
                 }
                 Ok(_) => continue,
@@ -166,6 +290,80 @@ mod tests {
         for ip in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.64.0.1"] {
             assert!(!local(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    const LAN: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 5);
+    const RADMIN: Ipv4Addr = Ipv4Addr::new(26, 9, 9, 9);
+
+    fn routes(ask: fn(Ipv4Addr) -> Option<Ipv4Addr>) -> Routes {
+        Routes {
+            ask,
+            ..Routes::default()
+        }
+    }
+
+    #[test]
+    fn a_vpn_s_addresses_only_through_its_own_adapter() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let now = Instant::now();
+        // On Radmin VPN: its range leaves by its adapter, the rest by the
+        // network's.
+        let on_radmin = |to: Ipv4Addr| Some(if to.octets()[0] == 26 { RADMIN } else { LAN });
+        for (to, allowed) in [
+            ("26.1.2.3", true),
+            ("26.255.255.255", true),
+            ("25.1.2.3", false),
+            ("100.64.0.7", false),
+            ("8.8.8.8", false),
+            ("27.0.0.1", false),
+        ] {
+            assert_eq!(routes(on_radmin).allows(ip(to), now), allowed, "{to}");
+        }
+        assert_eq!(routes(on_radmin).vpn_ip(now), Some(RADMIN));
+        // On no VPN: none of the ranges.
+        let on_none = |_| Some(LAN);
+        for to in ["26.1.2.3", "25.1.2.3", "100.100.1.1"] {
+            assert!(!routes(on_none).allows(ip(to), now), "{to}");
+        }
+        assert_eq!(routes(on_none).vpn_ip(now), None);
+        // One whose own internet address is of the range, or a carrier's: what
+        // goes there goes to the internet.
+        let outside_too = |_| Some(RADMIN);
+        assert!(!routes(outside_too).allows(ip("26.1.2.3"), now));
+        assert_eq!(routes(outside_too).vpn_ip(now), None);
+        // The adapter of another VPN is not the way.
+        let crossed = |to: Ipv4Addr| Some(if to == OUTSIDE { LAN } else { RADMIN });
+        assert!(!routes(crossed).allows(ip("100.64.0.7"), now));
+        assert!(!routes(crossed).allows(ip("100.128.0.1"), now));
+        // No way at all.
+        assert!(!routes(|_| None).allows(ip("26.1.2.3"), now));
+    }
+
+    #[test]
+    fn the_ways_are_remembered_a_while_and_few_are_asked_in_a_tick() {
+        thread_local!(static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        let mut r = routes(|to| {
+            ASKED.set(ASKED.get() + 1);
+            Some(if to == OUTSIDE { LAN } else { RADMIN })
+        });
+        let at = |n: u8| Ipv4Addr::new(26, 0, 0, n);
+        let now = Instant::now();
+        // (Its way and the way outside.)
+        assert!(r.allows(at(1), now) && r.allows(at(1), now + ROUTE_KEPT / 2));
+        assert_eq!(ASKED.get(), 2);
+        assert!(r.allows(at(1), now + ROUTE_KEPT));
+        assert_eq!(ASKED.get(), 4, "asked again: the VPN may be off by now");
+        // Many made-up addresses cost little, and none is let through unasked.
+        r.asked = 0;
+        let let_in = (10..60).filter(|&n| r.allows(at(n), now)).count();
+        assert_eq!(let_in, ROUTES_A_TICK as usize);
+        r.asked = 0;
+        assert!(r.allows(at(200), now));
+        for n in 0..100 {
+            r.asked = 0;
+            r.allows(at(n), now);
+        }
+        assert!(r.known.len() <= ROUTES);
     }
 
     #[test]

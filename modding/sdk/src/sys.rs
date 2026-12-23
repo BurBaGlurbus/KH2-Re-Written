@@ -796,6 +796,8 @@ unsafe extern "C" {
     /// 1.21
     pub safe fn players_fall_waits(on: i32) -> i32;
     /// 1.21
+    pub fn net_vpn_ip(out: *mut u8) -> i32;
+    /// 1.21
     pub safe fn travel_program(
         world: i32,
         area: i32,

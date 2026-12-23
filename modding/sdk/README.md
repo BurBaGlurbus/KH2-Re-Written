@@ -51,7 +51,7 @@ export_mod!(Hello);
 | `save` | `save` | munny, items, ability slots, the Drive gauge, story flags (host API 1.3; the Mods screen warns) |
 | `spawn` | `spawn` | the game's own enemies brought into the room, also as practice dummies (host API 1.3, 1.8) |
 | `party` | `party` | the party beside Sora: who stands in the field, joins, removals, events (host API 1.4) |
-| `net` | `net` | UDP packets to and from games on the player's own network (LAN, IPv4) only (host API 1.6; the Mods screen says so) |
+| `net` | `net` | UDP packets to and from games on the player's own network (LAN, IPv4), and a VPN this PC is on (1.21), only (host API 1.6; the Mods screen says so) |
 | `session` | `session` | the title's Continue, travel to an area or the world map, the debug menu's lock, the entrance the field came in by (host API 1.6, 1.7) |
 | `players` | `players` | other players' Soras in the room and their Gummi ships on the world map, from what their games send (host API 1.7) |
 | `duel` | `players` | this game's Sora against the other players' (host API 1.9, 1.11) |

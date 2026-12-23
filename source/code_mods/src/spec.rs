@@ -222,7 +222,7 @@ impl Group {
             Group::Party => {
                 "keep every party member of a world in the field and set their HP and MP"
             }
-            Group::Net => "send and receive packets on your own network (LAN only)",
+            Group::Net => "send and receive packets on your own network (LAN) and a VPN you are on",
             Group::Session => {
                 "start the game from the title, take you where another player went, play cutscenes, start missions, and lock the debug menu"
             }

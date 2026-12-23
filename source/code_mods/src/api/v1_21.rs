@@ -1,6 +1,6 @@
 //! Host API 1.21: a party's fallen player waits for the others in another
-//! room, and a room entered by the programs another player's room runs, or a
-//! boss fight's.
+//! room, this PC's address on a VPN, and a room entered by the programs
+//! another player's room runs, or a boss fight's.
 
 use super::*;
 use crate::session::{self, Travel};
@@ -10,6 +10,15 @@ pub(super) fn link(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         crate::players::touch(c.data().owner);
         crate::players::set_fall_waits(on != 0);
         0
+    })?;
+    linker.func_wrap(m, "net_vpn_ip", |mut c: C<'_>, out: i32| -> Result<i32> {
+        match c.data_mut().net.vpn_ip() {
+            Some(ip) => {
+                write_bytes(&mut c, out, &ip.octets(), "net_vpn_ip")?;
+                Ok(0)
+            }
+            None => Ok(ERR_MISSING),
+        }
     })?;
     linker.func_wrap(
         m,

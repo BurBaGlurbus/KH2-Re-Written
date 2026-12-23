@@ -5924,8 +5924,9 @@ pub mod party {
 
 /// Other games on the player's own network: UDP packets to and from
 /// addresses of the LAN only (private ranges, link-local, loopback,
-/// broadcast). Needs the `net` permission; the Mods screen says so. Host
-/// API 1.6.
+/// broadcast), and from host API 1.21's game of a VPN this PC is on
+/// ([`net::vpn_ip`]). Needs the `net` permission; the Mods screen says so.
+/// Host API 1.6.
 pub mod net {
     use crate::Error;
 
@@ -5991,7 +5992,7 @@ pub mod net {
             crate::sys::net_port(self.0).max(0) as u16
         }
         /// Sends `data` (at most [`PACKET`] bytes) to `to`, which must be
-        /// on the LAN.
+        /// on the LAN, or on a VPN this PC is on.
         pub fn send(self, to: Addr, data: &[u8]) -> Result<(), Error> {
             let a = to.bytes();
             // SAFETY: six address bytes and `data` are readable.
@@ -6032,6 +6033,16 @@ pub mod net {
         let mut o = [0u8; 4];
         // SAFETY: four bytes are writable.
         (unsafe { crate::sys::net_local_ip(o.as_mut_ptr()) } == 0).then_some(o)
+    }
+
+    /// This PC's address on a VPN whose range is not a private one
+    /// (Hamachi's 25.x, Radmin VPN's 26.x, Tailscale's 100.64.0.0/10), when
+    /// it is on one: what a friend on that VPN types. (A VPN with private
+    /// addresses is a network as any other.) Host API 1.21.
+    pub fn vpn_ip() -> Option<[u8; 4]> {
+        let mut o = [0u8; 4];
+        // SAFETY: four bytes are writable.
+        (unsafe { crate::sys::net_vpn_ip(o.as_mut_ptr()) } == 0).then_some(o)
     }
 }
 

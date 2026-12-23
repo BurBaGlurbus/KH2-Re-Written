@@ -473,6 +473,7 @@ const NAMES: &[&str] = &[
     "other_body",
     // Host API 1.21.
     "players_fall_waits",
+    "net_vpn_ip",
     "area_programs",
     "travel_program",
 ];
@@ -2203,6 +2204,9 @@ impl Tour {
             waits.iter().all(Result::is_ok),
             format!("on and off {waits:?}"),
         );
+        // This PC on a VPN or not: both are right.
+        let vpn = kh2mod::net::vpn_ip();
+        self.note("net_vpn_ip", Verdict::Seen, format!("{vpn:?}"));
         let programs = session::programs();
         self.judge(
             "area_programs",

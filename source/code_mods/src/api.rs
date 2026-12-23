@@ -529,6 +529,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("camp_page_close", Group::Hud),
     ("other_body", Group::Players),
     ("players_fall_waits", Group::Players),
+    ("net_vpn_ip", Group::Net),
     ("travel_program", Group::Session),
     ("area_programs", Group::Session),
 ];
@@ -995,6 +996,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("camp_page_close", 20),
     ("other_body", 20),
     ("players_fall_waits", 21),
+    ("net_vpn_ip", 21),
     ("travel_program", 21),
     ("area_programs", 21),
 ];
@@ -3038,7 +3040,7 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         "net_recv",
         |mut c: C<'_>, handle: i32, out: i32, cap: i32, from: i32| -> Result<i32> {
             let mut buf = vec![0u8; net::PACKET];
-            let got = match c.data().net.recv(handle, &mut buf) {
+            let got = match c.data_mut().net.recv(handle, &mut buf) {
                 Ok(g) => g,
                 Err(None) => return Ok(ERR_ARG),
                 Err(Some(_)) => return Ok(ERR_IO),

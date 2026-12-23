@@ -59,7 +59,7 @@ Each function's own text is the contract; these are the rules behind them.
 | What | Returns |
 | --- | --- |
 | A function that writes one fixed block and may have nothing to write | **1** when it wrote, 0 when there was nothing: `player_position`, `player_velocity`, `player_root`, `camera_get`, `mouse_delta`, `mouse_position`, `raycast`, `enemy_get`, `event_next`, `model_bounds`, `drive_gauge`, `party_member`, `other_at` (1 with a point on the screen, 0 shown but off it), and 1.13's `pad_state`, `enemy_state`, `lock_target`, `hud_text_size` and `settings_value` |
-| The four reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `area_programs` (negative when there is nothing) |
+| The five reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `net_vpn_ip` and `area_programs` (negative when there is nothing) |
 | A function that writes text or a list | the full length or count (it writes no more than `cap`) |
 | A request | 0 when taken, or the new thing's id, handle or voice (above 0; a socket's handle and a binding's start at 0) |
 | No field, no Sora | `-2` from the whole-number reads (`player_hp`, `player_bones`, `area_id`, `party_count`, `munny`, ...); 0 from the block reads above and from `player_yaw`, `camera_fov`, `collision_count`, `enemy_count` |
@@ -2512,11 +2512,19 @@ names (no DNS). Only addresses of a local network are reached or heard: the priv
 and a private network's own broadcast, taken to be `x.y.z.255` (the broadcast of a /24; on
 a network with another mask, send to 255.255.255.255). A packet to anywhere else is refused
 (`-1`) before it is sent, and packets from elsewhere are dropped: a mod cannot reach a
-server on the internet. Addresses that are neither are refused too, among them the ranges
-VPNs and carriers use (100.64.0.0/10, which Tailscale and such hand out) and every IPv6
-address: two players joined only by such a network cannot reach each other. The Mods
-screen says a mod with this permission uses the network, and Windows may ask the player to
-let the game through its firewall the first time.
+server on the internet. Every IPv6 address is refused too. The Mods screen says a mod with
+this permission uses the network, and Windows may ask the player to let the game through
+its firewall the first time.
+
+From 1.21 the players may be on one **VPN** instead. A VPN that gives private addresses is a
+network as any other. Three give their PCs addresses that are not private ones: Hamachi
+(25.0.0.0/8), Radmin VPN (26.0.0.0/8) and Tailscale (100.64.0.0/10). The first two are other
+people's addresses on the internet, the third the carriers' own, so such an address is
+reached and heard only while this PC is on that VPN itself: a packet to it would leave from
+this PC's own address of the same range, and what goes to the internet would not. A mod
+needs nothing for it; older mods get it too. On any other PC those ranges are refused as
+before. The way is looked up in the system's own table and kept for five seconds; at most
+four new addresses are looked up in a tick (past that, `-1`: send again on the next).
 
 An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 
@@ -2528,12 +2536,13 @@ An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 | `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, port 0, too long, past 64 sends in this tick of the mod's, no such socket), `-5` the system refused |
 | `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length (0 also for an empty packet), 0 none waiting, `-1` no such socket, `-5` the system reported an error |
 | `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); **0** when written (not 1), `-4` when the PC's route out does not leave from a local address |
+| `net_vpn_ip(out) -> i32` | 1.21. Writes this PC's address on a VPN whose addresses are not private ones (above), the first it is on: what a friend on that VPN types. **0** when written, `-4` when it is on none |
 
 The functions answer on every screen, so a lobby on the title keeps its players.
 
 SDK: `net::Socket::open(port)`, `.send(addr, &bytes)`, `.recv(&mut buf) -> Option<(len,
 Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)`,
-`Addr::parse(text, port)`, `net::local_ip()`, `net::PACKET`, `net::SENDS_PER_TICK`.
+`Addr::parse(text, port)`, `net::local_ip()`, `net::vpn_ip()` (1.21), `net::PACKET`, `net::SENDS_PER_TICK`.
 
 ---
 
@@ -3030,9 +3039,10 @@ What the host API does not offer. Each would come as new functions in a later mi
 version (the marks on this page say what has come so far):
 
 - **The network beyond the player's own.** `net` (1.6) is UDP over IPv4 to local-network
-  addresses only (the private ranges, link-local, loopback and broadcast; 4 sockets, 8192
-  bytes a packet, 64 sends a tick). No TCP, no names, no IPv6, no internet and no VPN or
-  carrier ranges: by design, so a mod cannot reach a server or report on the player.
+  addresses only (the private ranges, link-local, loopback and broadcast, and from 1.21 the
+  addresses of a VPN this PC is on; 4 sockets, 8192 bytes a packet, 64 sends a tick). No TCP,
+  no names, no IPv6 and no internet: by design, so a mod cannot reach a server or report on
+  the player.
 - **Talk between mods.** A mod reaches no other mod, by design. (They do share the game:
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written

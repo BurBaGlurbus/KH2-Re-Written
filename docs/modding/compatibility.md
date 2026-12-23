@@ -191,8 +191,8 @@ every `bind` with the inputs the player chose (`binding_inputs`), an entry of th
 own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 `camp_page_close`, and event 46), and another player's body left for the mod to draw
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
-the others in another room (`players_fall_waits`), and a room entered by its programs
-(`travel_program`, `area_programs`)).
+the others in another room (`players_fall_waits`), a room entered by its programs
+(`travel_program`, `area_programs`), and `net` between PCs on one VPN (`net_vpn_ip`)).
 A mod says the version it was
 made for in `mod.json`:
 
