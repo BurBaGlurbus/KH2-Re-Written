@@ -19,7 +19,10 @@ nothing defeated for Sora, and he can die. For a fight not won: is it the game o
 `KH2RW_STORY_FIGHTS=<list>` with `KH2RW_STORY_DRIVE=1` (`test_room/story_fights.rs`). Sora runs at
 the fighter he is locked on to, strikes, jumps, guards, takes the reaction commands, heals, and
 goes into Valor Form in a long fight. Where the goal is the exit, or nothing is left standing, he
-walks to it. A fighter whose HP does not change under his blows is left alone for a while. A fight
+walks to it. A fighter whose HP does not change under his blows is left alone for a while. Against
+one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and
+where a reaction command of its is on but he stands outside of it, he walks there, round its body.
+He casts Fire with three fighters close around him, and lets each Wild Dance play to its end. A fight
 he falls in is tried three times in all, with a different rhythm each time. The time limit is the
 list's own; an unattended room's usual end does not cut it short.
 

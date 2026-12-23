@@ -122,6 +122,13 @@ fn fight_foe(
     sora: Vec3,
 ) -> Option<super::story_fights::Foe> {
     let target = game.target_state.selected_target.map(Vec3::from_array);
+    let crowd = (gallery.actors.iter())
+        .filter_map(|a| a.battle.as_ref().filter(|b| b.brain.targetable()))
+        .filter(|b| {
+            let off = Vec3::from_array(b.brain.position()) - sora;
+            off.with_y(0.).length() < super::story_fights::FIRE && off.y.abs() < 200.
+        })
+        .count();
     gallery
         .actors
         .iter()
@@ -134,8 +141,17 @@ fn fight_foe(
         .filter_map(|a| {
             let b = a.battle.as_ref().filter(|b| b.brain.alive())?;
             let at = Vec3::from_array(b.brain.position());
-            // (The target is the middle of a shape, some way over the feet.)
-            let near = target.map_or(f32::MAX, |t| (t - at).length());
+            // (The target is the middle of a shape, some way over the feet;
+            // a large one's is far from them: the Hydra's heads.)
+            let part = |from: Vec3| {
+                let shapes = b.pose.targets.iter().map(|s| s.centre);
+                shapes.min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)))
+            };
+            let near = target.map_or(f32::MAX, |t| {
+                part(t)
+                    .map_or(f32::MAX, |p| p.distance(t))
+                    .min(t.distance(at))
+            });
             let given_up = super::story_fights::given_up(a.id, game.tick);
             let rank = if near < 400. && !given_up {
                 near
@@ -152,7 +168,34 @@ fn fight_foe(
                 .any(|n| act.contains(n));
             let away = match target.filter(|_| near < 400. && !given_up) {
                 Some(t) => t - sora,
-                None => at - sora,
+                None => part(sora).unwrap_or(at) - sora,
+            };
+            // Where a command of its comes up now, if that is close by but
+            // not around him yet. Phil One-Two is worth any way to it, before
+            // all else: it stuns the Hydra's heads, which grow back otherwise.
+            let call = (b.pose.reactions.iter())
+                .filter(|(s, kind, command)| {
+                    *kind == data::object_collision::REACTION
+                        && !super::story_fights::spent(*command as u16, game.tick)
+                        && b.brain.reaction_offered(
+                            i32::from(*command),
+                            i32::from(s.group),
+                            b.assets.default_groups,
+                        )
+                })
+                .map(|(s, _, command)| {
+                    let first = *command as u16 == super::story_fights::ONE_TWO[0];
+                    (s.centre - (sora + Vec3::Y * 85.), s.radius, first)
+                })
+                .min_by(|a, b| a.0.length().total_cmp(&b.0.length()))
+                .filter(|&(way, radius, first)| {
+                    let far = way.length();
+                    far > radius * 0.8 && (first || far < radius + 900.)
+                });
+            let rank = if call.is_some_and(|(.., first)| first) {
+                -1.
+            } else {
+                rank
             };
             Some((
                 rank,
@@ -162,11 +205,13 @@ fn fight_foe(
                     away,
                     attacks,
                     slams: act.contains("shock"),
+                    call: call.map(|(way, ..)| super::story_fights::around(way, at - sora)),
+                    crowd: 0,
                 },
             ))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, f)| f)
+        .map(|(_, f)| super::story_fights::Foe { crowd, ..f })
 }
 
 fn units_tick(
@@ -1439,6 +1484,18 @@ pub fn tick(
             .iter()
             .map(|&(_, d)| [d.x, d.z])
             .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        // [Test aid] `KH2RW_AREA_DEBUG`: what the fighters' scripts made.
+        if game.tick.is_multiple_of(60) && visual::env::var("KH2RW_AREA_DEBUG").is_some() {
+            for a in &gallery.actors {
+                if let Some(enemy_battle::Brain::Script(s)) = a.battle.as_ref().map(|b| &b.brain)
+                    && let made = s.made_seen()
+                    && !made.is_empty()
+                {
+                    game.event(serde_json::json!({"event":"script_made","tick":tick,
+                        "actor":a.id,"made":made}));
+                }
+            }
+        }
         let nearest = if super::story_fights::on() {
             let foe = fight_foe(&game, &gallery, sora);
             let way = super::story_fights::after(foe, game.tick);

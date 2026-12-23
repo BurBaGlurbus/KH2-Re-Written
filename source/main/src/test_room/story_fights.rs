@@ -61,6 +61,10 @@ struct Run {
     /// The Reversals taken in a row and when the last one was.
     reversals: u32,
     reversed_at: u64,
+    /// The last press of Wild Dance.
+    danced_at: u64,
+    /// When the pot last came down on the Hydra (Phil One-Two's second press).
+    stunned_at: Option<u64>,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -75,6 +79,11 @@ pub struct Foe {
     pub attacks: bool,
     /// The one going on strikes the floor.
     pub slams: bool,
+    /// The way to where a reaction command of its comes up (the front of
+    /// the stunned Hydra), while he stands outside of that.
+    pub call: Option<Vec3>,
+    /// The fighters within Fire's circle around Sora.
+    pub crowd: usize,
 }
 
 /// The fighter Sora is after.
@@ -343,7 +352,7 @@ pub fn answers(game: &mut Game, area: &AreaRes, index: usize, signal: i32) -> bo
 /// alone for a while ([`given_up`]). The way to him, across the floor.
 pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
     let foe = foe.filter(|_| !leaving(tick));
-    let near = foe.filter(|f| on_ground(f.away) < STRIKE);
+    let near = foe.filter(|f| f.call.is_none() && on_ground(f.away) < STRIKE);
     run(|r| {
         if r.striking
             .is_none_or(|(id, _, hp)| near.is_none_or(|f| f.id != id || f.hp != hp))
@@ -361,7 +370,29 @@ pub fn after(foe: Option<Foe>, tick: u64) -> Option<[f32; 2]> {
     *FOE.lock().unwrap_or_else(|e| e.into_inner()) = foe;
     // Away from a slam, whose wave reaches far across the floor.
     let turn = |f: &Foe| if f.slams { -1. } else { 1. };
-    foe.map(|f| [f.away.x * turn(&f), f.away.z * turn(&f)])
+    foe.map(|f| match f.call {
+        Some(way) => [way.x, way.z],
+        None => [f.away.x * turn(&f), f.away.z * turn(&f)],
+    })
+}
+
+/// The way to a command that comes up behind a large fighter (the Hydra's
+/// back), whose body stands `body` from him: round it, not into it.
+pub fn around(way: Vec3, body: Vec3) -> Vec3 {
+    const ROOM: f32 = 650.;
+    let (flat, middle) = (way.with_y(0.), body.with_y(0.));
+    let (to, far) = (flat.normalize_or_zero(), middle.length());
+    let clear = (flat - middle).length() < 400.
+        || middle.dot(to) <= 0.
+        || flat.length() < far
+        || (middle - to * middle.dot(to)).length() > ROOM;
+    if clear {
+        return way;
+    }
+    let inward = middle / far.max(1.);
+    let side = Vec3::new(inward.z, 0., -inward.x);
+    let side = side * if side.dot(flat) < 0. { -1. } else { 1. };
+    (side - inward * ((ROOM - far) / 300.)) * 1000.
 }
 
 /// Whether he makes for the door a fight ends at: with no fighter left, or
@@ -397,6 +428,15 @@ pub fn given_up(id: u64, tick: u64) -> bool {
     run(|r| r.given_up.iter().any(|&(i, until)| i == id && tick < until))
 }
 
+/// The fighter he is after, for the log: how it lies from him, its HP and
+/// the fighters around him.
+pub fn foe_seen() -> serde_json::Value {
+    foe().map_or(serde_json::Value::Null, |f| {
+        serde_json::json!({"id":f.id,"away":f.away.to_array(),"hp":f.hp,"crowd":f.crowd,
+            "attacks":f.attacks,"call":f.call.map(|c| c.to_array())})
+    })
+}
+
 fn foe() -> Option<Foe> {
     *FOE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -415,7 +455,7 @@ pub fn attack(tick: u64) -> bool {
     };
     // (A swing at one far off only stops him: he hardly got to Dark Thorn,
     // who crosses the hall in a leap.)
-    if f.slams || on_ground(f.away) > STRIKE * 2. {
+    if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. {
         return false;
     }
     let near = [12, 17, 10][run(|r| r.tries).min(2) as usize];
@@ -423,11 +463,15 @@ pub fn attack(tick: u64) -> bool {
     tick.is_multiple_of(every)
 }
 
-/// He jumps at a fighter above him.
+/// He jumps at a fighter above him, and at a command that comes up there (on
+/// the Hydra's back).
 pub fn jump(game: &Game, tick: u64) -> bool {
     on() && tick.is_multiple_of(40)
         && !game.sora.player.action.airborne()
-        && foe().is_some_and(|f| f.away.y > ABOVE && on_ground(f.away) < STRIKE * 1.5)
+        && foe().is_some_and(|f| {
+            let to = f.call.unwrap_or(f.away);
+            to.y > ABOVE && on_ground(to) < STRIKE * 1.5
+        })
 }
 
 /// He guards as a near fighter attacks, for as long as the attack goes on.
@@ -457,6 +501,27 @@ pub fn press(command: u16, tick: u64) -> Option<bool> {
     if !on() || foe().is_none() {
         return None;
     }
+    if spent(command, tick) {
+        return Some(false);
+    }
+    if command == ONE_TWO[1] && tick.is_multiple_of(6) {
+        run(|r| r.stunned_at = Some(tick));
+    }
+    // Wild Dance's second and third press each cut the dance going on short,
+    // and the form he swings is what strikes the others: he lets it end.
+    if WILD_DANCE.contains(&command) {
+        return Some(run(|r| {
+            let due = if command == WILD_DANCE[0] {
+                tick.is_multiple_of(6)
+            } else {
+                tick >= r.danced_at + 64
+            };
+            if due {
+                r.danced_at = tick;
+            }
+            due
+        }));
+    }
     if !tick.is_multiple_of(6) || !REVERSALS.contains(&command) {
         return Some(tick.is_multiple_of(6));
     }
@@ -475,6 +540,18 @@ pub fn press(command: u16, tick: u64) -> Option<bool> {
 
 /// The Dusks' reaction command and the Twilight Thorn's of the same name.
 const REVERSALS: [u16; 2] = [0x45, 0x1aa];
+/// Phil One-Two with the pot, and its next press, whose blow stuns the
+/// Hydra's heads for 1000 frames.
+pub const ONE_TWO: [u16; 2] = [346, 420];
+
+/// Whether Phil One-Two is left alone at `tick`: the heads lie stunned, and
+/// he strikes them.
+pub fn spent(command: u16, tick: u64) -> bool {
+    command == ONE_TWO[0] && run(|r| r.stunned_at).is_some_and(|at| (at..at + 1000).contains(&tick))
+}
+
+/// Wild Dance with a water form, and its next press.
+const WILD_DANCE: [u16; 2] = [397, 504];
 
 /// The spell or item slot of this tick: Cure below two fifths of his HP, or
 /// the first healing item while the MP charges.
@@ -486,7 +563,7 @@ pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
     let part = 2 + run(|r| r.tries.min(1)) as i32;
     let low = v.hp > 0 && v.hp * 5 < v.target.max_hp * part;
     if !low || tick < run(|r| r.healed_at) + 60 {
-        return (None, None);
+        return (burn(game, tick), None);
     }
     run(|r| r.healed_at = tick);
     // Valor Form fills his HP, as well as making him stronger.
@@ -509,6 +586,24 @@ pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
         run(|r| r.used += 1);
     }
     (None, slot)
+}
+
+/// How far around Sora Fire reaches.
+pub const FIRE: f32 = 220.;
+
+/// Fire with three fighters or more in its circle (it ends Demyx's water
+/// forms at once), while the MP lasts.
+fn burn(game: &Game, tick: u64) -> Option<u8> {
+    let fire = player::magic::FIRE;
+    let ready = tick.is_multiple_of(30)
+        && foe().is_some_and(|f| f.crowd >= 3)
+        && !game.sora.player.mp_charging
+        && game.sora.player.mp.cur > 20
+        && game
+            .magic
+            .as_ref()
+            .is_some_and(|m| m.levels[usize::from(fire)] > 0);
+    ready.then_some(fire)
 }
 
 /// Asks for Valor Form when it can be taken.

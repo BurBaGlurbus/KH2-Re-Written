@@ -4152,6 +4152,28 @@ impl ScriptBrain {
         self.fx.handles.get(&handle).map(|&(key, _)| key)
     }
 
+    /// [Test aid] What the script made and still has, for the log: list id,
+    /// entry, place, motion, act, HP, HIT spheres, and whether it is hidden,
+    /// left or gone.
+    pub fn made_seen(&self) -> Vec<serde_json::Value> {
+        (self.world.objects.iter().flatten())
+            .filter(|o| !o.lent)
+            .map(|o| {
+                let act = o.acts.current.map(|i| &o.acts.table[i].name);
+                serde_json::json!([
+                    o.id,
+                    enemy::sysobj::model_entry(o.sys.model),
+                    o.sys.position,
+                    o.sys.motion.slot,
+                    act.map(|n| String::from_utf8_lossy(n).to_string()),
+                    o.sys.hp,
+                    o.sys.hit_shapes.len(),
+                    [o.sys.hidden, o.sys.left, o.sys.gone],
+                ])
+            })
+            .collect()
+    }
+
     /// The objects the script made that have HIT spheres, placed in the
     /// scene by their position and heading.
     pub fn made_targets(&self) -> Vec<MadeTarget> {
