@@ -102,6 +102,12 @@ most he has.
 | 240 | The living door swallowed Sora and never let him go | T1531 |
 | 241 | Dark Thorn's grab never let go of Sora, and its throw did not reach the wall | T1532 |
 | 282 | Out of time, Demyx's mission failed and nothing followed: the fight went on for good | T1533 |
+| 389 | What Pete throws from his boat stood still, could not be struck and offered nothing | T1544, T1546 |
+| 389 | A crate Sora parried did not come loose to be sent back at Pete | T1547 |
+| 389 | The boat's crane never swung out | T1548 |
+| 389 | Quick presses on the crane cut Sora's own swings short | T1550 |
+| 389 | The boat keeps its heading when its motion turns it, so the crane swings to the wrong place | open (T1549, T1551) |
+| 392 | Hit in mid-throw, Pete stood in his shell for good | T1545 |
 
 Not faults: the lock-on stays on the possessed chandelier of step 240 when it is out of reach (the
 original keeps it while any target shape of it is live); Hades cannot be hurt in step 254, where
@@ -128,6 +134,9 @@ the test player, which left its MP unused.
 
 The morale of step 307 falls from 100 to nothing in a minute and the mission is cleared by the
 defeats: the test player first lost to the tents in its way, then won in 3743 ticks.
+
+Suspected, not traced: in one try of step 392 Sora and Pete ran over the edge of the lift that falls
+in the fourth scene, and fell out of the room.
 
 Suspected, not shown: Shan Yu (step 327) stood in `mode_revenge_boss` from tick 1994 on, at his
 least HP and unhurt by every blow, in one try; the next try was won. With `KH2RW_AREA_DEBUG` on, the

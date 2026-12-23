@@ -4153,8 +4153,8 @@ impl ScriptBrain {
     }
 
     /// [Test aid] What the script made and still has, for the log: list id,
-    /// entry, place, motion, act, HP, HIT spheres, and whether it is hidden,
-    /// left or gone.
+    /// entry, place, motion, act, HP, HIT spheres, whether it is hidden,
+    /// left or gone, and what its act waits on.
     pub fn made_seen(&self) -> Vec<serde_json::Value> {
         (self.world.objects.iter().flatten())
             .filter(|o| !o.lent)
@@ -4169,6 +4169,7 @@ impl ScriptBrain {
                     o.sys.hp,
                     o.sys.hit_shapes.len(),
                     [o.sys.hidden, o.sys.left, o.sys.gone],
+                    Self::waits_of(o),
                 ])
             })
             .collect()
@@ -4177,7 +4178,13 @@ impl ScriptBrain {
     /// [Test aid] What an act waits on, for the log: the act, its queue, the
     /// air, flinch and no-control gates, the words behind them, and a fault.
     pub fn act_waits(&self) -> serde_json::Value {
-        let (o, s) = (&self.object, &self.object.sys);
+        let mut waits = Self::waits_of(&self.object);
+        waits["fault"] = serde_json::json!(self.fault);
+        waits
+    }
+
+    fn waits_of(o: &enemy::world::Object) -> serde_json::Value {
+        let s = &o.sys;
         let act = o.acts.current.map(|i| &o.acts.table[i].name);
         serde_json::json!({
             "act": act.map(|n| String::from_utf8_lossy(n).to_string()),
@@ -4186,7 +4193,8 @@ impl ScriptBrain {
             "air": s.air_blocked(), "stunned": s.hit_stunned(),
             "no_control": s.no_control(), "mode": s.mode_flags(),
             "ranges": s.motion.flags.word, "flags": s.flags,
-            "slot": s.motion.slot, "fault": self.fault,
+            "slot": s.motion.slot, "tick": s.motion.tick,
+            "pc": o.script.act_thread.as_ref().map(|t| t.pc),
         })
     }
 

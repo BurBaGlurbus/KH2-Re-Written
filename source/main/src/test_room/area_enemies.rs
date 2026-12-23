@@ -129,16 +129,15 @@ fn fight_foe(
             off.with_y(0.).length() < super::story_fights::FIRE && off.y.abs() < 200.
         })
         .count();
+    let given = super::reaction_command::enemy_record(&gallery.actors, 0).is_some();
     gallery
         .actors
         .iter()
-        .filter(|a| {
-            matches!(
+        .filter_map(|a| {
+            let fighter = matches!(
                 gallery.catalog.entries[a.entry].object_type,
                 3 | 4 | 12 | 0x15
-            )
-        })
-        .filter_map(|a| {
+            );
             let b = a.battle.as_ref().filter(|b| b.brain.alive())?;
             let at = Vec3::from_array(b.brain.position());
             // (The target is the middle of a shape, some way over the feet;
@@ -153,7 +152,9 @@ fn fight_foe(
                     .min(t.distance(at))
             });
             let given_up = super::story_fights::given_up(a.id, game.tick);
-            let rank = if near < 400. && !given_up {
+            // (One thrown high up comes down by itself: another first.)
+            let high = at.y - sora.y > 450.;
+            let rank = if near < 400. && !given_up && !high {
                 near
             } else {
                 let far = (at - sora).length();
@@ -161,6 +162,7 @@ fn fight_foe(
                     + far
                     + if b.brain.targetable() { 0. } else { 1e6 }
                     + if given_up { 1e5 } else { 0. }
+                    + if high { 5000. } else { 0. }
             };
             let act = b.brain.description().to_lowercase();
             let attacks = ["attack", "atk", "claw", "shock", "rush", "spin"]
@@ -171,8 +173,8 @@ fn fight_foe(
                 None => part(sora).unwrap_or(at) - sora,
             };
             // Where a command of its comes up now, if that is close by but
-            // not around him yet. Phil One-Two is worth any way to it, before
-            // all else: it stuns the Hydra's heads, which grow back otherwise.
+            // not around him yet. Some are worth any way to it, before all
+            // else, a thing's in the fight too (the crane of Pete's boat).
             let call = (b.pose.reactions.iter())
                 .filter(|(s, kind, command)| {
                     *kind == data::object_collision::REACTION
@@ -184,7 +186,7 @@ fn fight_foe(
                         )
                 })
                 .map(|(s, _, command)| {
-                    let first = *command as u16 == super::story_fights::ONE_TWO[0];
+                    let first = super::story_fights::worth_any_way(*command as u16);
                     (s.centre - (sora + Vec3::Y * 85.), s.radius, first)
                 })
                 .min_by(|a, b| a.0.length().total_cmp(&b.0.length()))
@@ -194,8 +196,10 @@ fn fight_foe(
                 });
             let rank = if call.is_some_and(|(.., first)| first) {
                 -1.
-            } else {
+            } else if fighter {
                 rank
+            } else {
+                return None;
             };
             Some((
                 rank,
@@ -205,8 +209,16 @@ fn fight_foe(
                     away,
                     attacks,
                     slams: act.contains("shock"),
-                    call: call.map(|(way, ..)| super::story_fights::around(way, at - sora)),
+                    // (Round a fighter's body; a thing's is not in the way.)
+                    call: call.map(|(way, ..)| {
+                        if fighter {
+                            super::story_fights::around(way, at - sora)
+                        } else {
+                            way
+                        }
+                    }),
                     crowd: 0,
+                    given,
                 },
             ))
         })
@@ -1487,12 +1499,17 @@ pub fn tick(
         // [Test aid] `KH2RW_AREA_DEBUG`: what the fighters' scripts made.
         if game.tick.is_multiple_of(60) && visual::env::var("KH2RW_AREA_DEBUG").is_some() {
             for a in &gallery.actors {
-                let Some(enemy_battle::Brain::Script(s)) = a.battle.as_ref().map(|b| &b.brain)
-                else {
+                let Some(b) = a.battle.as_ref() else {
                     continue;
                 };
+                let enemy_battle::Brain::Script(s) = &b.brain else {
+                    continue;
+                };
+                let calls: Vec<_> = (b.pose.reactions.iter())
+                    .map(|(s, _, command)| (*command, s.group, s.centre.to_array(), s.radius))
+                    .collect();
                 game.event(serde_json::json!({"event":"act_waits","tick":tick,
-                    "actor":a.id,"waits":s.act_waits()}));
+                    "actor":a.id,"waits":s.act_waits(),"at":b.brain.position(),"calls":calls}));
                 let made = s.made_seen();
                 if !made.is_empty() {
                     game.event(serde_json::json!({"event":"script_made","tick":tick,

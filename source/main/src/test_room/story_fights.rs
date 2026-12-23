@@ -89,6 +89,9 @@ pub struct Foe {
     pub call: Option<Vec3>,
     /// The fighters within Fire's circle around Sora.
     pub crowd: usize,
+    /// His Attack row holds a command of a fighter's script (Hit, on the
+    /// crane of Pete's boat): he presses that, wherever he is.
+    pub given: bool,
 }
 
 /// The fighter Sora is after.
@@ -541,6 +544,9 @@ pub fn attack(tick: u64) -> bool {
     let Some(f) = foe() else {
         return !leaving(tick) && !leading() && tick.is_multiple_of(60);
     };
+    if f.given {
+        return tick.is_multiple_of(10);
+    }
     // (A swing at one far off only stops him: he hardly got to Dark Thorn,
     // who crosses the hall in a leap.)
     if f.slams || f.call.is_some() || on_ground(f.away) > STRIKE * 2. || going_round() {
@@ -632,6 +638,13 @@ const REVERSALS: [u16; 2] = [0x45, 0x1aa];
 /// Hydra's heads for 1000 frames.
 pub const ONE_TWO: [u16; 2] = [346, 420];
 
+/// The commands he goes any way for: Phil One-Two stuns the Hydra's heads,
+/// which grow back otherwise, and the crane swung out over the bank (274) is
+/// the only way up to what Pete stole.
+pub fn worth_any_way(command: u16) -> bool {
+    command == ONE_TWO[0] || command == 274
+}
+
 /// Whether Phil One-Two is left alone at `tick`: the heads lie stunned, and
 /// he strikes them.
 pub fn spent(command: u16, tick: u64) -> bool {
@@ -650,6 +663,10 @@ pub fn heal(game: &mut Game, tick: u64) -> (Option<u8>, Option<usize>) {
     let v = &game.sora.vitals;
     let part = 2 + run(|r| r.tries.min(1)) as i32;
     let low = v.hp > 0 && v.hp * 5 < v.target.max_hp * part;
+    // A fight lost before (often on time) is begun in Valor Form.
+    if v.hp > 0 && run(|r| r.tries) > 0 && foe().is_some_and(|f| f.away.length() < 600.) {
+        drive(game);
+    }
     if !low || tick < run(|r| r.healed_at) + 60 {
         return (burn(game, tick), None);
     }
@@ -683,9 +700,10 @@ pub const FIRE: f32 = 220.;
 /// forms at once), while the MP lasts.
 fn burn(game: &Game, tick: u64) -> Option<u8> {
     let fire = player::magic::FIRE;
+    let many = if run(|r| r.tries) > 0 { 2 } else { 3 };
     // One his blows leave at 1 HP goes by fire (Demyx's water forms).
     let ready = tick.is_multiple_of(6)
-        && foe().is_some_and(|f| f.crowd >= 3 || f.crowd > 0 && f.hp == 1)
+        && foe().is_some_and(|f| f.crowd >= many || f.crowd > 0 && f.hp == 1)
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 20
         && game
