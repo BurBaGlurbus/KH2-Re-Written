@@ -908,9 +908,9 @@ impl Sysobj {
     /// (FUN_140409b00 -> FUN_1403cbc30: no vertical speed, no fall motion,
     /// motion 5 on landing; mode 1). The summon class (FUN_1403d6430) first
     /// changes to motion 4 over 16 frames unless +0x194 bit 4. (The other
-    /// branch, with FUN_1403ba1e0, is the landing.) [I] The collision-enabled
-    /// test (FUN_1403ba940) is taken as true; "on the floor" is within one
-    /// unit of the floor under the object; event 0xd is not sent.
+    /// branch, with FUN_1403ba1e0, is the landing.) [I] For a host that
+    /// gives no body, "on the floor" is within one unit of the floor under
+    /// the object; `+0x120` bit 0 is not asked.
     pub(super) fn leave_ground(&mut self, clips: &dyn Clips, env: &dyn Env) {
         let w = self.motion.flags.word;
         let grounded_mode = self.mode_flags() & 3 == 0;
@@ -922,11 +922,10 @@ impl Sysobj {
         }
         // `+0x744` bit 0 from the solve; without a body, the floor within
         // one unit.
-        // A flyer by its objentry (+0x48 bit 3) with no body here does not
-        // leave: the exe gives it the flying body class (1 + that bit), and
-        // the floor-within-a-unit stand-in would drop the ones placed in the
-        // air (Space Paranoids' F_TR160) out of the room. [I]
-        if self.map_body.is_none() && self.entry_fly {
+        // FUN_1403ba940: an object without a body never comes here, so what
+        // is placed in the air stays there (Space Paranoids' F_TR160, the
+        // hung platform F_WI360).
+        if self.bodyless {
             return;
         }
         let on_floor = if self.map_body.is_some() {

@@ -223,6 +223,8 @@ pub struct EnemyCombat {
     /// The map collision body (see [`map_body`]); `None` for the classes
     /// whose constructor is not traced, which keep the host's movement.
     pub map_body: Option<enemy::env::MapBody>,
+    /// The model has no such shape, so the object never meets the map.
+    pub bodyless: bool,
     /// Body shapes (kind 1, groups on by default) and objentry weight
     /// (+0x50): Sora and it push each other apart (FUN_14040ad70).
     pub obj_shapes: Vec<object_collision::Entry>,
@@ -312,15 +314,17 @@ pub fn centre_offsets(entries: &[object_collision::Entry], groups: u32) -> [Vec3
 /// objentry types 3 and 12 (bosses, FUN_1403f8da0), 4 and 21 (ordinary
 /// enemies, FUN_140419e30 / FUN_14041ab50) on FUN_1403db840 and type 13 on
 /// FUN_14041a210, which all start with FUN_140411700. Every object's base
-/// (FUN_1403d2da0 -> FUN_1403da940) reads the body; type 9 (FUN_140406940:
+/// (FUN_1403d2da0 -> FUN_1403da940) reads the body; type 23 (FUN_14041a800)
+/// starts as they do; type 9 (FUN_140406940:
 /// Beast's Castle's servants, the Sidecar) clears the class bits of +0x740,
-/// so it walks on the polygons Sora does (class 0).
+/// so it walks on the polygons Sora does (class 0). Types 8 and 14, a room's
+/// fixtures, are FUN_140419640's: class 1 whatever the entry says.
 fn map_body(
     collision: &[object_collision::Entry],
     object_type: u8,
     flags: u16,
 ) -> Option<enemy::env::MapBody> {
-    if !matches!(object_type, 3 | 4 | 9 | 12 | 13 | 21) {
+    if !matches!(object_type, 3 | 4 | 8 | 9 | 12 | 13 | 14 | 21 | 23) {
         return None;
     }
     let e = collision.iter().find(|e| e.kind == 0 || e.kind == 4)?;
@@ -329,10 +333,10 @@ fn map_body(
         height: f32::from(e.height),
         offset: f32::from(e.position_height),
         mode: u32::from(e.kind != 0),
-        class: if object_type == 9 {
-            0
-        } else {
-            1 + u32::from(flags >> 3 & 1)
+        class: match object_type {
+            9 => 0,
+            8 | 14 => 1,
+            _ => 1 + u32::from(flags >> 3 & 1),
         },
     })
 }
@@ -455,6 +459,7 @@ impl EnemyCombat {
             .find(|e| e.kind == 1)
             .map_or(0., |e| f32::from(e.radius));
         let map_body = map_body(&collision, object.object_type, object.flags);
+        let bodyless = !collision.iter().any(|e| e.kind == 0 || e.kind == 4);
         let obj_shapes = collision
             .iter()
             .filter(|e| e.kind == 1 && default_groups >> (e.group & 31) & 1 != 0)
@@ -619,6 +624,7 @@ impl EnemyCombat {
             patn,
             wall_radius,
             map_body,
+            bodyless,
             obj_shapes,
             weight,
             centres,

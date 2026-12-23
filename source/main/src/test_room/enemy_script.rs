@@ -2372,7 +2372,8 @@ impl ScriptBrain {
     /// The object's map collision body, from its model (the solver then
     /// keeps it out of the walls).
     /// The class `obj_set_bg_collision_type` set stays over the model's.
-    pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>) {
+    pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>, bodyless: bool) {
+        self.object.sys.bodyless = bodyless;
         let class = self.object.sys.map_class;
         self.object.sys.map_body = body.map(|mut b| {
             b.class = class.unwrap_or(b.class);

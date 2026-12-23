@@ -1853,7 +1853,7 @@ impl BattleActor {
             match &mut self.brain {
                 Brain::Script(a) => {
                     a.wall_radius = self.assets.wall_radius;
-                    a.set_map_body(self.assets.map_body);
+                    a.set_map_body(self.assets.map_body, self.assets.bodyless);
                     // The searcher's TARGET shapes (FUN_1403b4f10 kind 3,
                     // posed by FUN_1403c9c00): last tick's pose, the groups
                     // that are on.

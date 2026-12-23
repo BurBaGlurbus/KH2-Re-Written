@@ -431,6 +431,9 @@ pub struct Sysobj {
     /// host sets it from the model; without it the object moves by
     /// [`Env::movement`].
     pub map_body: Option<crate::env::MapBody>,
+    /// obj+0x9b8 bit 0 clear on an object whose host knows its model: it
+    /// has no body, so the map neither holds it up nor lets it fall.
+    pub bodyless: bool,
     /// The collision class `obj_set_bg_collision_type` (1:200) set (obj+0x740
     /// bits 3-6); it stands over the class the model's body gives.
     pub map_class: Option<u32>,
@@ -959,6 +962,7 @@ impl Sysobj {
             wished: [0.; 3],
             moved: [0.; 3],
             map_body: None,
+            bodyless: false,
             map_class: None,
             no_floor: false,
             floor_normal: [0., -1., 0.],
