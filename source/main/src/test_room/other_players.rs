@@ -987,7 +987,8 @@ pub fn after_move(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>) {
     {
         others.begun.pop_front();
     }
-    players::set_mine(Some(state_of(game, &others.begun).encode()));
+    // (Only code mods read it.)
+    players::set_mine(crate::mods::code::running().then(|| state_of(game, &others.begun).encode()));
 }
 
 #[derive(Component)]

@@ -1078,6 +1078,20 @@ pub fn publish(
         shared_cues::set_heard(false);
         return;
     };
+    if !crate::mods::code::running() {
+        // No code mod to tell: only what was noted for one is let go in its
+        // time, as when it is told.
+        let tick = game.tick;
+        players::set_enemies(None);
+        shared_cues::set_heard(other_soras(&game).next().is_some());
+        shared_fight::attacks(tick.saturating_sub(1) as u32);
+        recent_struck(tick);
+        shared_rewards::due();
+        recent_signals(tick);
+        shared_commands::sent(tick);
+        shared_cues::due(tick.saturating_sub(1), CUE_BYTES);
+        return;
+    }
     let untouchable = |id: u64| {
         game.enemy
             .as_ref()
