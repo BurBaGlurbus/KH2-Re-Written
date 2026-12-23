@@ -1241,7 +1241,7 @@ fn outgoing_contact(
                 || v.from_actor == Some(actor)
                 || v.only_actor.is_some_and(|only| only != actor)
                 || v.teams.is_some_and(|m| !team_in(m, battle.brain.team()))
-                || !battle.brain.targetable()
+                || !battle.brain.strikable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
             {
@@ -1588,7 +1588,7 @@ fn actor_takes_blow(
     slot: u8,
     blow: &super::shared_fight::Blow,
 ) {
-    if !battle.brain.targetable()
+    if !battle.brain.strikable()
         || cx.rt.mod_untouchable.contains(&actor.id)
         || !ensure_attack_rows(cx.rt, blow.atkp, blow.sub)
     {

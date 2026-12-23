@@ -3906,6 +3906,12 @@ impl ScriptBrain {
     pub fn targetable(&self) -> bool {
         self.object.targetable()
     }
+    pub fn strikable(&self) -> bool {
+        self.object.strikable()
+    }
+    pub fn lockable(&self) -> bool {
+        self.object.lockable()
+    }
     /// The spawn record's reaction command ([`Carried::command`]).
     pub fn spawn_command(&self) -> u16 {
         self.setup.carried.command
@@ -4212,6 +4218,7 @@ impl ScriptBrain {
             .iter()
             .flatten()
             .filter(|o| !o.sys.gone && !o.sys.left && !o.sys.hit_shapes.is_empty())
+            .filter(|o| o.sys.flags & 1 << 3 == 0)
             .map(|o| {
                 let at = bevy::math::Vec3::from_array(o.sys.position);
                 let turn = bevy::math::Quat::from_rotation_y(o.sys.yaw);

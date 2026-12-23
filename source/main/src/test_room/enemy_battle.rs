@@ -121,6 +121,20 @@ impl Brain {
             Self::Soldier(a) => a.targetable(),
         }
     }
+    /// An attack may hit it now (`enemy::object::Object::strikable`).
+    pub fn strikable(&self) -> bool {
+        match self {
+            Self::Script(a) => a.strikable(),
+            _ => self.targetable(),
+        }
+    }
+    /// It can be locked onto now (`enemy::object::Object::lockable`).
+    pub fn lockable(&self) -> bool {
+        match self {
+            Self::Script(a) => a.lockable(),
+            _ => self.targetable(),
+        }
+    }
     pub fn record_mut(&mut self) -> &mut combat::HitRecord {
         match self {
             Self::Script(a) => a.record_mut(),

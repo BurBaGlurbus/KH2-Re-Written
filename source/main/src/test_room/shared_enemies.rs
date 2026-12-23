@@ -855,12 +855,14 @@ fn shown_of(
         // The shapes `enemy_target::candidates` gives this game's Sora.
         if b.brain.targetable() {
             let groups = b.assets.default_groups;
-            let live = super::enemy_target::lock_shapes(
-                &b.pose.targets,
-                |g| b.brain.group_on(g, groups),
-                &b.assets.unlockable_targets,
-            );
-            for (key, shape) in live {
+            let live = b.brain.lockable().then(|| {
+                super::enemy_target::lock_shapes(
+                    &b.pose.targets,
+                    |g| b.brain.group_on(g, groups),
+                    &b.assets.unlockable_targets,
+                )
+            });
+            for (key, shape) in live.into_iter().flatten() {
                 let (Ok(key), Some(l)) = (u8::try_from(key), lock.get_mut(locks)) else {
                     continue;
                 };
@@ -874,7 +876,7 @@ fn shown_of(
                 locks += 1;
             }
             // What `enemy_battle_hits::outgoing_contact` tests here.
-            if !untouchable {
+            if !untouchable && b.brain.strikable() {
                 if let super::enemy_battle::Brain::Script(s) = &b.brain {
                     taking = Some(s.taking());
                 }
