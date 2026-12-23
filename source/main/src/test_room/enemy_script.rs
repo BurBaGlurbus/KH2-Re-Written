@@ -2328,9 +2328,10 @@ impl ScriptBrain {
         std::mem::take(&mut self.strikes)
     }
 
-    /// Sora's guard turned an attack of the script back: it is marked
-    /// reflected and the script's reflect callback runs (FUN_1403d2140).
-    pub fn mark_attack_reflected(&mut self, slot: usize) {
+    /// Sora's attack of ATKP `turner` met one of the script's: it is marked
+    /// reflected (unless its row passes) and the script's reflect callback
+    /// runs (FUN_1403d2140).
+    pub fn mark_attack_reflected(&mut self, slot: usize, turner: u16, passes: bool) {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
@@ -2346,8 +2347,13 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        self.object
-            .attack_reflected(&mut self.world, &env, slot, PLAYER_OBJECT);
+        self.object.attack_reflected(
+            &mut self.world,
+            &env,
+            slot,
+            (PLAYER_OBJECT, i32::from(turner)),
+            passes,
+        );
         self.record_faults();
     }
 

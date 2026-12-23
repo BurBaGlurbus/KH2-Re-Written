@@ -19,6 +19,9 @@ pub struct ContactState {
     pub script_ids: HashMap<usize, (u8, i32)>,
     pub previous: HashMap<(u64, usize, usize), Vec3>,
     pub outgoing_previous: HashMap<(u64, usize), Vec3>,
+    /// The attacks of Sora's each script attack has met, by its window: the
+    /// attack's own record (+0x3c, FUN_1403d2140).
+    met: HashMap<usize, Vec<u8>>,
     serial: Option<u64>,
     rewarded: bool,
 }
@@ -555,7 +558,10 @@ fn enemy_window_volumes(
             continue;
         }
         for w in &battle.windows {
-            if !w.active(battle.frame) || !ensure_attack_rows(rt, w.id, 0) {
+            if !w.active(battle.frame)
+                || !ensure_attack_rows(rt, w.id, 0)
+                || only_meets(&rt.steps[&(w.id, 0)][0])
+            {
                 continue;
             }
             let mask = if sora_owns(&battle.assets, w.id) {
@@ -1217,12 +1223,6 @@ fn outgoing_contact(
 ) -> (Vec3, Option<(Volume, WorldShape, Vec3, Vec3)>) {
     let rt = &mut *cx.rt;
     let volumes = cx.volumes;
-    battle.brain.record_mut().tick(1., false);
-    if battle.contacts.serial != Some(battle.serial) {
-        battle.contacts.previous.clear();
-        battle.contacts.incoming_ids.clear();
-        battle.contacts.serial = Some(battle.serial);
-    }
     let at = Vec3::from_array(battle.brain.position());
     let mut outgoing = None;
     for v in volumes {
@@ -1739,7 +1739,10 @@ fn actor_hears(
         }
         Met::Turned { guard, element } => {
             if let Some(slot) = script_slot {
-                battle.brain.mark_script_attack_reflected(slot);
+                let passes = rows[0].refact_self == 2;
+                battle
+                    .brain
+                    .mark_script_attack_reflected(slot, guard.0, passes);
             }
             if ensure_attack_rows(cx.rt, guard.0, guard.1) {
                 let guard = &cx.rt.steps[&guard][0];
@@ -2094,6 +2097,30 @@ fn sora_attack_candidates(
     battle: &mut super::enemy_battle::BattleActor,
     struck: Option<Vec3>,
 ) -> Vec<Candidate> {
+    let mut candidates = placed_attacks(battle);
+    // An attack a script applied to Sora directly (`attack_strike`) lands
+    // on her first body sphere without a sweep.
+    for (slot, [id, extra, group], strike) in battle.brain.take_script_strikes() {
+        let (Ok(id), Ok(sub), Some(body)) = (u16::try_from(id), u8::try_from(extra.max(0)), struck)
+        else {
+            continue;
+        };
+        candidates.push(Candidate {
+            window: SCRIPT_WINDOW + 0x8000 + slot,
+            atkp: id,
+            sub,
+            script_slot: Some(slot),
+            group,
+            direct: true,
+            shapes: vec![(3, 0, body, 0., 0., None)],
+            strike: Some(strike),
+        });
+    }
+    candidates
+}
+
+/// The actor's attacks that stand in the room this tick and can reach Sora.
+fn placed_attacks(battle: &super::enemy_battle::BattleActor) -> Vec<Candidate> {
     // The motion's attack windows, then the attack objects the script placed.
     // A window whose attack Sora owns leaves his team out of its mask
     // (`enemy_window_volumes`).
@@ -2160,25 +2187,182 @@ fn sora_attack_candidates(
             strike: Some(a.strike),
         });
     }
-    // An attack a script applied to Sora directly (`attack_strike`) lands
-    // on her first body sphere without a sweep.
-    for (slot, [id, extra, group], strike) in battle.brain.take_script_strikes() {
-        let (Ok(id), Ok(sub), Some(body)) = (u16::try_from(id), u8::try_from(extra.max(0)), struck)
+    candidates
+}
+
+/// ATKP types 2 and 3 are guards: they meet other attacks and never strike a
+/// body (FUN_1403d0ac0).
+fn only_meets(row: &battle_tables::Attack) -> bool {
+    matches!(row.kind, 2 | 3)
+}
+
+/// A new tick for the actor's hit record, and its contacts from the start
+/// when it plays another motion.
+fn contacts_begin(battle: &mut super::enemy_battle::BattleActor) {
+    battle.brain.record_mut().tick(1., false);
+    if battle.contacts.serial != Some(battle.serial) {
+        battle.contacts.previous.clear();
+        battle.contacts.incoming_ids.clear();
+        battle.contacts.serial = Some(battle.serial);
+    }
+}
+
+/// The hit id and combo group of one of the actor's attacks.
+fn candidate_ids(
+    rt: &mut super::room_enemy::EnemyRuntime,
+    battle: &mut super::enemy_battle::BattleActor,
+    cand: &Candidate,
+    combo: u8,
+) -> (u8, i32) {
+    let new_ids = || allocate_in(&mut rt.ids, &mut rt.next_group, combo, cand.group);
+    if cand.script_slot.is_some() && !cand.direct {
+        *battle
+            .contacts
+            .script_ids
+            .entry(cand.window)
+            .or_insert_with(new_ids)
+    } else {
+        *battle
+            .contacts
+            .incoming_ids
+            .entry((battle.serial, cand.window))
+            .or_insert_with(new_ids)
+    }
+}
+
+/// Sora's swings against the actor's attacks, before either strikes a body
+/// (FUN_1403d08e0): two attacks of different teams whose types may meet
+/// (DAT_1405c5e98), neither in the other's record or its owner's, that touch
+/// and look at each other. Each side then hears of the other (FUN_1403d2140).
+/// So a blow of Sora's turns a claw back and strikes no body behind it, and
+/// his Aura Sphere swing (ATKP 1156) sends Hercules' ball (1155) at Hades.
+///
+/// His Guard is met with the bodies (`meet_sora`). [U] His spells and the
+/// members' attacks meet attacks too in the original, and do not here.
+fn swings_meet(
+    cx: &mut Hits<'_>,
+    actor: &mut ActorRef<'_>,
+    battle: &mut super::enemy_battle::BattleActor,
+) {
+    let own = |v: &Volume| {
+        !(v.guard
+            || is_friend(v)
+            || v.magic.is_some()
+            || v.member.is_some()
+            || v.from_actor.is_some()
+            || v.only_actor.is_some()
+            || v.teams.is_some())
+    };
+    let volumes = cx.volumes;
+    if !volumes.iter().any(own) {
+        return;
+    }
+    let at = Vec3::from_array(battle.brain.position());
+    let facing = Vec3::new(battle.brain.yaw().sin(), 0., battle.brain.yaw().cos());
+    let toward = ((cx.sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+    for cand in placed_attacks(battle) {
+        // (An attack that turned the actor's motion ends its other windows.)
+        if battle.brain.serial() != battle.serial || battle.error.is_some() {
+            return;
+        }
+        let Ok(rows) = battle
+            .assets
+            .attack_table()
+            .steps(cand.atkp, cand.sub)
+            .map(|r| r.to_vec())
         else {
             continue;
         };
-        candidates.push(Candidate {
-            window: SCRIPT_WINDOW + 0x8000 + slot,
-            atkp: id,
-            sub,
-            script_slot: Some(slot),
-            group,
-            direct: true,
-            shapes: vec![(3, 0, body, 0., 0., None)],
-            strike: Some(strike),
-        });
+        let row = rows[0];
+        let ids = candidate_ids(cx.rt, battle, &cand, row.combo_group);
+        if cx.vitals.record.has(ids.0) {
+            continue;
+        }
+        let met = volumes
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| own(v))
+            .find_map(|(n, v)| {
+                let (aid, _) = cx.rt.instance_ids[&v.key];
+                let known = match cand.script_slot {
+                    Some(_) => {
+                        (battle.contacts.met.get(&cand.window)).is_some_and(|m| m.contains(&aid))
+                    }
+                    None => battle.brain.record_mut().has(aid),
+                };
+                let swing = &cx.rt.steps[&(v.atkp, v.sub)][0];
+                if known || !clashes(swing, &row, cx.sora_facing, facing, toward) {
+                    return None;
+                }
+                let at = swing_touches(v, &cand, (battle.serial, &battle.contacts))?;
+                Some((n, aid, at))
+            });
+        let Some((n, aid, contact)) = met else {
+            continue;
+        };
+        let turner = volumes[n].atkp;
+        match cand.script_slot {
+            Some(slot) => {
+                battle
+                    .contacts
+                    .met
+                    .entry(cand.window)
+                    .or_default()
+                    .push(aid);
+                battle
+                    .brain
+                    .mark_script_attack_reflected(slot, turner, row.refact_self == 2);
+            }
+            None => battle.brain.record_mut().mark(aid),
+        }
+        let from = Striker {
+            id: actor.id,
+            script: battle.brain.script_object(),
+            object: battle.assets.object_id,
+            at,
+            stats: &battle.assets.attacker,
+            sstm: &battle.assets.sstm,
+        };
+        guard_turns(cx, n, (ids.0, cand.atkp, &row), &from, contact, toward);
+        if cand.script_slot.is_none() {
+            turned_back(battle, actor.error, &row, turner);
+        }
     }
-    candidates
+}
+
+/// Where Sora's volume touches the actor's attack, on the volume's surface.
+fn swing_touches(
+    v: &Volume,
+    cand: &Candidate,
+    (serial, contacts): (u64, &ContactState),
+) -> Option<Vec3> {
+    use player::body_push::{SPHERE, Shape, overlap};
+    for &(kind, ordinal, centre, radius, height, forced) in &cand.shapes {
+        let prior = forced.or(contacts
+            .previous
+            .get(&(serial, cand.window, ordinal))
+            .copied());
+        for c in combat::swept(centre.to_array(), prior.map(|p| p.to_array()), radius) {
+            let attack = Shape {
+                kind,
+                centre: c,
+                radius,
+                height,
+            };
+            for &(at, r, _, _) in &v.centres {
+                let swing = Shape {
+                    kind: SPHERE,
+                    centre: at.to_array(),
+                    radius: r,
+                    height: r,
+                };
+                if overlap(&attack, &swing) {
+                    return Some(at + (Vec3::from_array(c) - at).normalize_or_zero() * r);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// One attack's shapes this tick against Sora's guards, then his body (the
@@ -2248,7 +2432,10 @@ fn guard_turns(
 ) -> u16 {
     let guard = &cx.volumes[guard];
     let guard_row = cx.rt.steps[&(guard.atkp, guard.sub)][0];
-    cx.vitals.record.mark(aid);
+    // (FUN_1403d2140: an attack that stands as a guard is not recorded.)
+    if !(only_meets(row) && row.refact_self == 2) {
+        cx.vitals.record.mark(aid);
+    }
     cx.player.connected = true;
     if let Some(key) = guard.magic
         && let Some(m) = cx.magic.as_mut()
@@ -2342,27 +2529,9 @@ fn attack_contacts(
                 break;
             }
         };
-        let new_ids = || {
-            allocate_in(
-                &mut cx.rt.ids,
-                &mut cx.rt.next_group,
-                rows[0].combo_group,
-                cand.group,
-            )
-        };
-        let ids = if cand.script_slot.is_some() && !cand.direct {
-            *battle
-                .contacts
-                .script_ids
-                .entry(window)
-                .or_insert_with(new_ids)
-        } else {
-            *battle
-                .contacts
-                .incoming_ids
-                .entry((battle.serial, window))
-                .or_insert_with(new_ids)
-        };
+        let bodiless = only_meets(&rows[0]) && !cand.direct;
+        let rows = rows.to_vec();
+        let ids = candidate_ids(cx.rt, battle, cand, rows[0].combo_group);
         // The sweep's start is kept for every sphere, whoever it hits.
         let mut priors: Vec<Option<Vec3>> = Vec::with_capacity(cand.shapes.len());
         for &(_, ordinal, centre, radius, _, forced_prior) in &cand.shapes {
@@ -2376,6 +2545,9 @@ fn attack_contacts(
             // clashes with (CLASH pair 1-3).
             if rows[0].kind == 3 && !cx.party.is_empty() {
                 cx.enemy_guards.push((centre, radius));
+            }
+            if bodiless {
+                continue;
             }
             member_samples.push(party_room::ClawSample {
                 instance: ids.0 as u64,
@@ -2454,7 +2626,11 @@ fn attack_contacts(
         let guard = meet_sora(cx, &rows[0], &shapes, (facing, toward), &mut body);
         if let Some((guard, contact)) = guard {
             if let Some(slot) = cand.script_slot {
-                battle.brain.mark_script_attack_reflected(slot);
+                battle.brain.mark_script_attack_reflected(
+                    slot,
+                    cx.volumes[guard].atkp,
+                    rows[0].refact_self == 2,
+                );
             }
             let from = Striker {
                 id: actor.id,
@@ -2471,6 +2647,7 @@ fn attack_contacts(
             }
         }
         if incoming.is_none()
+            && !bodiless
             && *cx.hero_hit_tick != Some(cx.tick)
             && let Some((centre, body, body_radius, high)) = body
         {
@@ -3176,6 +3353,14 @@ pub fn tick(
             battle.brain.hold_hp();
         }
         actor_aim_and_prizes(&mut cx, &mut actor, battle);
+        contacts_begin(battle);
+        if !battle.paused
+            && !battle.rules.harmless
+            && battle.brain.alive()
+            && battle.brain.serial() == battle.serial
+        {
+            swings_meet(&mut cx, &mut actor, battle);
+        }
         let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
         // [rewrite design] An enemy a code mod keeps from harm
         // (`enemy_invulnerable`): no volume reaches it.
@@ -3807,6 +3992,8 @@ pub fn retire(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
             }
             keep
         });
+        let scripts = &battle.contacts.script_ids;
+        battle.contacts.met.retain(|w, _| scripts.contains_key(w));
         live.extend(battle.contacts.incoming_ids.values().map(|(id, _)| *id));
         live.extend(battle.contacts.script_ids.values().map(|(id, _)| *id));
         let ids = &battle.contacts.incoming_ids;
@@ -3833,6 +4020,9 @@ pub fn retire(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
                 fight.record.clear_seen(id);
             }
             if let Some(battle) = actor.battle.as_mut() {
+                for met in battle.contacts.met.values_mut() {
+                    met.retain(|&m| m != id);
+                }
                 battle.brain.record_mut().clear_seen(id);
                 if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
                     a.clear_made_seen(id);

@@ -563,10 +563,11 @@ impl Brain {
             a.mark_attack_hit(slot);
         }
     }
-    /// Sora's guard turned a script attack back.
-    pub fn mark_script_attack_reflected(&mut self, slot: usize) {
+    /// Sora's attack of ATKP `turner` met a script attack; `passes`: its own
+    /// row lets it through (RefactSelf 2).
+    pub fn mark_script_attack_reflected(&mut self, slot: usize, turner: u16, passes: bool) {
         if let Self::Script(a) = self {
-            a.mark_attack_reflected(slot);
+            a.mark_attack_reflected(slot, turner, passes);
         }
     }
     /// The attacks a script applied to Sora directly this frame
