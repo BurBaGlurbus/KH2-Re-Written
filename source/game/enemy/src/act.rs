@@ -145,6 +145,14 @@ impl Manager {
         }]
     }
 
+    /// FUN_1403caba0: the running act's three-argument routine (+0x18), 0 for
+    /// none, when no act runs or its first run is still gated.
+    pub fn reflect_event(&self) -> u16 {
+        self.current
+            .filter(|_| self.flags & GATED == 0)
+            .map_or(0, |i| self.table[i].event)
+    }
+
     /// FUN_1403ca0e0: a same-named entry is overwritten, else the first free
     /// slot (at most 128 entries) is used.
     pub fn add(&mut self, entry: Entry) {

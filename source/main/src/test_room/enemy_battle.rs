@@ -311,12 +311,27 @@ impl Brain {
             _ => serde_json::Value::Null,
         }
     }
-    pub fn reflect(&mut self, motion: usize, back: f32) -> bool {
+    /// A guard (ATKP `guard`, held by Sora or by a party member) turned its
+    /// motion's attack `row` back. The hand ports only know the motion.
+    pub fn reflect(
+        &mut self,
+        row: &data::battle_tables::Attack,
+        guard: u16,
+        by_sora: bool,
+    ) -> bool {
+        let (motion, back) = (
+            usize::from(row.reflect_motion),
+            f32::from(row.reflect_hit_back),
+        );
+        if let Self::Script(a) = self {
+            a.reflect(row, guard, by_sora);
+            return true;
+        }
+        if row.refact_self == 2 || motion == 0 {
+            return true;
+        }
         match self {
-            Self::Script(a) => {
-                a.reflect(motion, back);
-                true
-            }
+            Self::Script(_) => true,
             Self::Soldier(a) => {
                 a.reflect(motion, back);
                 true

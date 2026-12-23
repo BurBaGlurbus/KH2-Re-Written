@@ -264,9 +264,10 @@ pub fn receive<W: player::World>(
                 serde_json::json!({"event":"party_guard","tick":tick,"member":m.kind.name,
                 "atkp":claw.atkp,"guard_atkp":gatkp,"reaction":m.follower.reaction.map(|r| r.motion)}),
             );
-            return (rows[0].refact_self != 2 && rows[0].reflect_motion != 0).then_some(Reflect {
-                motion: rows[0].reflect_motion,
-                hit_back: rows[0].reflect_hit_back,
+            // (FUN_1403d2140: only an attack of the owner's motion tells it.)
+            return claw.strike.is_none().then_some(Reflect {
+                row: rows[0],
+                guard: gatkp,
             });
         }
     }

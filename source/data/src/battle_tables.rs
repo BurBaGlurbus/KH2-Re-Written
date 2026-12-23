@@ -75,6 +75,46 @@ pub struct Attack {
     /// +0x28: the extra downward reach of the volume's environment test
     /// (FUN_1403d0bb0; 0 = none). Flags bit 0 (+0x12) enables the test.
     pub env_reach: u8,
+    /// ReflectAction (+0x18, an offset from the row to a name; FUN_1403eb2d0):
+    /// the act the attacker starts when a guard turned this attack back.
+    pub reflect_act: ActName,
+}
+
+/// The name of a script's act, held in place so a row stays copyable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActName([u8; 24]);
+
+impl ActName {
+    pub fn new(name: &[u8]) -> Self {
+        let mut out = [0; 24];
+        let n = name.len().min(out.len());
+        out[..n].copy_from_slice(&name[..n]);
+        Self(out)
+    }
+
+    /// The name, or `None` for a row without one.
+    pub fn get(&self) -> Option<&[u8]> {
+        let n = self.0.iter().position(|&b| b == 0).unwrap_or(self.0.len());
+        (n > 0).then(|| &self.0[..n])
+    }
+}
+
+/// The row at `at` of the table, with the act its name offset points to.
+fn row_at(atkp: &[u8], at: usize) -> io::Result<Attack> {
+    let rec = atkp
+        .get(at..at + 48)
+        .ok_or_else(|| invalid("ATKP truncated"))?;
+    let mut row = parse_row(rec)?;
+    let offset = u32_at(rec, 0x18)? as i32;
+    let name = (offset != 0)
+        .then(|| at.checked_add_signed(offset as isize))
+        .flatten()
+        .and_then(|start| atkp.get(start..));
+    if let Some(name) = name {
+        let n = name.iter().position(|&b| b == 0).unwrap_or(0);
+        row.reflect_act = ActName::new(&name[..n]);
+    }
+    Ok(row)
 }
 
 fn parse_row(rec: &[u8]) -> io::Result<Attack> {
@@ -109,6 +149,7 @@ fn parse_row(rec: &[u8]) -> io::Result<Attack> {
         combo_kind: rec[0x2e],
         spin: i16_at(rec, 0x10)?,
         env_reach: rec[0x28],
+        reflect_act: ActName::default(),
     })
 }
 
@@ -142,7 +183,7 @@ pub fn attack_steps_sub(atkp: &[u8], id: u16, sub: u8) -> io::Result<Vec<Attack>
             if out.is_empty() && rec[0] != 0 {
                 continue;
             }
-            out.push(parse_row(rec)?);
+            out.push(row_at(atkp, r)?);
         } else if !out.is_empty() {
             break;
         }
@@ -177,14 +218,14 @@ impl AttackTable {
                 std::collections::hash_map::Entry::Vacant(v) => {
                     // The first row is the id's first of step 0.
                     if rec[0] == 0 {
-                        v.insert(parse_row(rec).ok().map(|a| (vec![a], k)));
+                        v.insert(row_at(atkp, r).ok().map(|a| (vec![a], k)));
                     }
                 }
                 std::collections::hash_map::Entry::Occupied(mut o) => {
                     // The rows of an id follow each other.
                     let next = matches!(o.get(), Some((_, last)) if last + 1 == k);
                     if next {
-                        match (o.get_mut(), parse_row(rec)) {
+                        match (o.get_mut(), row_at(atkp, r)) {
                             (Some((rows, last)), Ok(a)) => {
                                 rows.push(a);
                                 *last = k;

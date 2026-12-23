@@ -111,6 +111,20 @@ impl Sysobj {
         }
     }
 
+    /// FUN_1403d4800: the slide's counterpart in the air, a jump 50 high along
+    /// `direction` at the strength times HitBackToJump, behind the same gate.
+    pub(crate) fn air_knock(&mut self, direction: Vec3, strength: f32) {
+        if self.can_be_pushed() {
+            let speed = strength * self.sstm.hit_back_to_jump;
+            self.jump_motions = crate::sysobj::JumpMotions::default();
+            self.steer = None;
+            self.fly = None;
+            self.fly_blow = None;
+            self.airborne = true;
+            self.start_jump(direction, 50., speed);
+        }
+    }
+
     /// FUN_1403ba9a0: a jump mode, a range with `+0x18c` bit 5 or 24, or
     /// `+0x120` bit 23.
     pub fn damage_in_air(&self) -> bool {
@@ -133,16 +147,7 @@ impl Sysobj {
             self.damage_knock(strength);
         } else if self.damage_in_air() {
             self.air_flinch(4, clips);
-            // FUN_1403d4800 has the slide's gate too.
-            if self.can_be_pushed() {
-                let speed = strength * self.sstm.hit_back_to_jump;
-                self.jump_motions = crate::sysobj::JumpMotions::default();
-                self.steer = None;
-                self.fly = None;
-                self.fly_blow = None;
-                self.airborne = true;
-                self.start_jump(horizontal(self.damage_direction), 50., speed);
-            }
+            self.air_knock(horizontal(self.damage_direction), strength);
         } else {
             self.end_fly_blow();
             self.flinch(clips);
@@ -658,31 +663,107 @@ impl Object {
         sys.motion_queue.push((0, 0.));
     }
 
-    /// A guarded attack bounced off (FUN_140411060 on the ground): play the
-    /// attack's reflect motion, slide back, clear the acts and start the
-    /// revenge act.
-    pub fn reflect(
-        &mut self,
-        world: &mut World,
-        env: &dyn Env,
-        reflect_motion: usize,
-        hit_back: f32,
-    ) {
-        if !self.targetable() {
+    /// A guard turned an attack of this object's motion back (BTLOBJ vt+0xd0,
+    /// FUN_140411060): the running act's own routine for it (FUN_1403caba0)
+    /// and script trigger 0x13 get the attack and the guard's; then, unless
+    /// the attack passes a guard (RefactSelf 2), the row's reflect motion with
+    /// its slide (FUN_1403d4650), which clears the acts, and the act the row
+    /// names. An attack a script made never gets here (FUN_1403d2140: flag
+    /// bit 8 of `YS::ATTACK_MAGIC`).
+    pub fn reflect(&mut self, world: &mut World, env: &dyn Env, turned: &Turned<'_>) {
+        if self.sys.gone || self.sys.left || self.sys.hp <= 0 {
             return;
         }
+        self.tell_reflect(world, env, turned);
+        if turned.passes {
+            return;
+        }
+        if turned.motion != 0 {
+            self.reflect_motion(turned.motion, turned.hit_back, env);
+            let clear = self.acts.clear();
+            self.apply_actions(Some((world, env)), clear);
+        }
+        if let Some(act) = turned.act {
+            let start = self.acts.start(act);
+            self.apply_actions(Some((world, env)), start);
+        }
+    }
+
+    /// The script's part of [`Object::reflect`]: records of the two attacks
+    /// stand in for the calls, as an attack a motion made has no object here.
+    fn tell_reflect(&mut self, world: &mut World, env: &dyn Env, turned: &Turned<'_>) {
+        let event = self.acts.reflect_event();
+        if event == 0 && self.script.instance.trigger(crate::object::REFLECTED) <= 0 {
+            return;
+        }
+        let mut record = |owner, param_id, team| {
+            let mut a = crate::attack::Attack::new(owner, param_id, -1, 0, team);
+            world.attack_serial += 1;
+            a.serial = world.attack_serial;
+            world.add_attack(a)
+        };
+        let own = record(Some(self.id), turned.param_id, self.sys.team);
+        let guard = record(turned.guard_owner, turned.guard_param_id, 1);
+        let handle = |i: usize| Slot::address(crate::world::ATTACK_HANDLES + 0x100 * i as u32);
+        if event != 0 {
+            let args = [
+                Slot::address(self.acts.ai_object),
+                handle(own),
+                handle(guard),
+            ];
+            self.run_callback(world, env, i32::from(event), &args);
+        }
+        self.fire(
+            world,
+            env,
+            crate::object::REFLECTED,
+            &[handle(own), handle(guard)],
+        );
+        for i in [own, guard] {
+            if let Some(slot) = world.attacks.get_mut(i) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// FUN_1403d4650: the motion with idle behind it and a slide back from
+    /// the facing; in the air the fall (motion 4) behind it and a small jump
+    /// back.
+    fn reflect_motion(&mut self, motion: usize, hit_back: f32, env: &dyn Env) {
         let sys = &mut self.sys;
-        sys.motion_start(reflect_motion, 0., env.clips(sys.model));
+        let air = sys.damage_in_air();
+        sys.motion_start(motion, 0., env.clips(sys.model));
         sys.reaction = Reaction::Flinch;
+        sys.flinch_next = if air { 4 } else { 0 };
         let strength = if hit_back < 0. { 50. } else { hit_back };
-        // FUN_1403d4650: through the slide's own gate.
+        let back = [-sys.yaw.sin(), 0., -sys.yaw.cos()];
+        if air {
+            if strength > 0. {
+                sys.air_knock(back, strength);
+            }
+            return;
+        }
+        // Through the slide's own gate.
         sys.knock = None;
         if strength > 0. {
-            sys.push([-sys.yaw.sin(), 0., -sys.yaw.cos()], strength);
+            sys.push(back, strength);
         }
-        let clear = self.acts.clear();
-        self.apply_actions(Some((world, env)), clear);
-        let start = self.acts.start(b"mode_revenge");
-        self.apply_actions(Some((world, env)), start);
     }
+}
+
+/// An attack a guard turned back, as its owner hears of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Turned<'a> {
+    /// The attack's ATKP row: its id, RefactSelf 2, ReflectMotion,
+    /// ReflectHitBack and ReflectAction.
+    pub param_id: i32,
+    pub passes: bool,
+    pub motion: usize,
+    pub hit_back: f32,
+    pub act: Option<&'a [u8]>,
+    /// The guard's ATKP id and its owner (Sora is
+    /// [`crate::world::PLAYER_OBJECT`]; `None` for one this world does not
+    /// hold).
+    pub guard_param_id: i32,
+    pub guard_owner: Option<crate::world::ObjId>,
 }

@@ -567,12 +567,12 @@ pub struct Source<'a> {
     pub key: u64,
 }
 
-/// The attacker's reaction to a guarded claw (`FUN_140411060`): the ATKP's
-/// ReflectMotion and hit-back.
+/// A claw a member's guard turned back (`FUN_140411060`): its ATKP row and
+/// the guard's id.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reflect {
-    pub motion: u8,
-    pub hit_back: i8,
+    pub row: data::battle_tables::Attack,
+    pub guard: u16,
 }
 
 /// The battle flag (`DAT_142a11404`, FUN_1403ab4a0): on while an enemy is
@@ -1952,8 +1952,12 @@ fn member_claws_and_windows(
             let row = |id: u16| rt.steps.get(&(id, 0)).map(|v| v[0]);
             receive(&src, &row, m, index, world, tick, effect_queue, log)
         };
-        if let Some(r) = reflect {
-            rt.enemy.reflect(r.motion as usize, r.hit_back as f32);
+        if let Some(Reflect { row, .. }) = reflect
+            && row.refact_self != 2
+            && row.reflect_motion != 0
+        {
+            rt.enemy
+                .reflect(row.reflect_motion as usize, row.reflect_hit_back as f32);
         }
         // Code mods' enemy-side volumes (`enemy_attack_sphere`, host API
         // 1.15), each with its own numbers; nothing is there to turn away

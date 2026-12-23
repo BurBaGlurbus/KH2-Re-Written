@@ -1753,7 +1753,11 @@ fn actor_hears(
                     at: contact,
                 });
             }
-            turned_back(battle, actor.error, &rows[0]);
+            // (FUN_1403d2140: an attack a script made tells its own callback
+            // only, never its owner.)
+            if script_slot.is_none() {
+                turned_back(battle, actor.error, &rows[0], guard.0);
+            }
         }
     }
     event(
@@ -2292,19 +2296,14 @@ fn guard_turns(
     element
 }
 
-/// A guard turned the actor's attack `row`: its own reflect motion, if the
-/// row has one.
+/// Sora's guard of ATKP `guard` turned the actor's own attack `row` back.
 fn turned_back(
     battle: &mut super::enemy_battle::BattleActor,
     actor_error: &mut Option<String>,
     row: &battle_tables::Attack,
+    guard: u16,
 ) {
-    if row.refact_self != 2
-        && row.reflect_motion != 0
-        && !battle
-            .brain
-            .reflect(row.reflect_motion as usize, row.reflect_hit_back as f32)
-    {
+    if !battle.brain.reflect(row, guard, true) {
         let error = "this source brain's reflect reaction is unqualified".to_string();
         battle.error = Some(error.clone());
         *actor_error = Some(error);
@@ -2465,8 +2464,11 @@ fn attack_contacts(
                 stats: &battle.assets.attacker,
                 sstm: &battle.assets.sstm,
             };
+            let guard_atkp = cx.volumes[guard].atkp;
             guard_turns(cx, guard, (ids.0, w_id, &rows[0]), &from, contact, toward);
-            turned_back(battle, actor.error, &rows[0]);
+            if cand.script_slot.is_none() {
+                turned_back(battle, actor.error, &rows[0], guard_atkp);
+            }
         }
         if incoming.is_none()
             && *cx.hero_hit_tick != Some(cx.tick)
@@ -2521,7 +2523,7 @@ fn party_takes_attacks(
                     .and_then(|v| v.first().copied())
             };
             if let Some(r) = party_room::receive(&src, &row, m, i, &*world, tick, effect_queue, log)
-                && !battle.brain.reflect(r.motion as usize, r.hit_back as f32)
+                && !battle.brain.reflect(&r.row, r.guard, false)
             {
                 let error = "this source brain's reflect reaction is unqualified".to_string();
                 battle.error = Some(error.clone());

@@ -4262,7 +4262,9 @@ impl ScriptBrain {
         damage
     }
 
-    pub fn reflect(&mut self, motion: usize, back: f32) {
+    /// A guard turned its motion's attack `row` back ([`Object::reflect`]).
+    /// [I] A party member's guard has no owner in this world.
+    pub fn reflect(&mut self, row: &data::battle_tables::Attack, guard: u16, by_sora: bool) {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
@@ -4278,7 +4280,18 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        self.object.reflect(&mut self.world, &env, motion, back);
+        let turned = enemy::damage::Turned {
+            param_id: i32::from(row.id),
+            passes: row.refact_self == 2,
+            motion: usize::from(row.reflect_motion),
+            hit_back: f32::from(row.reflect_hit_back),
+            act: row.reflect_act.get(),
+            guard_param_id: i32::from(guard),
+            guard_owner: by_sora.then_some(PLAYER_OBJECT),
+        };
+        self.object.reflect(&mut self.world, &env, &turned);
+        self.drain_events();
+        self.take_player_queue();
         self.record_faults();
     }
 
