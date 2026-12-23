@@ -108,6 +108,9 @@ pub enum Reaction {
     BallBlow,
     /// Physics mode 8 (a flying object's blow, see [`FlyBlow`]).
     FlyBlow,
+    /// A flinch or a landing whose motion the script replaced: what is left
+    /// of the knock slide, with nothing to play after it.
+    Slide,
 }
 
 /// Physics mode 8, entered instead of the blow by an object that was flying

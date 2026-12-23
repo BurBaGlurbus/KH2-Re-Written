@@ -239,7 +239,7 @@ fn motion_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     let env = ctx.env;
     let obj = ctx.object(id)?;
     let _ = m;
-    obj.sys.motion_queue.clear();
+    obj.sys.drop_queued();
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
     if id == crate::world::PLAYER_OBJECT {
@@ -275,7 +275,7 @@ fn followers_start(ctx: &mut Ctx<'_>, leader: ObjId, slot: i32, blend: f32, rest
             };
             let clips = env.clips(obj.sys.model);
             if restart {
-                obj.sys.motion_queue.clear();
+                obj.sys.drop_queued();
                 obj.sys.motion_start(slot.max(0) as usize, blend, clips);
             } else {
                 obj.sys.motion_change(slot.max(0) as usize, blend, clips);
@@ -295,7 +295,7 @@ fn motion_change(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
     let (slot, blend) = (args[1].as_int(), args[2].as_float());
     let env = ctx.env;
     let obj = ctx.object(id)?;
-    obj.sys.motion_queue.clear();
+    obj.sys.drop_queued();
     obj.sys
         .motion_change(slot.max(0) as usize, blend, env.clips(obj.sys.model));
     followers_start(ctx, id, slot, blend, false);

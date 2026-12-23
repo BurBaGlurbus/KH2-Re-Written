@@ -724,7 +724,11 @@ impl Sysobj {
                     self.knock = None;
                 }
             }
-            if clips.ended(self.motion.slot, self.motion.tick) {
+            if self.reaction == Reaction::Slide {
+                if self.knock.is_none() {
+                    self.reaction = Reaction::None;
+                }
+            } else if clips.ended(self.motion.slot, self.motion.tick) {
                 self.reaction = Reaction::None;
                 let next = std::mem::take(&mut self.flinch_next);
                 self.motion_start(next, 0., clips);

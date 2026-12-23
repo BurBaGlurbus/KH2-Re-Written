@@ -396,7 +396,7 @@ fn party_attack(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     if let Some(t) = target {
         sys.target.id = t;
     }
-    sys.motion_queue.clear();
+    sys.drop_queued();
     sys.motion_start(usize::from(r.motion), 0., env.clips(sys.model));
     if r.jump > 0. {
         let (dir, height, speed) = match toward {

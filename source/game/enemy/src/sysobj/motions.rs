@@ -4,6 +4,23 @@
 use super::*;
 
 impl Sysobj {
+    /// What FUN_1403c86a0 and FUN_1403c6dc0 do before anything else: the
+    /// queue (+0x50) is emptied. A flinch and a landing wait there for their
+    /// idle (FUN_1403c8310 after the motion; here [`Self::flinch_next`]), so
+    /// a motion the script starts over one runs on, or loops, as any other
+    /// does; the knock slide goes on by itself.
+    pub fn drop_queued(&mut self) {
+        self.motion_queue.clear();
+        if matches!(self.reaction, Reaction::Flinch | Reaction::BlowLand) {
+            self.flinch_next = 0;
+            self.reaction = if self.knock.is_some() {
+                Reaction::Slide
+            } else {
+                Reaction::None
+            };
+        }
+    }
+
     /// FUN_1403c86a0 / FUN_1403c88c0: begin a motion. A blend of at most two
     /// ticks takes the immediate path; a longer one (FUN_1403c8a40) sets
     /// the clock to 2 and holds the new motion at its start frame until the
