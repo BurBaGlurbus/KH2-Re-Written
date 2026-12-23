@@ -5,7 +5,7 @@
 - Owner: Claude for burba (story thread)
 - Prerequisites: T1522 (checkpoints), T1525 (the full run the list comes from), T1526, T1528
 - Build/source identity: test exes built from local main with this aid and other threads'
-  uncommitted work in the same checkout; the latest, `KH2RW-fax`, has the fixes to T1543.
+  uncommitted work in the same checkout; the latest, `KH2RW-fcb`, has the fixes to T1559.
 - State: in progress. Paused by the owner 2026-12-22, resumed on their word 2026-12-23.
 
 ## Aim
@@ -23,7 +23,9 @@ walks to it. A fighter whose HP does not change under his blows is left alone fo
 one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and
 where a reaction command of its is on but he stands outside of it, he walks there, round its body.
 He casts Fire with three fighters close around him, or with one of Demyx's water forms beside him
-(fire ends one at once, by their script), and lets each Wild Dance play to its end. When something
+(fire ends one at once, by their script), and at anyone near him while he has no Cure to keep the
+MP for. He lets each Wild Dance play to its end. Shut in Zexion's book he takes the command that
+leads out when a page has it, and turns the page when it has not. When something
 stands between him and the fighter he looks for the way round over the room's floor
 (`test_room/story_path.rs`). With no fighter near he leads Minnie: on to the end of her walk while
 she is near, back to her when she is not, and he calls her. A fight
@@ -38,7 +40,7 @@ The latest result of each fight. "Time" is in game ticks, 60 to a second; HP is 
 most he has.
 
 <!-- results -->
-56 of 220 tried: 54 won, 2 lost, 0 not finished.
+69 of 220 tried: 67 won, 2 lost, 0 not finished.
 
 | Step | World | Mission | Latest result | Time | HP |
 | --- | --- | --- | --- | --- | --- |
@@ -69,7 +71,7 @@ most he has.
 | 227 | Beast's Castle | BB11_MS102 | won | 7058 | 30/30 |
 | 235 | Beast's Castle | BB03_MS103 | won | 442 | 30/30 |
 | 240 | Beast's Castle | BB05_MS104A | won | 19907 | 20/30 |
-| 241 | Beast's Castle | BB05_MS104B | lost | 11495 | 0/30 |
+| 241 | Beast's Castle | BB05_MS104B | lost | 22363 | 0/30 |
 | 252 | Olympus Coliseum |  | won | 453 | 35/35 |
 | 254 | Olympus Coliseum | HE05_MS102 | won | 3977 | 21/35 |
 | 259 | Olympus Coliseum | HE07_MS103 | won | 8351 | 27/35 |
@@ -85,7 +87,7 @@ most he has.
 | 313 | Land of Dragons | MU05_MS105 | won | 4948 | 40/40 |
 | 316 | Land of Dragons | MU07_MS106 | won | 3771 | 23/40 |
 | 324 | Land of Dragons | MU08_MS107 | won | 7285 | 27/40 |
-| 327 | Land of Dragons | MU09_MS108 | won | 5303 | 33/45 |
+| 327 | Land of Dragons | MU09_MS108 | won | 3531 | 40/45 |
 | 342 | Hollow Bastion |  | won | 1240 | 45/45 |
 | 353 | Disney Castle | DC02_MS100 | won | 3872 | 45/45 |
 | 356 | Disney Castle | DC00_MS101 | won | 4604 | 33/45 |
@@ -96,8 +98,21 @@ most he has.
 | 384 | Timeless River | WI07_MS102A | won | 2723 | 45/45 |
 | 389 | Timeless River | WI02_MS103 | won | 7967 | 45/45 |
 | 392 | Timeless River | WI03_MS104 | won | 11742 | 50/50 |
+| 411 | Port Royal |  | won | 2092 | 38/50 |
 | 414 | Port Royal | CA02_MS103 | won | 2212 | 50/50 |
+| 420 | Port Royal | SHIP_BATTLE | won | 1430 | 49/50 |
+| 421 | Port Royal | SHIP_BATTLE | won | 2843 | 50/50 |
+| 426 | Port Royal | CA09_MS104 | won | 3772 | 38/50 |
+| 429 | Port Royal | SHIP_BATTLE | won | 1792 | 29/50 |
+| 433 | Port Royal | CA07_MS105 | won | 4788 | 47/50 |
+| 437 | Port Royal | CA03_MS106 | won | 18317 | 50/50 |
+| 441 | Hollow Bastion |  | won | 1488 | 80/90 |
+| 464 | Hollow Bastion | HB34_FM_ZEX | won | 20352 | 56/90 |
+| 468 | Port Royal | CA10_MS107 | won | 4961 | 44/50 |
 | 471 | Agrabah |  | won | 1581 | 43/50 |
+| 491 | Agrabah | AL10_MS102 | won | 4531 | 37/55 |
+| 495 | Agrabah | AL03_MS103 | won | 14617 | 50/50 |
+| 523 | Pride Lands | LK02_MS102 | won | 10807 | 22/60 |
 <!-- /results -->
 
 ## Game faults found by it
@@ -120,10 +135,13 @@ most he has.
 | 376 | An enemy thrown off the platform and made again counted twice, so beating everybody ended nothing | T1557 |
 | 392 | Hit in mid-throw, Pete stood in his shell for good | T1545 |
 | 392 | The scenes never switched the room, and Sora and Pete fell out of the fourth, whose floor was missing | T1552 |
+| 491 | No blow did any damage to a Silver Rock, so the fight could not be won | T1558 |
+| 506 | Rodeo never put Sora on the enemy, and neither came out of it again | T1559 |
 
 Not faults: the lock-on stays on the possessed chandelier of step 240 when it is out of reach (the
 original keeps it while any target shape of it is live); Hades cannot be hurt in step 254, where
-the goal is the exit.
+the goal is the exit; Dark Thorn's chandelier (step 241) is a ride his script means Sora to take;
+Zexion's book (step 464) replaces the commands by its own until Sora finds the way out.
 
 Dark Thorn (step 241) was lost in four tries out of four, so his numbers were checked against the
 exe's tables (`atkp`, `enmp`, `lvpm`, `lvup`), Standard difficulty, battle level 13, Sora level 12:

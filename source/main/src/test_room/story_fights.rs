@@ -652,6 +652,21 @@ pub fn spent(command: u16, tick: u64) -> bool {
     command == ONE_TWO[0] && run(|r| r.stunned_at).is_some_and(|at| (at..at + 1000).contains(&tick))
 }
 
+/// The commands that let Sora out of Zexion's book (his script's TR11).
+const OUT_OF_THE_BOOK: [u16; 4] = [711, 762, 763, 764];
+/// A page of the book is turned with this one.
+const TURN: u16 = 714;
+
+/// The row he picks of an enemy's deck where the menu picked `k`: in
+/// Zexion's book the way out, and nothing on a page without it.
+pub fn deck_row(k: usize, rows: [u16; 4]) -> Option<usize> {
+    let book = |c: &u16| (TURN - 4..=TURN).contains(c) || (730..=799).contains(c);
+    if !on() || !rows.iter().any(book) {
+        return Some(k);
+    }
+    rows.iter().position(|c| OUT_OF_THE_BOOK.contains(c))
+}
+
 /// Wild Dance with a water form, and its next press.
 const WILD_DANCE: [u16; 2] = [397, 504];
 
@@ -702,9 +717,12 @@ pub const FIRE: f32 = 220.;
 fn burn(game: &Game, tick: u64) -> Option<u8> {
     let fire = player::magic::FIRE;
     let many = if run(|r| r.tries) > 0 { 2 } else { 3 };
+    // Without Cure to save it for, his MP goes into any fight.
+    let cure = usize::from(player::magic::CURE);
+    let spare = (game.magic.as_ref()).is_some_and(|m| m.levels[cure] == 0);
     // One his blows leave at 1 HP goes by fire (Demyx's water forms).
     let ready = tick.is_multiple_of(6)
-        && foe().is_some_and(|f| f.crowd >= many || f.crowd > 0 && f.hp == 1)
+        && foe().is_some_and(|f| f.crowd >= many || f.crowd > 0 && (f.hp == 1 || spare))
         && !game.sora.player.mp_charging
         && game.sora.player.mp.cur > 20
         && game

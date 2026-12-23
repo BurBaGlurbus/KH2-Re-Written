@@ -165,7 +165,13 @@ fn fight_foe(
                     + far
                     + if b.brain.targetable() { 0. } else { 1e6 }
                     + if given_up { 1e5 } else { 0. }
-                    + if out { 1e6 } else { 0. }
+                    + match (out, gallery.catalog.entries[a.entry].object_type) {
+                        (false, _) => 0.,
+                        // (A boss hides for a while: near it, not under
+                        // Dark Thorn's chandelier.)
+                        (true, 3) => 3000.,
+                        (true, _) => 1e6,
+                    }
                     + if high { 5000. } else { 0. }
             };
             let act = b.brain.description().to_lowercase();
