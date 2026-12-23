@@ -92,6 +92,10 @@ const SNAPS: [u32; 20] = [
 /// The game over comes when nobody stands. [rewrite design]
 const DOWN_TICKS: u32 = 600;
 const DOWN_QUICK: u32 = 8;
+/// Ticks nothing hurts a Sora who has just got up in a party: he stands among
+/// the enemies that felled him, with half his HP. (A guard's is 80.)
+/// [rewrite design]
+const UP_SAFE: f32 = 120.;
 
 /// Everything read from the install.
 pub struct Source {
@@ -491,10 +495,12 @@ fn another_stands(rt: &mut Option<Rt>, game: &mut Game) {
 }
 
 /// A fallen Sora of a party gets up with `hp`: `room_enemy::combat_tick` ends
-/// his DEAD motion. [rewrite design]
+/// his DEAD motion, and for a moment nothing hurts him (`UP_SAFE`).
+/// [rewrite design]
 pub(super) fn stand(v: &mut super::fighter::Vitals, hp: i32) {
     v.hp = hp.clamp(1, v.target.max_hp.max(1));
     v.ko_ticks = 0;
+    v.invulnerable = v.invulnerable.max(UP_SAFE);
 }
 
 /// A tick of lying there (`DOWN_TICKS`).
@@ -1017,4 +1023,37 @@ pub fn snap(mut commands: Commands, res: Option<ResMut<GameOverRes>>, game: Res<
                 .expect("capture encode");
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fighter::Vitals;
+    use super::*;
+
+    #[test]
+    fn who_gets_up_has_hp_and_a_moment_nothing_hurts_him() {
+        let fallen = |max_hp, invulnerable| {
+            let mut v = Vitals {
+                ko_ticks: 50,
+                invulnerable,
+                ..Default::default()
+            };
+            v.target.max_hp = max_hp;
+            v
+        };
+        let up = |max_hp, hp| {
+            let mut v = fallen(max_hp, 0.);
+            stand(&mut v, hp);
+            assert_eq!((v.ko_ticks, v.invulnerable), (0, UP_SAFE));
+            v.hp
+        };
+        assert_eq!(up(100, 50), 50);
+        assert_eq!(up(100, 500), 100, "no more than he can have");
+        assert_eq!(up(100, 0), 1, "never none");
+        assert_eq!(up(0, 0), 1);
+        // A longer one already running is kept.
+        let mut v = fallen(100, 300.);
+        stand(&mut v, 50);
+        assert_eq!(v.invulnerable, 300.);
+    }
 }
