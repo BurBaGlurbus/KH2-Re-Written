@@ -365,3 +365,16 @@ Measured 2026-12-15, release builds with `perf-diag` of `main` `02e0d2af` and of
 | Process GPU memory peak | 780, 788 MiB | 965, 989 MiB |
 
 Pictures after the doors are the same to the pixel. With every core loaded, a battle's frames over 50 ms fell from 41 and 38 to 31 and 26 with the larger blocks (T1320). See [the task record](../tasks/T1360-gpu-memory-for-smoothness.md).
+
+## Whole code base sweep (T1540)
+
+Measured 2026-12-23, release builds with `perf-diag` of `main` `86e22c3c` and of T1540 on it, 60 FPS cap, the PC shared with other work, so the figure is the whole process's CPU time for the same work.
+
+| Scene | Before (s) | After (s) |
+|---|---|---|
+| Story scene, autoplay | 31.33, 34.20, 33.95 | 22.22, 25.34, 30.77 |
+| Hunny Slider, 2400 frames | 54.05, 50.61 | 42.17, 42.22 |
+| Load of a Twilight Town room (tt06) | 19.38, 19.09, 18.70 | 16.94, 16.38, 16.33 |
+| Mulan crowd battle (mu07), 1500 frames | 41.91, 43.08 | 40.80, 37.86 |
+
+The room echo in silence fell from 36.25 to 0.28 ms for each second of sound, with the same samples. See [the task record](../tasks/T1540-performance-sweep.md), which lists each commit and what was left.
