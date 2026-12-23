@@ -14,6 +14,9 @@ type ProbeResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
 
+/// A package's chunk digests, None where one is not recorded yet.
+type ChunkDigests = Arc<[Option<[u8; 32]>]>;
+
 pub struct ProbeSource {
     root: PathBuf,
     manifest: SourceManifest,
@@ -26,6 +29,9 @@ pub struct ProbeSource {
     /// The first index with the enabled mods' new files as records after
     /// its own (`with_added`), for one table of mods (`mod_files`' count).
     added: Mutex<Option<(u64, Option<Arc<IndexInventory>>)>>,
+    /// Each package's chunk digests as bytes, read from the manifest's hex
+    /// once: a load opens the same packages many times.
+    digests: Mutex<Vec<(String, ChunkDigests)>>,
 }
 
 struct OpenedIndex {
@@ -50,7 +56,7 @@ pub struct SourceReader {
     file: File,
     len: u64,
     pos: u64,
-    expected: Vec<Option<[u8; 32]>>,
+    expected: ChunkDigests,
     /// Chunks with no record are recorded on their first read (else such a
     /// read fails).
     recording: bool,
@@ -152,16 +158,8 @@ fn digest_bytes(hex: &str) -> Option<[u8; 32]> {
 }
 
 impl SourceReader {
-    pub(crate) fn new(file: File, len: u64, chunks: &[String]) -> std::io::Result<Self> {
-        let expected = chunks
-            .iter()
-            .map(|h| {
-                digest_bytes(h).map(Some).ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, "chunk digest")
-                })
-            })
-            .collect::<std::io::Result<_>>()?;
-        Ok(Self {
+    pub(crate) fn new(file: File, len: u64, expected: ChunkDigests) -> Self {
+        Self {
             file,
             len,
             pos: 0,
@@ -169,7 +167,7 @@ impl SourceReader {
             recording: false,
             recorded: false,
             cache: Vec::new(),
-        })
+        }
     }
 
     /// A reader whose chunks recorded as "" are recorded on their first
@@ -238,10 +236,10 @@ impl SourceReader {
             return Ok(self.keep(k, known));
         }
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
-        match self.expected.get_mut(k as usize) {
+        match self.expected.get(k as usize) {
             Some(Some(d)) if *d == digest => {}
-            Some(slot @ None) if self.recording => {
-                *slot = Some(digest);
+            Some(None) if self.recording => {
+                Arc::make_mut(&mut self.expected)[k as usize] = Some(digest);
                 self.recorded = true;
             }
             _ => {
@@ -398,7 +396,24 @@ impl ProbeSource {
             session: None,
             indexes: Mutex::new(Vec::new()),
             added: Mutex::new(None),
+            digests: Mutex::new(Vec::new()),
         })
+    }
+
+    /// `file`'s chunk digests as bytes (`digests`).
+    fn chunk_digests(&self, file: &validation::SourceFile) -> ProbeResult<ChunkDigests> {
+        let mut kept = self.digests.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, digests)) = kept.iter().find(|(name, _)| *name == file.relative_path) {
+            return Ok(digests.clone());
+        }
+        let digests: ChunkDigests = file
+            .chunks
+            .iter()
+            .map(|h| digest_bytes(h).map(Some))
+            .collect::<Option<_>>()
+            .ok_or("chunk digest")?;
+        kept.push((file.relative_path.clone(), digests.clone()));
+        Ok(digests)
     }
 
     /// Binds one interactive session. The first `verify_full_source` still
@@ -639,7 +654,7 @@ impl ProbeSource {
             .ok_or("missing bound package")?;
         let file = File::open(&package)?;
         let before = file.metadata()?;
-        let reader = SourceReader::new(file, expected.size, &expected.chunks)?;
+        let reader = SourceReader::new(file, expected.size, self.chunk_digests(expected)?);
         if !before.is_file()
             || before.len() != expected.size
             || before.modified()?.duration_since(UNIX_EPOCH)?.as_nanos()
