@@ -17,8 +17,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 222) => get_entry_id,
         (0, 8) => vector_dump,
         (0, 78) => vector_inter,
-        (1, 36) => bg_hide,
-        (1, 37) => bg_show,
         (1, 42) => control_off,
         (1, 43) => control_on,
         (1, 293) => event_control_off,
@@ -1253,17 +1251,6 @@ fn event_continue_control_off(
     _: &mut Args,
 ) -> Result<(), Fault> {
     crate::world::continue_control_off();
-    Ok(())
-}
-
-/// 1:36 and 1:37 FUN_14042e690 / FUN_14042e6a0: hide or show a map part.
-fn bg_hide(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.set_bg_part(args[0].value, false);
-    Ok(())
-}
-
-fn bg_show(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.set_bg_part(args[0].value, true);
     Ok(())
 }
 

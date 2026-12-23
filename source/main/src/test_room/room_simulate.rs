@@ -898,6 +898,33 @@ fn command_menu(
     }
 }
 
+/// A group of the room's map comes or goes, its meshes, collision and effects
+/// together (a zone's order, or a script's: FUN_14042e690 / FUN_14042e6a0).
+/// Whether it changed: a zone asks every tick Sora stands in it, so the mask
+/// is looked at first (FUN_1401625c0) and a group already so is left as it is.
+fn switch_map_group(game: &mut Game, a: &mut AreaRes, bit: u8, state: bool) -> bool {
+    if (a.bg_mask >> bit & 1 != 0) == state {
+        return false;
+    }
+    if state {
+        a.bg_mask |= 1 << bit;
+    } else {
+        a.bg_mask &= !(1u64 << bit);
+    }
+    if let RoomWorld::Map(w) = &mut game.world {
+        w.set_group(bit, state);
+    }
+    // FUN_140162a00 spawns the group's elements, FUN_1401629b0 destroys them.
+    if state {
+        if let Some(pax) = a.current.pax.clone() {
+            start_map_effects(game, &pax, 1 << bit, Some(bit));
+        }
+    } else {
+        game.fx_state.fx_clear_map.push(Some(bit));
+    }
+    true
+}
+
 /// A made room's door that its story flag rule keeps shut says its words
 /// on the guide line while Sora stands at it (`data::made_story`).
 fn made_door_shut(game: &mut Game, a: &mut AreaRes, words: &str, tick: u64) {
@@ -1177,31 +1204,15 @@ fn field_after_step(
             } else if let ::area::Request::BgGroups { on, off } = request {
                 for (bit, state) in [(on, true), (off, false)] {
                     if let Some(bit) = bit {
-                        // The mask is looked at first (FUN_1401625c0): a
-                        // zone asks every tick Sora stands in it, and a
-                        // group already so is left as it is.
-                        if (a.bg_mask >> bit & 1 != 0) == state {
-                            continue;
-                        }
-                        if state {
-                            a.bg_mask |= 1 << bit;
-                        } else {
-                            a.bg_mask &= !(1u64 << bit);
-                        }
-                        if let RoomWorld::Map(w) = &mut game.world {
-                            w.set_group(bit, state);
-                        }
-                        // FUN_140162a00 spawns the group's elements,
-                        // FUN_1401629b0 destroys them.
-                        if state {
-                            if let Some(pax) = a.current.pax.clone() {
-                                start_map_effects(&mut *game, &pax, 1 << bit, Some(bit));
-                            }
-                        } else {
-                            game.fx_state.fx_clear_map.push(Some(bit));
-                        }
+                        switch_map_group(&mut *game, a, bit, state);
                     }
                 }
+            }
+        }
+        for (bit, state) in std::mem::take(&mut game.world_signals.map_groups) {
+            if switch_map_group(&mut *game, a, bit, state) {
+                game.event(serde_json::json!({"event":"map_group","tick":tick,
+                    "group":bit,"shown":state,"bg_mask":format!("{:#x}", a.bg_mask)}));
             }
         }
         for object in called {

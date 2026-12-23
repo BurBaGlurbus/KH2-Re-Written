@@ -1360,6 +1360,7 @@ fn start_world_signals(
         answer_jump: None,
         door_out: None,
         mission_signals: Vec::new(),
+        map_groups: Vec::new(),
         tutorials: Vec::new(),
         tutorial_open: false,
         balloons: Vec::new(),

@@ -25,6 +25,8 @@ type Args = [Slot; 16];
 pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
     Some(match (table, index) {
         // What the bosses' and field objects' scripts ask of hosts not here.
+        (1, 36) => bg_hide,
+        (1, 37) => bg_show,
         (1, 158) => bg_belt_conveyor,
         (1, 159) => bg_uvscroll_speed,
         (1, 200) => bg_collision_type,
@@ -337,6 +339,10 @@ macro_rules! forward_traps {
 }
 
 forward_traps! {
+    // 1:36 FUN_14042e690 and 1:37 FUN_14042e6a0: a group of the room's map
+    // goes or comes, its meshes, collision and effects together.
+    bg_hide = "bg_hide", None, None, None;
+    bg_show = "bg_show", None, None, None;
     bg_belt_conveyor = "bg_set_belt_conveyor", None, None, Some(0);
     bg_uvscroll_speed = "bg_set_uvscroll_speed", None, None, None;
     recov_holylight = "obj_recov_holylight", Some(0), None, None;

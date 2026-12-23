@@ -283,6 +283,8 @@ pub struct WorldSignals {
     /// The other world a door is fading out to.
     pub door_out: Option<(u8, u8, u8)>,
     pub mission_signals: Vec<(i32, i32)>,
+    /// The map groups the scripts showed or hid (1:36 / 1:37), in order.
+    pub map_groups: Vec<(u8, bool)>,
     /// The tutorial windows the mission's script asked for (1:296), for
     /// `field_tutorial::tick` to open.
     pub tutorials: Vec<u32>,

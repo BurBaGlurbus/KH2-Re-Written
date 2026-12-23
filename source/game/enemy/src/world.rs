@@ -1579,9 +1579,8 @@ pub struct World {
     /// list gives them all the same store.
     pub teamwork: Arc<Mutex<Teamwork>>,
     next_magic: u32,
-    /// The global control-off bits (DAT_142a171e8) and the hidden map parts.
+    /// The global control-off bits (DAT_142a171e8).
     pub control_off: Vec<u32>,
-    pub bg_hidden: u64,
     /// The stand-in traps reach when a script names Sora (see [`PLAYER_OBJECT`]).
     pub player_proxy: Option<Box<Object>>,
     /// The stand-in for the host's first party member, made the first time
@@ -1796,7 +1795,6 @@ impl Default for World {
             teamwork: Default::default(),
             next_magic: 0,
             control_off: Vec::new(),
-            bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
             member_proxies: Vec::new(),
@@ -2483,16 +2481,6 @@ impl World {
             } else {
                 *word &= !bit;
             }
-        }
-    }
-
-    /// `trap_bg_hide` / `trap_bg_show`: whether map part `index` shows.
-    pub fn set_bg_part(&mut self, index: u32, shown: bool) {
-        let bit = 1u64 << (index & 63);
-        if shown {
-            self.bg_hidden &= !bit;
-        } else {
-            self.bg_hidden |= bit;
         }
     }
 

@@ -1094,6 +1094,9 @@ pub struct ScriptBrain {
     /// at once: FUN_1401a8700 with kind 2 (kn::UVScrollWork) on the bg
     /// model, and FUN_14016ef90 on every map object's model (+0x1b8).
     pub bg_belt: Option<[f32; 3]>,
+    /// `bg_hide` (1:36, false) and `bg_show` (1:37, true): the map groups
+    /// it switched, in order, for the room.
+    pub bg_groups: Vec<(u8, bool)>,
     pub bg_uv_speed: Option<f32>,
     /// `command_disable_group` (1:365, true) and `command_enable_group`
     /// (1:366, false) with their group, in call order.
@@ -1759,6 +1762,7 @@ impl ScriptBrain {
             mulan_prizes: Vec::new(),
             tr_take_all: Vec::new(),
             bg_belt: None,
+            bg_groups: Vec::new(),
             bg_uv_speed: None,
             command_groups: Vec::new(),
             menu_switches: Vec::new(),
@@ -2831,6 +2835,13 @@ impl ScriptBrain {
                     self.pool_prizes
                         .push((model, words[1], [c(v[0]), c(v[1]), c(v[2])]));
                 }
+                Event::Service {
+                    name: name @ ("bg_hide" | "bg_show"),
+                    words,
+                    ..
+                } => self
+                    .bg_groups
+                    .push(((words[0] & 63) as u8, name == "bg_show")),
                 // FUN_14042e990: a NaN word is read as 0.
                 Event::Service {
                     name: "bg_set_belt_conveyor",
