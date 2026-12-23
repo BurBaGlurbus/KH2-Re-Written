@@ -1880,11 +1880,14 @@ pub(super) fn fighter_brain(
 }
 
 /// FUN_1403c9d40 tells every object of the list; each fighter's own objects
-/// were told in its tick, the others hear it in their next.
+/// were told in its tick, the others hear it in their next. It asks nothing
+/// of who shouted: one that left in the same frame is heard too (the Hydra's
+/// necks shout as they are cut, and are gone).
 fn pass_shouts(game: &mut Game, actors: &mut [super::enemy_gallery::GalleryActor], tick: u64) {
     let mut sent: Vec<(usize, Vec<enemy::world::Shout>)> = Vec::new();
     for (k, actor) in actors.iter_mut().enumerate() {
-        if let Some(a) = fighter_brain(actor) {
+        let battle = actor.battle.as_mut().filter(|b| b.error.is_none());
+        if let Some(Brain::Script(a)) = battle.map(|b| &mut b.brain) {
             let shouts = a.take_sent_shouts();
             if !shouts.is_empty() {
                 sent.push((k, shouts));
