@@ -1317,6 +1317,7 @@ fn obj_hop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
     obj.sys.arm_hop([v[0], v[1], -v[2], v[3]], time, inertia);
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    obj.sys.take_off_at_start(env);
     if auto != 0 {
         obj.sys.jump_motions = crate::sysobj::JumpMotions {
             fall: slot + 1,

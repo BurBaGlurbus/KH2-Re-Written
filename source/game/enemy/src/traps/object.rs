@@ -242,6 +242,7 @@ fn motion_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     obj.sys.drop_queued();
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    obj.sys.take_off_at_start(env);
     if id == crate::world::PLAYER_OBJECT {
         ctx.world.player_motion_start = Some((slot.max(0) as usize, blend));
     }
@@ -298,6 +299,7 @@ fn motion_change(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resu
     obj.sys.drop_queued();
     obj.sys
         .motion_change(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    obj.sys.take_off_at_start(env);
     followers_start(ctx, id, slot, blend, false);
     Ok(())
 }
@@ -414,6 +416,7 @@ fn jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fa
     obj.sys.launch_jump([v[0], 0., -v[2]], v[1], v[3]);
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    obj.sys.take_off_at_start(env);
     if auto != 0 {
         obj.sys.jump_motions = JumpMotions {
             fall: slot + 1,
@@ -766,6 +769,7 @@ fn fly_jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
     });
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    obj.sys.take_off_at_start(env);
     if auto != 0 {
         obj.sys.jump_motions = JumpMotions {
             fall: slot + 1,

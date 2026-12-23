@@ -162,6 +162,25 @@ impl Sysobj {
         self.pending_mode = 0;
     }
 
+    /// The take-off of a motion that has it on its start frame, which
+    /// [`Sysobj::motion_start`] left among the effects: FUN_1403c8a40 fires
+    /// that frame's events inside the start, so a script that hops and at
+    /// once asks `obj_is_jump` (F_WI400's crate, thrown from Pete's boat)
+    /// finds itself in the air.
+    pub fn take_off_at_start(&mut self, env: &dyn Env) {
+        if self.motion.tick != 0 {
+            return;
+        }
+        while let Some(i) = self
+            .effects
+            .iter()
+            .position(|e| *e == motion::Effect::Takeoff)
+        {
+            self.effects.remove(i);
+            self.take_off(env);
+        }
+    }
+
     /// One step of `YS::ACTION_LIGHTCYCLE` for a battle object (obj+0x6c8
     /// bit 7). FUN_1404216e0: the script's move (`obj_set_movement`, local:
     /// x sideways, z forward) gets the run speed added forward; FUN_1404215d0:
