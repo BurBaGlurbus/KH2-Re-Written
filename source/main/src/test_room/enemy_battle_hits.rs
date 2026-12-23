@@ -778,6 +778,8 @@ struct Hits<'a> {
     battle_won: &'a mut bool,
     defeated_keys: &'a mut Vec<u16>,
     hero_hit_tick: &'a mut Option<u64>,
+    /// A blow on Sora takes him off what carries him (FUN_1403d2fe0).
+    sora_let_go: bool,
     action_started: &'a mut u64,
     enemy_incoming_hits: &'a mut u64,
     enemy_outgoing_hits: &'a mut u64,
@@ -2585,6 +2587,7 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
     let struggle_prize = &mut *cx.struggle_prize;
     let struggle_orbs = &mut *cx.struggle_orbs;
     let action_started = &mut *cx.action_started;
+    let sora_let_go = &mut cx.sora_let_go;
     let tick = cx.tick;
     let ((aid, group), rows, high, atkp, (claw_at, body_at, body_radius), script_slot, _, strike) =
         incoming;
@@ -2703,6 +2706,9 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
     if counted {
         super::carpet_room::blown(&hit, from.sstm);
     }
+    // FUN_1403d2fe0's part before its switch: an object that carries him lets
+    // him go on any reaction whose class is not 0 or 2.
+    *sora_let_go |= counted && combat::reaction_class(hit.reaction) & !2 != 0;
     if counted && player.react(&hit, from.sstm, clips).is_some() {
         *action_started = tick;
     }
@@ -3101,6 +3107,7 @@ pub fn tick(
         battle_won: &mut *battle_won,
         defeated_keys: &mut *defeated_keys,
         hero_hit_tick: &mut *hero_hit_tick,
+        sora_let_go: false,
         action_started: &mut *action_started,
         enemy_incoming_hits: &mut *enemy_incoming_hits,
         enemy_outgoing_hits: &mut *enemy_outgoing_hits,
@@ -3227,6 +3234,11 @@ pub fn tick(
             }
         }
         super::shared_fight::set_holds(holds);
+    }
+    if cx.sora_let_go {
+        for battle in actors.iter_mut().filter_map(|a| a.battle.as_mut()) {
+            battle.brain.let_go_of_player();
+        }
     }
     // The carriers' OBJ_ATTACK with the struck object (EH_G_EX290's: ATKP
     // 1626 that reached its boss reference ends it, `290_dead`;

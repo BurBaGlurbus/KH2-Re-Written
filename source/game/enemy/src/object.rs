@@ -485,6 +485,21 @@ impl Object {
         }
     }
 
+    /// The same for Sora, carried by this world's scripts; this object is the
+    /// one the host runs itself, outside the list.
+    pub fn let_go_of_player(&mut self, world: &mut World, env: &dyn Env) {
+        let Some(sora) = world.player_proxy.as_deref_mut() else {
+            return;
+        };
+        let Some(a) = sora.sys.attached.take() else {
+            return;
+        };
+        sora.sys.to_ground_mode();
+        if let Some((entry, ai, by)) = a.callback {
+            self.run_callback_of(world, env, Some(by), entry, &[Slot::address(ai)]);
+        }
+    }
+
     /// The attach test at the head of every class's pre-update
     /// (FUN_1403b4980): an attachment made with flag bit 0 lasts only while
     /// its holder is there and the holder's motion has range 13 (+0x18c bit

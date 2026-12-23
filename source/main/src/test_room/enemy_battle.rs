@@ -509,6 +509,12 @@ impl Brain {
             a.attack_reached_player(slot, i32::from(atkp));
         }
     }
+    /// Sora is taken off whatever this one's script had carry him.
+    pub fn let_go_of_player(&mut self) {
+        if let Self::Script(a) = self {
+            a.let_go_of_player();
+        }
+    }
     pub fn mark_script_attack(&mut self, slot: usize) {
         if let Self::Script(a) = self {
             a.mark_attack_hit(slot);

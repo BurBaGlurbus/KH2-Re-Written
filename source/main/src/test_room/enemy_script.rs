@@ -3554,6 +3554,32 @@ impl ScriptBrain {
         self.attack_reached(PLAYER_OBJECT, slot, param_id);
     }
 
+    /// FUN_1403da250 on Sora: what carries him by this script's `obj_attach`
+    /// (a grab) lets him go, and the routine the attach was given runs.
+    pub fn let_go_of_player(&mut self) {
+        let sora = self.world.player_proxy.as_deref();
+        if sora.is_none_or(|p| p.sys.attached.is_none()) {
+            return;
+        }
+        let env = BrainEnv {
+            own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            room: None,
+            clips: ClipView {
+                base: &self.clips,
+                captured: &self.captured,
+            },
+            player: self.player,
+            player_yaw: self.player_yaw,
+            facts: self.facts,
+            commands: &self.commands,
+            fx: &self.fx,
+        };
+        self.object.let_go_of_player(&mut self.world, &env);
+        self.drain_events();
+        self.record_faults();
+    }
+
     /// The same for a motion window's attack `param_id` that reached another
     /// fighter's object `victim` (lent into this world for the call).
     pub fn attack_reached_object(&mut self, victim: u32, param_id: i32) {
