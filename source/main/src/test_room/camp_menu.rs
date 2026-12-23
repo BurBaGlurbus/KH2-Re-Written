@@ -26,6 +26,19 @@ use visual::pause_menu::journal::{Curtain, Journal};
 use visual::pause_menu::{Camp, journal};
 use visual::{controller, field_command_menu, input, menu_screen, pause_menu};
 
+/// A screen's 2LD and its image sheets.
+pub type ScreenArt = (std::sync::Arc<menu_screen::Menu2ld>, Vec<Option<usize>>);
+
+/// The images the screens over the field put in the overlay, by file: the
+/// overlay keeps a sheet for the whole visit, so each is added once.
+#[derive(Default)]
+pub struct ArtSheets {
+    /// The members' shop faces.
+    pub faces: HashMap<String, usize>,
+    /// The world screens' files.
+    pub screens: HashMap<String, ScreenArt>,
+}
+
 /// The camp (pause) menu: its sources, the open menu and the menu pad.
 #[derive(Resource)]
 pub struct CampRes {
@@ -36,6 +49,7 @@ pub struct CampRes {
     pub world_menu: Option<world_menu_room::WorldMenuUp>,
     pub shop_art: Option<shop_room::ShopArt>,
     pub shop_faces: Vec<Option<usize>>,
+    pub art_sheets: ArtSheets,
     /// Progress flags a synthesis collection set, for the area's progress.
     pub shop_flags: Vec<i16>,
     /// Cursor memory and the save's config bits / game mode.

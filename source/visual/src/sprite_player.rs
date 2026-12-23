@@ -218,8 +218,13 @@ impl Sprites {
         s.dead || (s.player.finished() && s.queued.is_none())
     }
 
+    /// The live sprites, lowest priority first. (A dead one keeps its place
+    /// in the list, its number being its index, and a menu that remakes its
+    /// rows leaves hundreds of them.)
     fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.list.len()).collect();
+        let mut order: Vec<usize> = (0..self.list.len())
+            .filter(|&i| !self.list[i].dead)
+            .collect();
         order.sort_by_key(|&i| self.list[i].prio);
         order
     }

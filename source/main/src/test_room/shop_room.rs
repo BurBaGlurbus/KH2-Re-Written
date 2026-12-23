@@ -350,10 +350,14 @@ pub fn open(
     if let Some(source) = c.picture_source.clone() {
         for (_, name) in &party {
             let path = format!("menu/shopface/{name}.bin");
-            let sheet = match menu_screen::load_imgd(&source, PICTURE_INDEX, &path) {
-                Ok(Some(t)) => Some(frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale)),
-                _ => None,
-            };
+            let mut sheet = c.art_sheets.faces.get(&path).copied();
+            if sheet.is_none()
+                && let Ok(Some(t)) = menu_screen::load_imgd(&source, PICTURE_INDEX, &path)
+            {
+                let added = frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale);
+                c.art_sheets.faces.insert(path, added);
+                sheet = Some(added);
+            }
             c.shop_faces.push(sheet);
         }
     }

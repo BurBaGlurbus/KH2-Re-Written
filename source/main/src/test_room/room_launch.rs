@@ -1446,6 +1446,7 @@ fn start_camp(
         world_menu: None,
         shop_art: None,
         shop_faces: Vec::new(),
+        art_sheets: Default::default(),
         shop_flags: Vec::new(),
         memory: pause_menu::Memory::default(),
         memory_key: None,

@@ -3,7 +3,7 @@
 //! opens the screen over the paused field; when it is gone FUN_1402f5e50
 //! raises its answer, which the area's event entries turn into a jump as a
 //! gate's signal does.
-use super::camp_menu::CampRes;
+use super::camp_menu::{ArtSheets, CampRes};
 use super::room_area::AreaRes;
 use super::room_sound::Audio;
 use super::room_state::Game;
@@ -34,7 +34,7 @@ const JOURNAL_KIND: u8 = 3;
 
 /// A screen up: its 2LD and its image sheets.
 pub struct WorldMenuUp {
-    pub menu: menu_screen::Menu2ld,
+    pub menu: std::sync::Arc<menu_screen::Menu2ld>,
     pub sheets: Vec<Option<usize>>,
     pub screen: Screen,
     pub signal: i32,
@@ -46,7 +46,7 @@ pub struct WorldMenuUp {
 
 /// The 2LD, its image sheets and the world bar's texts.
 type Loaded = (
-    menu_screen::Menu2ld,
+    std::sync::Arc<menu_screen::Menu2ld>,
     Vec<Option<usize>>,
     BTreeMap<u16, Vec<u8>>,
 );
@@ -60,31 +60,41 @@ fn tour_request(tick: u64) -> Option<i32> {
         .flatten()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load(
     source: &ProbeSource,
     file: &str,
     bar: &str,
     ids: &[u16],
     sys: &[u16],
+    art: &mut ArtSheets,
     frame: &mut Ui2dFrame,
     images: &mut Assets<Image>,
 ) -> Result<Loaded, String> {
     let library = data::path_lookup::Library::open(source).map_err(|e| e.to_string())?;
-    let path = format!("file/us/{file}");
-    let found = library
-        .find(&path)
-        .ok_or(format!("{path} is not in the installed packages"))?;
-    let mut menu = menu_screen::load(source, found.index, found.ordinal, found.name_hash)
-        .map_err(|e| e.to_string())?;
-    let mut sheets = Vec::new();
-    for k in 0..menu.image_sizes.len() {
-        let scale = menu.texture_for(k, k).map(|(_, s)| s);
-        let sheet = match (menu.replacements.get_mut(k).and_then(Option::take), scale) {
-            (Some(t), Some(scale)) => Some(frame.add_sheet(images, t.rgba, t.size, scale)),
-            _ => None,
-        };
-        sheets.push(sheet);
-    }
+    let (menu, sheets) = match art.screens.get(file) {
+        Some(art) => art.clone(),
+        None => {
+            let path = format!("file/us/{file}");
+            let found = library
+                .find(&path)
+                .ok_or(format!("{path} is not in the installed packages"))?;
+            let mut menu = menu_screen::load(source, found.index, found.ordinal, found.name_hash)
+                .map_err(|e| e.to_string())?;
+            let mut sheets = Vec::new();
+            for k in 0..menu.image_sizes.len() {
+                let scale = menu.texture_for(k, k).map(|(_, s)| s);
+                let sheet = match (menu.replacements.get_mut(k).and_then(Option::take), scale) {
+                    (Some(t), Some(scale)) => Some(frame.add_sheet(images, t.rgba, t.size, scale)),
+                    _ => None,
+                };
+                sheets.push(sheet);
+            }
+            let read = (std::sync::Arc::new(menu), sheets);
+            art.screens.insert(file.to_owned(), read.clone());
+            read
+        }
+    };
     let bar_path = format!("msg/us/{bar}.bar");
     let msgs = library
         .find(&bar_path)
@@ -250,7 +260,16 @@ pub fn open(
         ),
     };
     let world = area.as_deref().map_or(2, |a| i32::from(a.current.world));
-    let loaded = load(&source, file, bar, &ids, &sys, &mut frame, &mut images);
+    let loaded = load(
+        &source,
+        file,
+        bar,
+        &ids,
+        &sys,
+        &mut c.art_sheets,
+        &mut frame,
+        &mut images,
+    );
     let (menu, sheets, texts) = match loaded {
         Ok(v) => v,
         Err(e) => {
