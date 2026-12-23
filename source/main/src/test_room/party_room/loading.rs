@@ -691,40 +691,43 @@ pub(super) fn build_motion(
         // The keys run at 60 a second, twice the declared frame rate (the
         // reader's `frame_window`): one key per tick, as Sora's clips.
         let key = (start + offset as u32) as f32;
-        let (pose, evaluated) = model.skinning.sample_evaluated(&selected.motion, key)?;
+        let (bone_matrices, evaluated) =
+            model.skinning.evaluated_matrices(&selected.motion, key)?;
         let r = Vec3::from_array(evaluated.root_translation);
+        let bone = |b: usize| -> Option<Mat4> {
+            let m: &[[f32; 4]; 4] = bone_matrices.get(b)?;
+            Some(matrix(
+                &std::array::from_fn(|i| m[i / 4][i % 4].to_bits()),
+                r,
+            ))
+        };
         // Raw-matrix motions have no joints to blend, or to skin from later.
         let has_joints = evaluated.joints.len() >= bones;
-        let frame = (!has_joints).then(|| {
-            pose.position_bits
-                .iter()
-                .map(|p| Vec3::from_array(p.map(f32::from_bits)) - r)
-                .collect()
-        });
-        let matrices =
-            (!has_joints).then(|| pose.matrix_bits.iter().map(|m| matrix(m, r)).collect());
+        // Only their vertices are kept, so only they are skinned here.
+        let frame = if has_joints {
+            None
+        } else {
+            let (pose, _) = model.skinning.sample_evaluated(&selected.motion, key)?;
+            Some(
+                pose.position_bits
+                    .iter()
+                    .map(|p| Vec3::from_array(p.map(f32::from_bits)) - r)
+                    .collect(),
+            )
+        };
+        let matrices = (!has_joints).then(|| (0..bone_matrices.len()).filter_map(bone).collect());
         let hit = hit_shapes
             .iter()
-            .map(|&(bone, offset, _, _)| {
-                pose.matrix_bits
-                    .get(bone)
-                    .map_or(Vec3::ZERO, |m| matrix(m, r).transform_point3(offset))
-            })
+            .map(|&(b, offset, _, _)| bone(b).map_or(Vec3::ZERO, |m| m.transform_point3(offset)))
             .collect();
         let body_attack = attack_shapes
             .iter()
-            .map(|&(bone, offset)| match bone {
-                Some(bone) => pose
-                    .matrix_bits
-                    .get(bone)
-                    .map_or(offset, |m| matrix(m, r).transform_point3(offset)),
-                None => offset,
+            .map(|&(b, offset)| {
+                b.and_then(bone)
+                    .map_or(offset, |m| m.transform_point3(offset))
             })
             .collect();
-        let hand = pose
-            .matrix_bits
-            .get(hand_bone)
-            .map_or(Mat4::IDENTITY, |m| matrix(m, r));
+        let hand = bone(hand_bone).unwrap_or(Mat4::IDENTITY);
         let mut tick = Tick {
             root: r,
             has_joints,

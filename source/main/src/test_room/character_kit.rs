@@ -606,9 +606,11 @@ fn build_clip(
                 } else {
                     weapon
                 };
-                let (pose, _) = model.skinning.sample_evaluated(&own.motion, frame as f32)?;
-                if let Some(m) = pose.matrix_bits.get(2) {
-                    blade_k.push(Mat4::from_cols_array(&m.map(f32::from_bits)));
+                let (bones, _) = model
+                    .skinning
+                    .evaluated_matrices(&own.motion, frame as f32)?;
+                if let Some(m) = bones.get(2) {
+                    blade_k.push(Mat4::from_cols_array_2d(m));
                 }
             }
         }
