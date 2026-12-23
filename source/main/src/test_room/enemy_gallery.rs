@@ -234,12 +234,13 @@ impl GalleryActor {
             return sample(&self.kind, motion, key, false, true, true);
         }
         // The battle's own tick has just evaluated this motion at this key.
+        let turned = self.battle.as_ref().is_some_and(|b| b.turns_with_root());
         let skeleton = self
             .battle
             .as_mut()
             .and_then(|b| b.take_skeleton(motion, key));
         let (sampled, joints, chains) =
-            sample_joints(&self.kind, motion, key, !self.gpu, skeleton)?;
+            sample_joints(&self.kind, motion, key, !self.gpu, turned, skeleton)?;
         // FUN_1403c73c0: while the motion's blend runs, the pose the
         // switch left turns toward the new motion's start frame, joint
         // by joint (FUN_1401c3a30, as Sora's and the party's).
@@ -1534,17 +1535,25 @@ type Snapshot = (Vec<motion_eval::ChainTop>, Vec<(u16, u16)>);
 
 /// The evaluated pose at `frame` with its root motion taken out, its joints
 /// moved the same way, and its IK chains (none for a raw-matrix motion) and
-/// attachment list. `skeleton` is that evaluation when it was made already.
+/// attachment list. `turned`: the object has turned with the motion's root,
+/// so the pose goes without that turn too. `skeleton` is that evaluation when
+/// it was made already.
 #[allow(clippy::type_complexity)]
 fn sample_joints(
     kind: &Kind,
     motion: &motion::SelectedMotion,
     frame: f32,
     vertices: bool,
+    turned: bool,
     skeleton: Option<super::enemy_combat::Skeleton>,
 ) -> Result<(Sampled, Vec<motion_eval::World>, Snapshot), String> {
     let (matrices, evaluated) = match skeleton {
         Some(s) => s,
+        None if turned => kind
+            .model
+            .skinning
+            .unturned_matrices(&motion.motion, frame)
+            .map_err(|e| e.to_string())?,
         None => kind
             .model
             .skinning
@@ -1566,6 +1575,19 @@ fn sample_joints(
         joints,
         (evaluated.chains, evaluated.attachments),
     ))
+}
+
+/// The pose of a script's object at `frame`: without its motion's root, whose
+/// steps and turns the object itself has taken (all but its place while it is
+/// `blending`).
+pub fn sample_object(
+    kind: &Kind,
+    motion: &motion::SelectedMotion,
+    frame: f32,
+    blending: bool,
+    vertices: bool,
+) -> Result<Sampled, String> {
+    sample_joints(kind, motion, frame, vertices, !blending, None).map(|(sampled, _, _)| sampled)
 }
 
 /// Skins joints that already have their root motion taken out (only their
@@ -1733,7 +1755,11 @@ fn draw_made(gallery: &mut EnemyGallery) {
         actor.made_shown = (m.alpha, m.hidden);
         if let Some(kind) = super::enemy_battle::made_kind(m.entry)
             && let Some((choice, motion, key)) = kind.clips.pose_key(m.slot, m.tick, m.blending)
-            && let Ok(sampled) = sample(&actor.kind, &motion, key, false, forward_only, !actor.gpu)
+            && let Ok(sampled) = if forward_only {
+                sample(&actor.kind, &motion, key, false, true, !actor.gpu)
+            } else {
+                sample_object(&actor.kind, &motion, key, m.blending, !actor.gpu)
+            }
         {
             actor.pose = sampled.points;
             actor.matrices = sampled.matrices;

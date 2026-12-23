@@ -168,6 +168,15 @@ impl World {
             scale: std::array::from_fn(|k| parent.scale[k] * local.scale[k]),
         }
     }
+    /// This transform turned by `yaw` about the upright line through `pivot`.
+    pub fn turned(&self, pivot: Vec3, yaw: f32) -> World {
+        let turn = axis_angle([0., 1., 0.], yaw);
+        World {
+            rotation: qnorm(qmul(turn, self.rotation)),
+            translation: add(pivot, rotate(turn, sub(self.translation, pivot))),
+            scale: self.scale,
+        }
+    }
     /// Row-vector matrix words in the layout model_pose's skinning expects.
     pub fn matrix(&self) -> [[f32; 4]; 4] {
         let [x, y, z, w] = self.rotation;
@@ -2288,6 +2297,18 @@ impl ExprContext<'_> {
             41 | 42 => 0.,
             _ => return None,
         })
+    }
+}
+
+impl Local {
+    /// The heading of a motion's root ([`root_at`]) in model space, as
+    /// FUN_1403c8520 reads it: where its third axis points on the ground.
+    pub fn heading(&self) -> f32 {
+        if self.rotation == [0.; 3] {
+            return 0.;
+        }
+        let ahead = rotate(from_euler(self.rotation), [0., 0., 1.]);
+        ahead[0].atan2(ahead[2])
     }
 }
 

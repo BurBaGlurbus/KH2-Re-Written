@@ -14,6 +14,23 @@ type Result<T> = std::result::Result<T, String>;
 /// evaluation they are from.
 pub type Skeleton = (Vec<[[f32; 4]; 4]>, data::motion_eval::Evaluated);
 
+/// What of its motion's root an actor's pose keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootPose {
+    /// All of it: the actor stays where it is and the pose moves.
+    Kept,
+    /// The actor has moved by it; the pose keeps its turn.
+    Moved,
+    /// The actor has moved and turned by it (FUN_1403ccb90).
+    Turned,
+}
+
+impl RootPose {
+    pub fn of(turned: bool) -> Self {
+        if turned { Self::Turned } else { Self::Moved }
+    }
+}
+
 /// The attack table of these bytes: the one read last when they are the same.
 fn attack_table(bytes: &[u8]) -> Result<std::sync::Arc<battle_tables::AttackTable>> {
     type Read = (Vec<u8>, std::sync::Arc<battle_tables::AttackTable>);
@@ -678,9 +695,9 @@ impl EnemyCombat {
         frame: f32,
         position: Vec3,
         yaw: f32,
-        apply_root: bool,
+        root_pose: RootPose,
     ) -> Result<(ShapePose, ActorBones)> {
-        let (pose, bones, _) = self.sample_kept(kind, motion, frame, position, yaw, apply_root)?;
+        let (pose, bones, _) = self.sample_kept(kind, motion, frame, position, yaw, root_pose)?;
         Ok((pose, bones))
     }
 
@@ -692,24 +709,26 @@ impl EnemyCombat {
         frame: f32,
         position: Vec3,
         yaw: f32,
-        apply_root: bool,
+        root_pose: RootPose,
     ) -> Result<(ShapePose, ActorBones, Skeleton)> {
         if !position.is_finite() || !yaw.is_finite() || !frame.is_finite() {
             return Err("combat pose inputs must be finite".into());
         }
         // The shapes follow the bones only: the skeleton is evaluated without
         // skinning the model's vertices, which nothing here reads.
-        let skeleton = kind
-            .model
-            .skinning
-            .evaluated_matrices(&motion.motion, frame)
-            .map_err(|e| e.to_string())?;
+        let skinning = &kind.model.skinning;
+        let skeleton = if root_pose == RootPose::Turned {
+            skinning.unturned_matrices(&motion.motion, frame)
+        } else {
+            skinning.evaluated_matrices(&motion.motion, frame)
+        }
+        .map_err(|e| e.to_string())?;
         let (matrices, evaluated) = &skeleton;
         if !kind.model.skinning.bones_match(matrices) {
             return Err("skin matrix count mismatch".into());
         }
         let matrices: Vec<_> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
-        let root = if apply_root {
+        let root = if root_pose == RootPose::Kept {
             Vec3::ZERO
         } else {
             Vec3::from_array(evaluated.root_translation)

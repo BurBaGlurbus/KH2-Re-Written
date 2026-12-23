@@ -17,6 +17,14 @@ pub trait Clips {
     fn root_place(&self, _slot: usize, _tick: u32) -> Vec3 {
         [0.; 3]
     }
+    /// The root's heading at `tick`, in model space.
+    fn root_yaw(&self, _slot: usize, _tick: u32) -> f32 {
+        0.
+    }
+    /// The root's turn over the step after `tick`.
+    fn root_turn(&self, _slot: usize, _tick: u32) -> f32 {
+        0.
+    }
     /// Motion clock producer: the native 0 -> 2 first step, then +1.
     fn advance(&self, _slot: usize, tick: u32) -> u32 {
         tick.saturating_add(1)

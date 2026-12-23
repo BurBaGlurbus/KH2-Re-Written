@@ -59,6 +59,11 @@ pub struct Motion {
     pub flags: Flags,
     /// Root displacement of this tick's clock step, in model space.
     pub root_step: Vec3,
+    /// +0xf8: the root's heading now (0 while a blend runs), which the shown
+    /// pose goes without.
+    pub root_yaw: f32,
+    /// +0x108: the root's turn the object has not taken yet.
+    root_turn: f32,
 }
 
 impl Motion {

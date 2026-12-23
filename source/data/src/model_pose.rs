@@ -397,6 +397,25 @@ impl Skinning {
             .collect();
         Ok((matrices, evaluated))
     }
+    /// `evaluated_matrices` with the heading of the motion's root taken out,
+    /// about the root's own place: FUN_1403ccb90 draws an object so, since
+    /// the object itself has turned by it (FUN_1403b7ca0).
+    pub fn unturned_matrices(
+        &self,
+        motion: &crate::motion::InterpolatedMotion,
+        frame: f32,
+    ) -> io::Result<(Vec<Matrix>, crate::motion_eval::Evaluated)> {
+        let (matrices, mut evaluated) = self.evaluated_matrices(motion, frame)?;
+        let heading = crate::motion_eval::root_at(motion, frame)?.heading();
+        if heading == 0. || evaluated.joints.is_empty() {
+            return Ok((matrices, evaluated));
+        }
+        let root = evaluated.root_translation;
+        for joint in &mut evaluated.joints {
+            *joint = joint.turned(root, -heading);
+        }
+        Ok((self.matrices_from_worlds(&evaluated.joints), evaluated))
+    }
     /// Vertex positions skinned with caller-supplied model-space bone
     /// matrices (row-vector layout, one per bone), in assignment order.
     pub fn positions_with(&self, matrices: &[[[f32; 4]; 4]]) -> io::Result<Vec<[f32; 3]>> {

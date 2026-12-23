@@ -212,6 +212,12 @@ impl EnemyClips for ClipView<'_> {
     fn root_place(&self, slot: usize, tick: u32) -> Vec3 {
         EnemyClips::root_place(self.base, slot, tick)
     }
+    fn root_yaw(&self, slot: usize, tick: u32) -> f32 {
+        EnemyClips::root_yaw(self.base, slot, tick)
+    }
+    fn root_turn(&self, slot: usize, tick: u32) -> f32 {
+        EnemyClips::root_turn(self.base, slot, tick)
+    }
     fn advance(&self, slot: usize, tick: u32) -> u32 {
         EnemyClips::advance(self.base, slot, tick)
     }

@@ -35,7 +35,7 @@ use super::{
     boss::OverlayView,
     enemy_battle::{Clips, build_clips},
     enemy_catalog::{Kind, load_entry_kind, plain_entry},
-    enemy_gallery::{EnemyGallery, sample},
+    enemy_gallery::{EnemyGallery, sample, sample_object},
     enemy_script::ScriptBrain,
     object_camera,
     second_deck::SummonRow,
@@ -1632,7 +1632,7 @@ impl MadeModels {
                 continue;
             };
             let gpu = gpu_skinned(&m.kind);
-            if let Ok(p) = sample(&m.kind, &motion, key, false, false, !gpu) {
+            if let Ok(p) = sample_object(&m.kind, &motion, key, f.blending, !gpu) {
                 if gpu {
                     m.matrices = p.matrices;
                 } else {

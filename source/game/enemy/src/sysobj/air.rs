@@ -242,7 +242,7 @@ impl Sysobj {
         // FUN_1403b89a0 adds the motion root's change in every mode: a flying
         // B_AL100 comes down by its motions.
         let root = self.motion.root_step;
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.root_frame().sin_cos();
         d[0] += root[0] * cos + root[2] * sin;
         d[1] += root[1];
         d[2] += -root[0] * sin + root[2] * cos;
@@ -559,7 +559,7 @@ impl Sysobj {
         // motion 210); otherwise the arc takes the height back on its next
         // step, as FUN_1403cb100 aims at the arc's height.
         let root = self.motion.root_step;
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.root_frame().sin_cos();
         d[0] += root[0] * cos + root[2] * sin;
         d[1] += root[1];
         d[2] += -root[0] * sin + root[2] * cos;
@@ -681,7 +681,7 @@ impl Sysobj {
                 .store([fly.velocity[0] * dt, dy, fly.velocity[1] * dt]);
         }
         let root = self.motion.root_step;
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.root_frame().sin_cos();
         let root = [
             root[0] * cos + root[2] * sin,
             root[1],

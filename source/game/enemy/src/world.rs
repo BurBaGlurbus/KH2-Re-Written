@@ -2161,6 +2161,7 @@ impl World {
                 return;
             };
             let sys = &mut object.sys;
+            let turn = sys.motion.root_yaw;
             if sys.motion.blend <= 0. {
                 let clips = env.clips(sys.model);
                 let root = clips.root_place(sys.motion.slot, sys.motion.tick);
@@ -2170,7 +2171,7 @@ impl World {
                 sys.position[2] += root[2] * cos - root[0] * sin;
             }
             if a.flags & 2 == 0 {
-                sys.yaw = yaw;
+                sys.yaw = yaw + turn;
             }
         };
         let facing = |holder: ObjId, world: &World, own: Option<&Object>| {

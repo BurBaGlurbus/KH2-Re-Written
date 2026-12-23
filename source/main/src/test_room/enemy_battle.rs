@@ -4,7 +4,7 @@ use super::{
     Game, RoomWorld,
     enemy_battle_hits::ContactState,
     enemy_catalog::{Entry, Kind},
-    enemy_combat::{AttackWindow, EnemyBinding, EnemyCombat, ShapePose},
+    enemy_combat::{AttackWindow, EnemyBinding, EnemyCombat, RootPose, ShapePose},
     enemy_gallery::EnemyGallery,
     shared_cues::{self, Say},
 };
@@ -600,6 +600,8 @@ pub struct Clip {
     start: f32,
     fps: f32,
     roots: Vec<[f32; 3]>,
+    /// The root's heading at each tick; empty where it never turns.
+    turns: Vec<f32>,
     windows: Vec<AttackWindow>,
     /// The clip's trigger tables as the enemy engine reads them.
     events: enemy::motion::MotionEvents,
@@ -642,6 +644,15 @@ impl Clip {
     }
     fn root(&self, t: u32) -> [f32; 3] {
         self.roots[self.clock(t) as usize]
+    }
+    fn heading(&self, clock: u32) -> f32 {
+        self.turns.get(clock as usize).copied().unwrap_or(0.)
+    }
+    /// The clock before and after the step that follows tick `t`.
+    fn step(&self, t: u32) -> (u32, u32) {
+        let at = self.clock(t);
+        let next = if at == 0 { 2 } else { at + 1 };
+        (at, next.min(self.duration))
     }
 }
 /// A motion set's clips, and for each hook table the set as that table leaves
@@ -764,6 +775,16 @@ impl enemy::env::Clips for Clips {
     fn root_place(&self, slot: usize, tick: u32) -> [f32; 3] {
         shadow::Clips::root(self, slot, tick)
     }
+    fn root_yaw(&self, slot: usize, tick: u32) -> f32 {
+        self.0.get(&slot).map_or(0., |c| c.heading(c.clock(tick)))
+    }
+    fn root_turn(&self, slot: usize, tick: u32) -> f32 {
+        let Some(c) = self.0.get(&slot) else {
+            return 0.;
+        };
+        let (at, next) = c.step(tick);
+        c.heading(next) - c.heading(at)
+    }
     fn advance(&self, slot: usize, tick: u32) -> u32 {
         dusk::Clips::advance(self, slot, tick)
     }
@@ -811,8 +832,7 @@ impl dusk::Clips for Clips {
         let Some(c) = self.0.get(&s) else {
             return [0.; 3];
         };
-        let at = c.clock(t);
-        let next = (if at == 0 { 2 } else { at + 1 }).min(c.duration);
+        let (at, next) = c.step(t);
         [0, 1, 2].map(|i| c.roots[next as usize][i] - c.roots[at as usize][i])
     }
     fn range(&self, s: usize, t: u32, r: u8) -> Option<bool> {
@@ -1498,6 +1518,7 @@ fn build_clip(
             ));
         }
         let mut roots = Vec::new();
+        let mut turns = Vec::new();
         for t in 0..=duration {
             let key = t as f32 + start * 60. / fps;
             // A raw-matrix motion (No. 4, B_EX210, B_EX380) carries its root
@@ -1518,6 +1539,17 @@ fn build_clip(
                 return Err("nonfinite root motion".into());
             }
             roots.push(root);
+            // [U] A raw-matrix motion's root is read without a heading.
+            let heading = motion_eval::root_at(&motion.motion, key)
+                .map_err(|e| e.to_string())?
+                .heading();
+            if !heading.is_finite() {
+                return Err("nonfinite root motion".into());
+            }
+            turns.push(heading);
+        }
+        if turns.iter().all(|t| *t == 0.) {
+            turns = Vec::new();
         }
         let windows = windows(&motion)?;
         let events = enemy::motion::MotionEvents {
@@ -1561,6 +1593,7 @@ fn build_clip(
             start,
             fps,
             roots,
+            turns,
             windows,
             events,
         })
@@ -1742,7 +1775,8 @@ impl BattleActor {
             .or_else(|| clips.0.values().min_by_key(|c| c.choice))
             .ok_or("the motion set has no motions")?;
         let frame = c.key(0);
-        let (pose, bones) = assets.sample_shapes(kind, &c.motion, frame, position, yaw, false)?;
+        let (pose, bones) =
+            assets.sample_shapes(kind, &c.motion, frame, position, yaw, RootPose::Moved)?;
         let script_fx = matches!(brain, Brain::Script(_))
             .then(|| super::enemy_prepare::fx(source).map(ScriptFx::new))
             .flatten();
@@ -1769,6 +1803,12 @@ impl BattleActor {
             reached: None,
         })
     }
+    /// The object turns with its motion's root, so its pose goes without that
+    /// turn: a script's object, but while a blend runs (FUN_1403c7b20).
+    pub fn turns_with_root(&self) -> bool {
+        matches!(self.brain, Brain::Script(_)) && self.brain.blend() <= 0.
+    }
+
     /// The skeleton of `motion` at `key` when this tick evaluated just that.
     pub fn take_skeleton(
         &mut self,
@@ -1873,7 +1913,7 @@ impl BattleActor {
             key,
             Vec3::from_array(self.brain.position()),
             self.brain.yaw(),
-            false,
+            RootPose::of(self.turns_with_root()),
         )?;
         self.skeleton = Some((self.motion.clone(), key, skeleton));
         Ok((c.choice, key))
