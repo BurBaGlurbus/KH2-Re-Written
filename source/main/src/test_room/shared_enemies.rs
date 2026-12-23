@@ -1399,9 +1399,9 @@ fn shown_of(
 
 /// A gate's bits in [`Shown::fight`], and [`Shown::immune`] of it; and back.
 fn gate_bits(g: &HitGate) -> u8 {
-    u8::from(g.ignores) * fight::IGNORES
-        | u8::from(g.invulnerable) * fight::INVULNERABLE
-        | u8::from(g.no_damage_effect) * fight::NO_EFFECT
+    (u8::from(g.ignores) * fight::IGNORES)
+        | (u8::from(g.invulnerable) * fight::INVULNERABLE)
+        | (u8::from(g.no_damage_effect) * fight::NO_EFFECT)
 }
 
 fn immune_of(g: &HitGate) -> u8 {

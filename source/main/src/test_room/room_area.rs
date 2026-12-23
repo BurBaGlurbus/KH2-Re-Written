@@ -1031,6 +1031,13 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.reaction.input_off = false;
     game.reaction.layers_off = false;
     game.reaction.group_lock = 0;
+    // So do what an enemy's script put on his menu and the signals reserved
+    // on the room's objects: their objects are gone, and Sora's own would go
+    // off in the next fight.
+    game.menu_object_skin = None;
+    if let Ok(mut team) = super::enemy_script::fighters_teamwork().lock() {
+        team.reserved.clear();
+    }
     // FUN_14039ca10 -> FUN_1403bf810: the control-off bits start clear.
     enemy::world::clear_control_off();
     area.current = next;
