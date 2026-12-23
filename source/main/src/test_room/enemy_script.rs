@@ -3914,6 +3914,12 @@ impl ScriptBrain {
     pub fn pushes_player(&self) -> bool {
         self.object.sys.pushes_against(PLAYER_OBJECT)
     }
+    pub fn reacts(&self) -> bool {
+        self.object.reacts()
+    }
+    pub fn push_fixed(&self) -> bool {
+        self.object.push_fixed()
+    }
     pub fn targetable(&self) -> bool {
         self.object.targetable()
     }

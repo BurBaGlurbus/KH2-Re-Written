@@ -176,11 +176,18 @@ impl Brain {
             _ => class_flag::ENEMY | class_flag::ZAKO,
         }
     }
-    /// FUN_1403ba4c0's "active" test for the reaction search: alive and
-    /// not dead-marked. The hand ports offer nothing.
+    /// FUN_1403ba4c0's "active" test for the reaction search
+    /// (`enemy::object::Object::reacts`). The hand ports offer nothing.
     pub fn reaction_active(&self) -> bool {
         match self {
-            Self::Script(a) => a.targetable(),
+            Self::Script(a) => a.reacts(),
+            _ => false,
+        }
+    }
+    /// Nothing pushes it (`enemy::object::Object::push_fixed`).
+    pub fn push_fixed(&self) -> bool {
+        match self {
+            Self::Script(a) => a.push_fixed(),
             _ => false,
         }
     }
@@ -1992,7 +1999,7 @@ fn part_from_sora(
             battle.brain.yaw(),
         ),
         weight: battle.assets.weight,
-        fixed: false,
+        fixed: battle.brain.push_fixed(),
     };
     let (moved, back) = player::body_push::resolve(&mut sora, &mut other, [0.; 3]);
     battle.brain.nudge([moved[0], 0., moved[2]]);
@@ -2555,7 +2562,7 @@ pub fn tick(
                                 battle.brain.yaw(),
                             ),
                             weight: battle.assets.weight,
-                            fixed: false,
+                            fixed: battle.brain.push_fixed(),
                         };
                         let mut theirs = player::body_push::Body {
                             shapes: super::actor_push::shapes(
@@ -2564,7 +2571,7 @@ pub fn tick(
                                 o.brain.yaw(),
                             ),
                             weight: o.assets.weight,
-                            fixed: false,
+                            fixed: o.brain.push_fixed(),
                         };
                         let (moved, back) =
                             player::body_push::resolve(&mut mine, &mut theirs, [0.; 3]);
@@ -2591,7 +2598,7 @@ pub fn tick(
                                 battle.brain.yaw(),
                             ),
                             weight: battle.assets.weight,
-                            fixed: false,
+                            fixed: battle.brain.push_fixed(),
                         };
                         let (moved, back) =
                             player::body_push::resolve(&mut mine, &mut theirs, [0.; 3]);

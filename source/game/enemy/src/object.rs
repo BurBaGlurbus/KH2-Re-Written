@@ -599,6 +599,25 @@ impl Object {
         self.finish_ground(world, env);
     }
 
+    /// FUN_1403ba4c0: it offers its reaction commands. Not while its script
+    /// has them off (`obj_set_flag(6)`, +0x120 bit 6) or range 0x22 of its
+    /// motion holds (+0x18c bit 27).
+    pub fn reacts(&self) -> bool {
+        self.targetable()
+            && self.sys.flags & 1 << 6 == 0
+            && self.sys.motion.flags.word & 0x800_0000 == 0
+    }
+
+    /// FUN_1403ba7d0 besides a zero weight: nothing pushes it. Its script
+    /// says so (`obj_set_flag(2)`, +0x120 bit 2), range 0x1f of its motion
+    /// does (+0x18c bit 25), its mode does (+0xc bit 2), or it is carried.
+    pub fn push_fixed(&self) -> bool {
+        self.sys.flags & 1 << 2 != 0
+            || self.sys.motion.flags.word & 0x200_0000 != 0
+            || self.sys.attached.is_some()
+            || self.sys.mode_flags() & 4 != 0
+    }
+
     /// FUN_1403b9090's ground transition, after the solve: the act manager's
     /// event (FUN_1403ca1d0: 1 leaving the ground, 2 landing), then the
     /// script's trigger 0xd or 0xe (FUN_1403e1840, no arguments), then the
