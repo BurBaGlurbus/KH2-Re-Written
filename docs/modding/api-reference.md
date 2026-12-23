@@ -1901,8 +1901,9 @@ Every hit on one side does `percent` of its damage, 0 to 1000: `side` 0 what **S
 takes, 1 what the **party members** take, 2 what the **enemies** take (from Sora, the
 party and the mods' own volumes alike). The game works the hit out as always (strength,
 defence, the attack's row, the difficulty, the debug menu's own rates) and the percent
-is applied last, rounded down: at 0 the hit still lands, with its reaction, spark and
-events, and takes no HP. **It holds until the mod changes it or stops** (100 lets it
+is applied last, to the nearest whole number (rounded down before 1.21), and a hit that did
+something still does 1: only at 0 does the hit land, with its reaction, spark and events,
+and take no HP. **It holds until the mod changes it or stops** (100 lets it
 go); several mods' percents multiply. The numbers a hit's events carry are after the
 percent. Not scaled: damage a mod sets itself (`enemy_set_hp`, `player_set_hp`), the
 duel's own hits (`duel_hits`), and the bare test arena's own Soldier, which does not
