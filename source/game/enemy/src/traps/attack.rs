@@ -172,6 +172,7 @@ fn strike(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
     };
     a.flags |= flag::STRUCK;
     let (param, serial, owner) = ([a.param_id, a.param_extra], a.serial, a.owner);
+    let given = Some(Box::new(a.clone()));
     ctx.world.events.push(Event::AttackStrike {
         attack: handle,
         slot,
@@ -180,6 +181,7 @@ fn strike(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
         param,
         serial,
         owner,
+        given,
         from: None,
     });
     Ok(())

@@ -523,7 +523,7 @@ impl Brain {
     /// The attacks a script applied to Sora directly this frame
     /// (`attack_strike`): slot, parameter id, extra and what its direction
     /// is measured from.
-    pub fn take_script_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
+    pub fn take_script_strikes(&mut self) -> Vec<super::enemy_script::DirectStrike> {
         match self {
             Self::Script(a) => a.take_strikes(),
             _ => Vec::new(),

@@ -206,6 +206,10 @@ pub enum Event {
         param: [i32; 2],
         serial: u64,
         owner: Option<ObjId>,
+        /// The whole attack as it struck, from `attack_strike`: a script may
+        /// free it in its next line (Beast's Castle's living door throws
+        /// Sora out so), and the strike is the engine's there and then.
+        given: Option<Box<crate::attack::Attack>>,
         /// Where the strike comes from when its maker names a point (a
         /// Stitch shot's view origin, FUN_1401b8250), for its direction.
         from: Option<[f32; 3]>,

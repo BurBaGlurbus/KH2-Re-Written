@@ -843,6 +843,15 @@ pub fn attack_strike_from(a: &enemy::attack::Attack) -> combat::StrikeFrom {
     }
 }
 
+/// An attack a script applied to Sora directly: its slot, its parameter ids
+/// and combo group, and where it strikes from. (Taken as it struck: the
+/// script may free it at once.)
+pub type DirectStrike = (usize, [i32; 3], combat::StrikeFrom);
+
+fn direct_strike(a: &enemy::attack::Attack) -> ([i32; 3], combat::StrikeFrom) {
+    ([a.param_id, a.param_extra, a.group], attack_strike_from(a))
+}
+
 /// The attack objects a world's scripts have placed.
 pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
     use enemy::attack::flag;
@@ -1081,9 +1090,9 @@ pub struct ScriptBrain {
     pub motion_events: std::collections::BTreeSet<(bool, u8)>,
     /// What the host has already reported, so each name is reported once.
     reported: std::collections::BTreeSet<&'static str>,
-    /// Attack slots the script applied to Sora directly (`attack_strike`),
+    /// The attacks the script applied to Sora directly (`attack_strike`),
     /// for the host's hit resolution to take.
-    pub strikes: Vec<usize>,
+    pub strikes: Vec<DirectStrike>,
     /// The lasers' attack objects of the last frame, freed on the next
     /// (FUN_1403d0eb0 frees each at once; the host's hit resolution reads
     /// it after this tick), and what they touched this frame.
@@ -2117,7 +2126,7 @@ impl ScriptBrain {
         object: &mut Object,
         (facts, p): (&HostFacts, Vec3),
         (strikes, attacks, log): (
-            &mut Vec<usize>,
+            &mut Vec<DirectStrike>,
             &mut Vec<usize>,
             &mut Vec<(&'static str, u32)>,
         ),
@@ -2187,8 +2196,9 @@ impl ScriptBrain {
                         );
                         world.attack_serial += 1;
                         a.serial = world.attack_serial;
+                        let strike = direct_strike(&a);
                         let slot = world.add_attack(a);
-                        strikes.push(slot);
+                        strikes.push((slot, strike.0, strike.1));
                         attacks.push(slot);
                         object.attack_reached(world, env, PLAYER_OBJECT, Some(slot), laser::ATTACK);
                     }
@@ -2239,17 +2249,9 @@ impl ScriptBrain {
         self.world.combo_group = counter as u32;
     }
 
-    /// The attacks the script applied to Sora directly, with their parameter
-    /// ids and combo group (an attack freed since is dropped).
-    pub fn take_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
+    /// The attacks the script applied to Sora directly.
+    pub fn take_strikes(&mut self) -> Vec<DirectStrike> {
         std::mem::take(&mut self.strikes)
-            .into_iter()
-            .filter_map(|slot| {
-                let a = self.world.attacks.get(slot)?.as_ref()?;
-                let key = [a.param_id, a.param_extra, a.group];
-                Some((slot, key, attack_strike_from(a)))
-            })
-            .collect()
     }
 
     /// Sora's guard turned an attack of the script back: it is marked
@@ -3153,8 +3155,12 @@ impl ScriptBrain {
                 Event::AttackStrike {
                     slot,
                     target: Some(PLAYER_OBJECT),
+                    given: Some(a),
                     ..
-                } => self.strikes.push(slot),
+                } => {
+                    let (key, from) = direct_strike(&a);
+                    self.strikes.push((slot, key, from));
+                }
                 Event::AttackStrike {
                     slot,
                     target: Some(ENEMY),

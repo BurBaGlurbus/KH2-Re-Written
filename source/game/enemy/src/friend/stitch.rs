@@ -826,6 +826,7 @@ pub fn shot(world: &mut World, me: &mut Object, f: &mut Friend, env: &dyn Env, n
             param,
             serial,
             owner,
+            given: None,
             from: Some(from),
         });
         world.attacks[slot] = None;
@@ -1153,6 +1154,7 @@ fn strikes(world: &mut World, me: &Object, f: &mut Friend) {
             param,
             serial,
             owner,
+            given: None,
             from: None,
         });
     }

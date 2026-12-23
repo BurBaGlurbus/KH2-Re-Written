@@ -30,7 +30,7 @@ each running mission). By the same routine a hit on an object with no battle she
 | Check | Result |
 | --- | --- |
 | The hit routine and the report to the missions in the exe | PASS, read whole |
-| All 172 mission scripts the story's steps name, for the OBJ_DAMAGE trigger | 10 have one; only TT04_MS301 and TT14_MS109 turn on pattern 13 |
+| The missions the story's steps name (172; 167 have a script), for the OBJ_DAMAGE trigger | 10 have one; only TT04_MS301 and TT14_MS109 turn on pattern 13 |
 | Step 58 by play | PASS: won at tick 1175 by the count (signal 123), 19 of 20 HP; before, not finished at 18000 |
 | Step 18 by play | PASS: won at tick 1101 by the count, 18 of 20 HP; before, 7202 |
 | `rustfmt --check` on the file, `cargo clippy -p enemy` | PASS: no warning in the file |
