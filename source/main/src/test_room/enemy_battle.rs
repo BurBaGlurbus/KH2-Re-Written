@@ -106,6 +106,13 @@ impl Brain {
             Self::Soldier(a) => a.alive(),
         }
     }
+    /// It has died; a scripted object that left the room has not.
+    pub fn died(&self) -> bool {
+        match self {
+            Self::Script(a) => a.died(),
+            _ => !self.alive(),
+        }
+    }
     pub fn targetable(&self) -> bool {
         match self {
             Self::Script(a) => a.targetable(),

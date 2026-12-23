@@ -1573,7 +1573,7 @@ pub fn tick(
     for a in &gallery.actors {
         if a.spawn_serial == 0
             || state.kept.contains(&a.spawn_serial)
-            || !a.battle.as_ref().is_some_and(|b| !b.brain.alive())
+            || !a.battle.as_ref().is_some_and(|b| b.brain.died())
         {
             continue;
         }
@@ -1584,7 +1584,32 @@ pub fn tick(
     // Then the gone leave the list (the list holds at most
     // `enemy_gallery::MAX_ACTORS`; the final ride's later waves need the
     // places of the earlier ones, #171).
+    let going: Vec<(u64, u16, bool)> = (gallery.actors.iter())
+        .filter(|a| a.spawn_serial != 0)
+        .filter_map(|a| {
+            let b = a.battle.as_ref().filter(|b| b.brain.gone())?;
+            Some((a.id, a.spawn_serial, b.brain.died()))
+        })
+        .collect();
     let reaped = gallery.reap_gone();
+    // FUN_1403ffd90, as each goes: one that left alive is off the made list,
+    // and so is a dead one whose required count is 100 or more, which its
+    // group makes again (the pots of the Hydra's fight); the point then
+    // waits its own delay (header +0x20).
+    for &(_, serial, died) in going.iter().filter(|(id, ..)| reaped.contains(id)) {
+        let objects = &mut area.current.state.objects;
+        if !died || !stays_down(objects, serial) {
+            state.listed.remove(serial);
+        }
+        if let Some(o) =
+            (objects.iter_mut()).find(|o| o.point.entities.iter().any(|e| e.serial == serial))
+        {
+            o.timer = f32::from(u16::from_le_bytes([
+                o.point.header[0x20],
+                o.point.header[0x21],
+            ]));
+        }
+    }
     if !reaped.is_empty() {
         game.event(serde_json::json!({"event":"area_actors_reaped","tick":tick,"actors":reaped}));
     }

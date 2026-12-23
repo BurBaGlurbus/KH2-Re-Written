@@ -3858,6 +3858,10 @@ impl ScriptBrain {
     pub fn alive(&self) -> bool {
         !self.object.sys.gone && !self.object.acts.locked()
     }
+    /// It has died (+0x9b8 bit 2), rather than left.
+    pub fn died(&self) -> bool {
+        self.object.sys.state_flags & enemy::sysobj::state_flag::DEAD_MARKED != 0
+    }
     /// Whether its body and Sora's push each other apart: not while it is
     /// carried by him (`obj_attach`, Marluxia's opening), see
     /// [`enemy::sysobj::Sysobj::pushes_against`].
