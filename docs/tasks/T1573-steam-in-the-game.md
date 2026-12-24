@@ -22,11 +22,11 @@ KH2 has no network play.
 | Part | Change |
 | --- | --- |
 | `steam`, a feature of `main` | Off by default, so a build from `build.bat`, CI, a release and the Android app have no Steam in them. With it, `source/main/src/steam.rs` starts Steam as Valve's test app (App ID 480), which every account may run, and runs its callbacks every frame. Steam closed, or nobody signed in: one line on stderr, and the game goes on |
-| When it starts | Before the graphics device is made (`host.rs` `app`). Steam's window over the game, which a later step opens for an invite, hooks into the device as it is made |
-| Unattended runs | They leave Steam alone, or friends would see the player in a game for every capture. `KH2RW_STEAM=1` starts it there too, and `KH2RW_STEAM=0` keeps it off anywhere |
+| When it starts | First of all (`host.rs` `run_with`): before the mods, which may ask for it as they start, and before the graphics device is made. Steam's window over the game, which a later step opens for an invite, hooks into the device as it is made |
+| Unattended runs | They leave Steam alone, or friends would see the player in a game for every capture. `KH2RW_STEAM=1` starts it there too, and `KH2RW_STEAM=0` keeps it off anywhere: the launcher's own captures (`KH2RW_LAUNCHER_SHOT_AT` and the like) and `--load-only` count as the player's runs |
 | Host API 1.22 | A new permission, `online`: "see whether your Steam is on and your name there". `steam_state` says on, off or not built, and `steam_name` gives the name (`code_mods` `online.rs`, `api/v1_22.rs`). `kh2mod::online::steam()` in the SDK, and both in the C header |
 | `build.bat -Steam` | Builds with the feature and puts Steam's library, `steam_api64.dll`, beside the launcher, which does not start without it. A build without `-Steam` takes the library away again, and `Prepare-Release.ps1` refuses a launcher with it beside it |
-| Names | The player's Steam name goes to the mods that ask for it and nowhere else: not to the log, and not to a crash report, which says only "on" or "off" |
+| Names | The player's Steam name goes to the mods that ask for it and nowhere else: not to the log, and not to a crash report, which says only "on" or "off". Steam's own library writes one line with the account's number to stderr as it starts ("Caching Steam ID"). It does not reach the launcher's error screen, but a log made with `2>` has it: take it out before such a log is passed on |
 
 New crates, all through `steamworks`: `steamworks` 0.13.1 and `steamworks-sys` 0.13.0 (MIT or
 Apache-2.0) and `paste` 1.0.15. `steamworks-sys` carries Valve's own library, whose terms are Valve's:
@@ -40,7 +40,8 @@ before that.
 | `cargo test -p code_mods`: a mod sees the three states and the name, the SDK and the C header match the host | PASS |
 | `api-tour`, which names every function of the API, checked for wasm with `-D warnings` | PASS |
 | `cargo clippy` on `main` (with `steam`) and `code_mods` with their tests, on Linux | No finding in this task's files. With `-D warnings` it FAILS on main already: eleven findings in `data`, `creator`, `crash_report` and `main` |
-| The unit test of when Steam is started (`main`, `steam.rs`) | NOT RUN |
+| The unit test of when Steam is started (`main`, `steam.rs`) | PASS |
+| A second reading of the whole change, each finding checked in the code | PASS: what was real is fixed or written down here |
 | `cargo fmt --all --check` | FAIL: `cutscene.rs` and `mods.rs`, on main already. The files of this task are formatted |
 | The game with Steam open: the name in the mod's menu | NOT RUN |
 | The game with Steam closed | NOT RUN |
@@ -49,7 +50,9 @@ before that.
 ## Uncertainty
 
 - Friends see the player in "Spacewar", the test app's name, for as long as the game runs.
-- Steam that is opened after the game is not seen until the game starts again.
+- Steam that is opened or closed after the game started is not noticed until it starts again. The
+  step that sends messages has to notice.
+- That Steam's own line stays out of `crash log.txt` on Windows is from reading its library.
 - Steam's own window over the game was not tried. It belongs to the step that sends an invite.
 
 ## Verdict

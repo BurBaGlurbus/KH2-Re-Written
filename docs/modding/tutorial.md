@@ -171,9 +171,9 @@ Things to know:
 
 - **Draw every tick.** Each tick's HUD list replaces the last.
 - **Permissions.** Each SDK module says which `mod.json` permission it needs. There are
-  19: `input`, `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`,
+  21: `input`, `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`,
   `needs`, `cache`, `attack`, `models`, `settings`, `save`, `spawn`, `party`, `net`,
-  `session` and `players` (what each allows:
+  `session`, `players`, `room` and `online` (what each allows:
   [code-mods-design.md](code-mods-design.md#permission-groups)). Logging, the tick
   count, the screen, events and item names need none.
   Use a function without listing its group and the game will not run the mod, and say

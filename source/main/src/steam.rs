@@ -13,36 +13,45 @@ const APP_ID: u32 = 480;
 
 /// Steam, for as long as the app lasts: dropping it signs the game off.
 #[derive(Resource)]
-struct Steam(Client);
+pub struct Steam(Client);
 
-/// Starts Steam when it is open. Before the graphics device is made: Steam's
+/// Starts Steam when it is open, before the graphics device is made: Steam's
 /// own window over the game (the overlay) hooks into it as it is made.
 ///
-/// Unattended runs (captures, tours) leave it alone, or the player's friends
-/// see him playing; `KH2RW_STEAM=1` starts it there too, `KH2RW_STEAM=0`
-/// never does.
-pub fn start(app: &mut App, unattended: bool) {
+/// Unattended runs leave it alone, or the player's friends see him playing;
+/// `KH2RW_STEAM=1` starts it there too, `KH2RW_STEAM=0` never does (for the
+/// runs that count as the player's own: the launcher's captures,
+/// `--load-only`).
+pub fn start(unattended: bool) -> Option<Steam> {
     let steam = if wanted(unattended, visual::env::var("KH2RW_STEAM")) {
         Client::init_app(APP_ID).map_err(|e| e.to_string())
     } else {
         Err("not asked for in this run".to_owned())
     };
-    // (Neither line has the player's name: logs are passed around.)
+    // (Neither line has the player's name: logs are passed around. Steam's
+    // own library writes the account's number to stderr as it starts.)
     let client = match steam {
         Ok(client) => client,
         Err(why) => {
             eprintln!("Steam: off ({why})");
             crash_report::set_detail("Steam", "off");
             online::set_steam(online::Steam::Off);
-            return;
+            return None;
         }
     };
     eprintln!("Steam: on (App ID {APP_ID})");
     crash_report::set_detail("Steam", "on");
     let name = client.friends().name();
     online::set_steam(online::Steam::On { name });
-    app.insert_resource(Steam(client))
-        .add_systems(First, |steam: Res<Steam>| steam.0.run_callbacks());
+    Some(Steam(client))
+}
+
+/// Keeps it in the app, with its callbacks run every frame.
+pub fn keep(app: &mut App, steam: Option<Steam>) {
+    if let Some(steam) = steam {
+        app.insert_resource(steam)
+            .add_systems(First, |steam: Res<Steam>| steam.0.run_callbacks());
+    }
 }
 
 fn wanted(unattended: bool, switch: Option<&str>) -> bool {

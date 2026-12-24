@@ -855,6 +855,8 @@ pub fn failure_lines(output: &VecDeque<String>) -> Vec<String> {
     let own: Vec<String> = output
         .iter()
         .filter(|l| !l.contains(" INFO ") && !l.contains(" WARN ") && !l.trim().is_empty())
+        // (Steam's own library writes the player's account number.)
+        .filter(|l| !l.starts_with("SteamInternal_"))
         .cloned()
         .collect();
     let tail = own.len().saturating_sub(6);

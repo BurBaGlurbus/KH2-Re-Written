@@ -337,9 +337,9 @@ Things to know:
 
 - **Draw every tick.** Each tick's HUD list replaces the last.
 - **Permissions.** Each SDK module says which `mod.json` permission it needs. There are
-  19: `input`, `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`,
+  21: `input`, `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`,
   `needs`, `cache`, `attack`, `models`, `settings`, `save`, `spawn`, `party`, `net`,
-  `session` and `players` (what each allows:
+  `session`, `players`, `room` and `online` (what each allows:
   [code-mods-design.md](code-mods-design.md#permission-groups)). Logging, the tick
   count, the screen, events and item names need none.
   Use a function without listing its group and the game will not run the mod, and say
@@ -2911,12 +2911,13 @@ Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)
 
 The player's Steam. A build of the game has it only when it was made with it
 (`build.bat -Steam`); the released ones have not. The game starts it once, before its
-window: a Steam opened later is seen at the next start of the game.
+window, and does not look again: a Steam opened or closed later, or a new name there, is
+seen at the next start of the game.
 
 | Function | Does |
 | --- | --- |
-| `steam_state() -> i32` | 1 while Steam is on; 0 when the game started without it (closed, or nobody signed in); `-4` when this build has none |
-| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless Steam is on |
+| `steam_state() -> i32` | 1 when the game started with Steam on; 0 when it started without (closed, or nobody signed in); `-4` when this build has none |
+| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless `steam_state` is 1 |
 
 SDK: `online::steam() -> online::Steam` (`NotBuilt`, `Off`, `On(name)`).
 
@@ -12970,7 +12971,8 @@ pub mod net {
 /// The player's Steam: whether it is on, and the name there. Needs the
 /// `online` permission. Host API 1.22.
 pub mod online {
-    /// The player's Steam, as the game has it.
+    /// The player's Steam, as it was when the game started: one opened or
+    /// closed later is seen at the next start.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Steam {
         /// This build of the game was made without it.
@@ -12978,7 +12980,7 @@ pub mod online {
         /// The game started without it: Steam was closed, or nobody is
         /// signed in.
         Off,
-        /// It is on; the player's name there.
+        /// It was on; the player's name there.
         On(String),
     }
 
@@ -13710,8 +13712,8 @@ pub mod prelude {
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, clock, control,
         cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
-        net, party, player, players, prompt, room, save, save_data, session, settings, sound,
-        spawn, talk, text, title, video, world,
+        net, online, party, player, players, prompt, room, save, save_data, session, settings,
+        sound, spawn, talk, text, title, video, world,
     };
 }
 ```

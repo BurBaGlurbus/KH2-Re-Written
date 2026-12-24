@@ -2542,12 +2542,13 @@ Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)
 
 The player's Steam. A build of the game has it only when it was made with it
 (`build.bat -Steam`); the released ones have not. The game starts it once, before its
-window: a Steam opened later is seen at the next start of the game.
+window, and does not look again: a Steam opened or closed later, or a new name there, is
+seen at the next start of the game.
 
 | Function | Does |
 | --- | --- |
-| `steam_state() -> i32` | 1 while Steam is on; 0 when the game started without it (closed, or nobody signed in); `-4` when this build has none |
-| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless Steam is on |
+| `steam_state() -> i32` | 1 when the game started with Steam on; 0 when it started without (closed, or nobody signed in); `-4` when this build has none |
+| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless `steam_state` is 1 |
 
 SDK: `online::steam() -> online::Steam` (`NotBuilt`, `Off`, `On(name)`).
 

@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-/// The player's Steam.
+/// The player's Steam, as it was when the game started.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Steam {
     /// This build of the game was made without it.
@@ -13,13 +13,13 @@ pub enum Steam {
     NotBuilt,
     /// The game started without it: Steam was closed, or nobody is signed in.
     Off,
-    /// It is on, and the player's name there.
+    /// It was on, and the player's name there.
     On { name: String },
 }
 
 static STEAM: Mutex<Steam> = Mutex::new(Steam::NotBuilt);
 
-/// The game: how its Steam is now.
+/// The game, once it has tried to start Steam.
 pub fn set_steam(steam: Steam) {
     if let Ok(mut g) = STEAM.lock() {
         *g = steam;

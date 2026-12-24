@@ -313,6 +313,10 @@ pub fn run(first: Request, boot: Boot) -> AppExit {
 /// (`run_command_line`).
 #[cfg_attr(not(feature = "perf-diag"), allow(unused_variables))]
 fn run_with(first: Request, boot: Boot, perf_dir: Option<PathBuf>) -> AppExit {
+    // Before the mods, which may ask for it as they start, and before any
+    // thread of the load (starting it changes the process's environment).
+    #[cfg(feature = "steam")]
+    let steam = crate::steam::start(boot.unattended);
     // The player's enabled mods, before the first part reads a file.
     crate::mods::apply_at_start(boot.unattended, matches!(first, Request::Launcher(_)));
     let saved = crate::early_renderer::saved_settings(
@@ -323,6 +327,8 @@ fn run_with(first: Request, boot: Boot, perf_dir: Option<PathBuf>) -> AppExit {
     let program = first.program().to_owned();
     let job = start_job(boot.prepare, first);
     let mut app = app(&boot, saved);
+    #[cfg(feature = "steam")]
+    crate::steam::keep(&mut app, steam);
     #[cfg(feature = "perf-diag")]
     app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
     app.insert_resource(Host {
@@ -358,8 +364,12 @@ pub fn run_prepared(
     boot: Boot,
     extra: impl FnOnce(&mut App),
 ) -> AppExit {
+    #[cfg(feature = "steam")]
+    let steam = crate::steam::start(boot.unattended);
     let saved = crate::early_renderer::saved_settings(program, None, boot.unattended);
     let mut app = app(&boot, saved);
+    #[cfg(feature = "steam")]
+    crate::steam::keep(&mut app, steam);
     extra(&mut app);
     app.insert_resource(Host {
         stage: Stage::Loading {
@@ -479,10 +489,8 @@ fn boot_window(
 fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
     let api = saved.as_ref().map_or(0, |s| s.graphics_api);
     ACTIVE.store(true, Ordering::Relaxed);
-    let mut app = App::new();
-    #[cfg(feature = "steam")]
-    crate::steam::start(&mut app, boot.unattended);
     let early_renderer = crate::early_renderer::EarlyRenderer::start(api);
+    let mut app = App::new();
     // [Rewrite] Code mods tick off the field too (host API 1.3); the field
     // part ticks them itself while it runs.
     {

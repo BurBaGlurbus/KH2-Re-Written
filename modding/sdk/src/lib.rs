@@ -6049,7 +6049,8 @@ pub mod net {
 /// The player's Steam: whether it is on, and the name there. Needs the
 /// `online` permission. Host API 1.22.
 pub mod online {
-    /// The player's Steam, as the game has it.
+    /// The player's Steam, as it was when the game started: one opened or
+    /// closed later is seen at the next start.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Steam {
         /// This build of the game was made without it.
@@ -6057,7 +6058,7 @@ pub mod online {
         /// The game started without it: Steam was closed, or nobody is
         /// signed in.
         Off,
-        /// It is on; the player's name there.
+        /// It was on; the player's name there.
         On(String),
     }
 
@@ -6789,7 +6790,7 @@ pub mod prelude {
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, clock, control,
         cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
-        net, party, player, players, prompt, room, save, save_data, session, settings, sound,
-        spawn, talk, text, title, video, world,
+        net, online, party, player, players, prompt, room, save, save_data, session, settings,
+        sound, spawn, talk, text, title, video, world,
     };
 }
