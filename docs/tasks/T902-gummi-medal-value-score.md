@@ -1,10 +1,14 @@
 # T902 — Gummi flight: the medal value and the score, into the result (#142)
 
-- **ID:** T902
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (Gummi thread, 2026-11-26)
-- **Prerequisites:** T901
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T902 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (Gummi thread, 2026-11-26) |
+| **Prerequisites** | T901 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900` |
 
 Private evidence, in `%LOCALAPPDATA%\KH2FinalRewrite\research\gummi-20261126\out\`:
 - `hud\` holds the medal state, its getters, the medal HUD and the score HUD:

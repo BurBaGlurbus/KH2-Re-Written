@@ -1,5 +1,7 @@
 # T289 — Range-held motions come down and land, and `obj_turn_dir` arrives
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Gate: development of enemy AI in the test room; no
 final gate is inferred. Prerequisites: T264 (the ground events), T287, T288. Build identity: local `main` after
 `bd71527`, package 0.1.2, release launcher with the `skate3` feature. Source: the selected Steam KH2FM build, validated

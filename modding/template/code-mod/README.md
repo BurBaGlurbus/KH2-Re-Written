@@ -1,5 +1,22 @@
-# My Code Mod
+<h1 align="center">My Code Mod</h1>
 
+<p align="center">
+  <b>A code mod made from the template.</b>
+</p>
+
+<p align="center">
+  <a href="../../../README.md">README</a> ·
+  <a href="../../../docs/mods.md">Mods</a> ·
+  <a href="../../../docs/modding/README.md">Modding</a> ·
+  <a href="../../../docs/modding/tutorial.md">Tutorial</a> ·
+  <a href="../../../docs/modding/cookbook.md">Cookbook</a> ·
+  <a href="../../../docs/modding/api-reference.md">API reference</a> ·
+  <a href="../../../docs/modding/testing.md">Testing</a> ·
+  <a href="../../../docs/modding/publishing.md">Publishing</a> ·
+  <a href="../../../docs/modding/MOD-TERMS.md">Terms</a>
+</p>
+
+> [!IMPORTANT]
 > **Terms.** Code mods for Kingdom Hearts II Re:Written are open source and free:
 > publish this mod's source under an open-source license, never sell it or put it
 > behind a paywall, and never put another game's files in it. Post it anywhere.

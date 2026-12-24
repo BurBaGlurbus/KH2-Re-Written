@@ -1,5 +1,7 @@
 # T490 — Minigames: the shared base, the Ruins escape, the final ride, 100 Acre Wood, KH2's own board
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07..08 (continued 2026-11-08), requested by burba in the project thread (issues #170, #171, #172, #173). Gate: development in the test room; no final gate is inferred.
 Prerequisites: T211 (reaction command), T317-T322 (missions and boss fights), T330 (place bodies). Build identity: local `main` from `756ce20` to this record, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on read-only project copies (no MCP).
 

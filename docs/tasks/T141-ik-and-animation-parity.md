@@ -1,5 +1,7 @@
 # T141 — IK and animation parity: aim chains, pole vectors, joint-space blends
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project thread. Gates P15/P18/P21 (test-room scope). Prerequisites: T057, T058, T063. Build identity: starts from `main` at `1e60690` (package 0.1.2), pinned Rust 1.99.0 Windows MSVC. Source: the selected Steam install (build 15194255, manifest `source-manifest-02`), session-validated, read-only.
 
 User report: Sora's IK looks wrong while blocking, the Master Form idle looks very wrong, and some animations end abruptly.

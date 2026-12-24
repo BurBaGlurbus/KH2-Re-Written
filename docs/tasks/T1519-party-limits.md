@@ -1,11 +1,14 @@
 # T1519: Party mode: the five known limits of T1518 closed
 
-- ID: T1519
-- Gate: code mods, party mode (after T1518)
-- Owner: Claude, on the owner's request of 2026-12-21 ("fix whats limited")
-- Prerequisites: T1518; the mod side is KH2 Multiplayer 0.15 (its MP-014)
-- Build/source identity: KH2RW from local main at 7279ac89 plus this change; no exe reading in this
-  task. The original has one player, so all of this is rewrite design.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1519 |
+| **Gate** | code mods, party mode (after T1518) |
+| **Owner** | Claude, on the owner's request of 2026-12-21 ("fix whats limited") |
+| **Prerequisites** | T1518; the mod side is KH2 Multiplayer 0.15 (its MP-014) |
+| **Build/source identity** | KH2RW from local main at 7279ac89 plus this change; no exe reading in this task. The original has one player, so all of this is rewrite design. |
 
 ## Change
 

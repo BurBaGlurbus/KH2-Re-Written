@@ -1,10 +1,14 @@
 # T807 — The mission's failure overlay (#187, #163)
 
-- **ID:** T807
-- **Gate:** G-MISSION, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 2)
-- **Prerequisites:** T318 (missions), T644 (the current event's makers)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T807 |
+| **Gate** | G-MISSION, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 2) |
+| **Prerequisites** | T318 (missions), T644 (the current event's makers) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): FUN_1403a3800 in `%LOCALAPPDATA%\KH2FinalRewrite\research\coliseum175-20261107\d\c4\`, FUN_1403a31a0 in `research\coliseum-rounds-20261110\d\r2\`.
 

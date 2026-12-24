@@ -1,5 +1,7 @@
 # T1094 — Atlantica's song select (`lm_al.2ld`, signal 0x64) (#192)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: presentation in the test room only; no final gameplay acceptance is inferred. Prerequisites: T453 (the world
 screens' row template and their signal routing), T462 (Atlantica's musicals). Build identity: local `main` at

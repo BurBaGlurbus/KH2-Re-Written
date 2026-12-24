@@ -1,10 +1,14 @@
 # T1230: the gallery's spawn queue holds a whole area's placement, so the Ambush (MU01_MS102) clears; MU07_MS106 and CA09_MS104 only needed a full-length run
 
-- ID: T1230
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1217
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 946321e0
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1230 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1217 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 946321e0 |
 
 ## Problem
 

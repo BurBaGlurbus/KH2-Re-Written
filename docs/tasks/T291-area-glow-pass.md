@@ -1,5 +1,7 @@
 # T291 — The area glow post-effect (dk::Glow)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues and getting them
 out of the way"). Issue #21. Gate: development of the map renderer; no final gate is inferred. Prerequisites: T097 (areas),
 T229 (the scene blends in gamma space). Build identity: local `main` after `e31a43c`, package 0.1.2. Source: the selected

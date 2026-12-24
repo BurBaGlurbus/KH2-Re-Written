@@ -1,5 +1,7 @@
 # T041 — Inspect direct drawing and capture stability
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-08. Gates P02/P12/P13 research prerequisites. Previous T040 PROGRESS, starting clean `37b4d37` with verified external backup. Fidelity contract/milestones/unknowns/latest T040 and affected code inspected; Ponytail/ECC retained. KH2FM only, Steam files, user reports never modded. Source remains read-only/quarantined; no writer, update, gameplay admission or publication.
 
 Build/source identity: candidate Steam build 15194255. Thirteen-file preflight agrees with every T040 final file field and aggregate identity; every native inspection session freshly scans the selected complete candidate. Rust/toolchain/dependencies remain locked, with no new dependency. Exact identities/source names/pixels/paths stay external.

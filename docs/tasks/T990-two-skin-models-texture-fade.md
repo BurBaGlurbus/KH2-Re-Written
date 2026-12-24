@@ -1,10 +1,14 @@
 # T990 — Two-skin models load and their texture fade plays (0x21); the last stand-ins; a faded-out field track restarts (#177, #182)
 
-- **ID:** T990
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T989
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-open` off local main b1ba17a1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T990 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T989 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-open` off local main b1ba17a1 |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\cutsound-t980\out\`:
 - `find-aa4.txt`, `find-7e8.txt`, `d50` (FUN_1403cc730, FUN_140430550, FUN_1404305d0);

@@ -1,10 +1,14 @@
 # T1205: New Game's difficulty and vibration reach the field
 
-- ID: T1205
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1040's New Game image (`story::new_game`)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 52428d96
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1205 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1040's New Game image (`story::new_game`) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 52428d96 |
 
 ## Problem
 

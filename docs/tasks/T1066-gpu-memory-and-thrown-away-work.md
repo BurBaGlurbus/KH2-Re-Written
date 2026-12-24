@@ -1,5 +1,7 @@
 # T1066 — Less GPU memory and commit, no thrown-away skinning, pictures off the heap once uploaded
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba in the project thread ("look over the entire repo and see if there's anything else we can do to improve performance, less ram"), brief from the project's coordinator. Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T312, T313, T316, T431, T650, T713. Build: worktree branch `perf/more-savings`, measured on local `main` `0dea111b` and rebased onto `f5d23d4f` (T1070) before the merge (commit ids below are after that rebase), Rust 1.99.0 Windows MSVC, Bevy 0.19.1, wgpu 29.0.4 (Vulkan). Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#gpu-memory-and-thrown-away-work-t1066). Private evidence (frame records, run logs, captures, Chrome trace, allocator reports, scripts) stays outside the checkout in `%USERPROFILE%\kh2-perf-20261127-out` (`base`, `fb`, `fa`, `fc`, `x*`, `y*`, `ab-*`, `trace-tt`).

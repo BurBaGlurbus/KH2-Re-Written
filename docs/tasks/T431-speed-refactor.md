@@ -1,5 +1,7 @@
 # T431 — Lighter loads and fewer allocations, with the same game
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba through the project coordinator: "look over the code base and refactor anything that isn't optimal focusing on speed and less resource usage while not degrading quality". Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T236, T312, T313, T316, T420, T430. Build: branch `perf/speed-refactor` from local `main` `89a6d68` (measured there), rebased onto `b4b6640` to land, package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#lighter-loads-t431). Private evidence stays outside the checkout (`%USERPROFILE%\kh2-speed-out`: builds, stack and allocation profiles, `runs\*` captures, logs and samples).

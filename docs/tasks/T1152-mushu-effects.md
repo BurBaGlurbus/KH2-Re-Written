@@ -1,5 +1,7 @@
 # T1152 — Party limits: weapon slot 1's frame trigger 1 starts its elements; Mushu's effects in Mulan's limit (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the party limits in the test room only; no gate moves. Prerequisites: T1135 (Mulan's second weapon object, Mushu),
 T1151 (weapon slot 1's frame triggers kept per clip). Build identity: local `main` at `9615b358` plus this change, Rust

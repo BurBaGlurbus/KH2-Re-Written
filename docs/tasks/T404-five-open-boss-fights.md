@@ -1,5 +1,7 @@
 # T404 — Where the five open boss fights stop
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("continue", after T383 left five fights that do not end). Gate: diagnosis for development of boss fights; no final gate is inferred. Prerequisites: T383. Build identity: local `main` at `0893958` (T401-T403), release. Source: the selected Steam KH2FM build; the install was only read. No code change.
 
 Private evidence (outside the checkout): tours `s-axel`, `s-xemnas`, `s-lexaeus`, `s-marluxia`, `s-xaldin99` (T383's build) and `mar-e145`, `mar-e150` (this build) under `%USERPROFILE%\kh2-1.0-out\runs\`; script listings in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.

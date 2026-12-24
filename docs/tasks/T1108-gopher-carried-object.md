@@ -1,5 +1,7 @@
 # T1108 — The Hunny Slider gopher's carried object (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: minigames (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T490 (Pooh's minigames),
 T1090 (the gopher's knocked motion). Build identity: local `main` at `1307af81` plus this change, Rust 1.99.0

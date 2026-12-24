@@ -1,5 +1,7 @@
 # T1162 — The area's world scripts run, and their save edits (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the story chain's area scripts only; no gate moves. Prerequisites: T1040/T1041 (the story chain), T1159 (the
 talk window's choices raise their signals). Build identity: local `main` at `12296354` plus this change, Rust 1.99.0

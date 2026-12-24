@@ -1,5 +1,7 @@
 # T132 — Keyblades, armor and accessories: stat totals, models, form weapons
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project thread. Gates P12/P18/P22 in the development room; no gameplay gate passes. Prerequisites: T120, T121. Build identity: `main` at `1e60690` plus this work, package 0.1.2, build 15194255 candidate (quarantined, session-validated at each launch).
 
 ## Steps and evidence (private root `%LOCALAPPDATA%/KH2FinalRewrite/research/gear-20261016/`)

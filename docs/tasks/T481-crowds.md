@@ -1,5 +1,7 @@
 # T481 — Crowds: the M_EX660 and M_EX760 sprite crowds (#186, part)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator (issue #186). Gate: field
 objects and battle presentation (P19/P24 work); no gameplay gate moves. Build: local `main` plus this
 change, built in a private export of HEAD. Source: the selected Steam KH2FM build 15194255, validated at

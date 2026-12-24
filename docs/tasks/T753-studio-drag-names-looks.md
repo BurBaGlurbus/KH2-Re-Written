@@ -1,5 +1,7 @@
 # T753 — Mythril Studio: drag and drop, friendly model names, Keyblade held under imported arms, imported looks, display scale
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. Ask: everything left open by T751 — drag and drop from the asset Explorer and from
 Windows, friendlier model names, the Keyblade following imported arm animation, importing character and enemy
 looks, and checks at 125%/150% display scale with the saved window place. Gate: none advanced; rewrite design.

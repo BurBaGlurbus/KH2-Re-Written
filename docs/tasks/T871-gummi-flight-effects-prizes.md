@@ -1,10 +1,14 @@
 # T871 — Gummi flight: the effect player and the drawn prizes (#142)
 
-- **ID:** T871
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 33)
-- **Prerequisites:** T866, T868
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T871 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 33) |
+| **Prerequisites** | T866, T868 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r33h` (FUN_1404db590, the program 239 point draw: look = alpha, frame, turn, size);

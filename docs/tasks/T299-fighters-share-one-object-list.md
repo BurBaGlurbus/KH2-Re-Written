@@ -1,5 +1,7 @@
 # T299 — Fighters share one object list: shouts, teamwork blocks and searches reach each other; `target_attack`
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Gate: development of enemy AI in the test room; no
 final gate is inferred. Prerequisites: T283, T290. Build identity: local `main` after `01716cb`, package 0.1.2, release
 launcher with the `skate3` feature. Source: the selected Steam KH2FM build, validated each run; the install was only

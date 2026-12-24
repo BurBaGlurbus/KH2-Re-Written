@@ -1,5 +1,7 @@
 # T749 — KH2 Mod Studio: new things from scratch, and the written kinds watched in play
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba's ask (16:09Z, project thread) was "Make every part of KH2 creatable from scratch, not
 just editable"; after T748 the coordinator's next round asked to close the gaps T748 listed, in dependency order,
 stopping honestly where blocked: new items and Keyblades, a made ability on a Keyblade, spells with their own

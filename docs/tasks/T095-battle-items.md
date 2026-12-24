@@ -1,5 +1,7 @@
 # T095 — Battle items: the Items submenu, the use motion and the heal
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gates P18/P21 (test-room scope). Starts from T094. User request: rewrite the ability and combo system 1:1; this is stage 5, items.
 
 ## Prerequisites / source

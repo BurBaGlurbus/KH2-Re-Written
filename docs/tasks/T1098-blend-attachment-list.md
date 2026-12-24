@@ -1,5 +1,7 @@
 # T1098 — A motion switch's blend: the attachment list pass (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: animation (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T377 (the IK chain blend,
 which left this pass out), T1020 (the blend's scales). Build identity: local `main` at `971bc6b3` plus this change,

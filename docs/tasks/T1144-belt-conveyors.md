@@ -1,5 +1,7 @@
 # T1144 — Christmas Town: the belt conveyors move Sora, and the map's scrolls follow the belt's speed (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the enemy script engine's services, the map collision and the room's UV scrolls in the test room only; no gate
 moves. Prerequisites: T1142. Build identity: local `main` at `bc736f57` plus this change, Rust 1.99.0 Windows MSVC, a

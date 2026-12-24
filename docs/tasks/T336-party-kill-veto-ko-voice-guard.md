@@ -1,5 +1,7 @@
 # T336 — The party's Second Chance and Once More, Sora's KO voice, the guard's bounce and recoil
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issues #51 and #67 (parts). Gate:
 development of combat in the test room; no final gate is inferred. Prerequisites: T140, T186, T327. Build identity: local `main` after
 `be25005` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain

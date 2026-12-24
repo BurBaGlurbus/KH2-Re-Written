@@ -1,5 +1,7 @@
 # T019 — check prerequisites before continuing
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-07. Gates P00/P02/P03/P12/P25; prerequisite review only. User steering: check what is needed before pursuing further work. Prerequisites: clean checkout `3ec6e8920962f0ff385bb887760caf9457a992a5`, AGENTS/contract/milestones/unknowns/T018 reviewed, existing KH2FM Steam-only authorization. Ponytail/ECC workflow retained. No new dependency, installation, game launch or source writer.
 
 Build/source identity: Rust/Cargo 1.99.0 and unchanged OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`. Fresh full scan matches T018 in all 13 hashes, sizes and nanosecond modification timestamps. T018's two text reports and T008's font report carry the same current content identity. This checks identity binding; it does not rerun their decoding comparisons. The candidate remains `quarantined_unqualified`; no supported gameplay profile exists.

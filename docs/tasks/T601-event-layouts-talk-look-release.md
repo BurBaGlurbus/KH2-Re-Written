@@ -1,5 +1,7 @@
 # T601 — Event layouts (the day cards and recap pages), the townspeople's look after a talk, the event opcodes left
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 event player and field NPCs; no final gate is inferred. Prerequisites: T500 (event opcodes), T580 and T590 (look-at),
 T326 (townspeople's motions and talk). Build identity: a detached worktree of local `main` at `b812c275`, package

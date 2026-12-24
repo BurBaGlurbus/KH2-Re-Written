@@ -1,5 +1,7 @@
 # T629 — A new motion's ranges hold from its start (FUN_1403c8a40)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #155 (FUN_1403c8a40's ranges at a
 motion's start; "a tour must show reaction offers don't change"). Gate: development of enemy motion in the test room;
 no final gate is inferred. Prerequisites: T263 (the blend clock), T597, T628 (same worktree, committed first). T641

@@ -1,9 +1,13 @@
 # T1336: An attach's routine runs in the script that made the attach
 
-- Gate: enemies and bosses 1:1 (Port Royal's B_CA030 and its bomb B_CA060; every `obj_attach` with a routine).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1333 (roster sweep on that build).
-- Build/source identity: local main after T1335; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (Port Royal's B_CA030 and its bomb B_CA060; every `obj_attach` with a routine). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1333 (roster sweep on that build). |
+| **Build/source identity** | local main after T1335; installed Steam KH2FM PC exe. |
 
 ## Found
 

@@ -1,5 +1,7 @@
 # T640 — Event objects carry their motion's root travel; the slope tilt; the landing motion
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 event player; no final gate is inferred. Prerequisites: T632 (event actors in map collision), T636 (the event
 player in the field's scene frame), T637 (Pride Lands events load). Build identity: a detached worktree of local

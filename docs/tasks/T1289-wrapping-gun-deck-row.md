@@ -1,11 +1,13 @@
 # T1289: the wrapping gun's deck row (#195)
 
-- Gate: #195 (Wrapping Room gun, YS::NMPLAYER), follows T1288.
-- Owner: issues pass 2026-12-14.
-- Prerequisites: T1242, T1281, T1288.
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02). Local `main` at `b0b15dfe`
-  plus this change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #195 (Wrapping Room gun, YS::NMPLAYER), follows T1288. |
+| **Owner** | issues pass 2026-12-14. |
+| **Prerequisites** | T1242, T1281, T1288. |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). Local `main` at `b0b15dfe` plus this change. |
 
 ## What changed
 

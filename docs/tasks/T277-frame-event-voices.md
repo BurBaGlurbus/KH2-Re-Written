@@ -1,5 +1,7 @@
 # T277 — Motion frame events 13 / 14 request the object's voice
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T276 (the roster's list of motion events nothing
 carries out). Build identity: local `main` after `5b09ea5`, package 0.1.2, release launcher with the `skate3` feature.

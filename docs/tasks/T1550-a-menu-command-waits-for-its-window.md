@@ -1,12 +1,16 @@
 # T1550: a command on the menu waits for its window
 
-- ID: T1550
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1547, T1548
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built; the fight that shows it is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boatB` (before), `runs/boatC` (after), step 389; routines in `dec8`; the command table; motions 253 to 256 of F_WI390
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1550 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1547, T1548 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73 |
+| **State** | built; the fight that shows it is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boatB` (before), `runs/boatC` (after), step 389; routines in `dec8`; the command table; motions 253 to 256 of F_WI390 |
 
 ## What was wrong
 

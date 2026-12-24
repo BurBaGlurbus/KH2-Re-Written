@@ -1,5 +1,7 @@
 # T175 — World map: event player, BGM and sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-16. Issue #89 (part of
 #81). Gate: none passed; PROGRESS toward the world map work. Prerequisites:
 T171 (queued world events, their scripts), T172..T174. Branch

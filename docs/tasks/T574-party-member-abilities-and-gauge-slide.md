@@ -1,5 +1,7 @@
 # T574 — Donald's and Goofy's own support abilities in battle; the party's prize rates; Goofy's gauge slide
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba through the project's coordinator ("make Donald and Goofy's
 combat match the original 1:1"). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T186 (members hit, KO, revive), T215 (the members' character records and ability

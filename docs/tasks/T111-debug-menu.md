@@ -1,5 +1,7 @@
 # T111 — In-game debug menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: development tooling for the test rooms (no gameplay rule changes). Starts from `main` at 315a6e5. User request (issue #39): a clean in-game debug menu to get items and do test actions. Steam build 15194255 through the session-validated source (`source-manifest-02`).
 
 ## What it does
@@ -23,9 +25,11 @@ F3 (or both stick buttons on a controller) opens a plain box over the test room,
 
 ## Checks
 
-PASS `cargo fmt --all --check`; PASS `cargo clippy --workspace --all-targets --locked -- -D warnings`; PASS `cargo test --workspace --locked` (new: `defeat_and_respawn`, scrolling, spell caps, the menu's draws stay inside its box); PASS `cargo build --workspace --locked`; PASS smoke `cargo run -p windows_shell --locked -- --frames 180`. PASS a 60-frame interactive start of the test room (`test-room-arena-07`). Unattended run of the same room (9400 ticks, 151 captures): exits 1 on this branch and on `main` alike, with the same 151 captures; the cause of that exit was not looked into.
-PASS a local probe build (not committed) that drove the menu's own actions during an unattended run of the same room: Fill every item (every listed item at 99), Level up (level 2), Defeat enemy (prize orbs dropped) and Valor Form (entered with a full gauge, Revert offered); the captures show the box, highlight bar, values and footer drawn as intended. Evidence: private captures outside the checkout.
-NOT RUN: opening the menu by hand with the keyboard or a controller, Warp in Twilight Town, Invincible, Freeze and Respawn in a run (the owner may be using the PC; no keys were sent to it).
+PASS `cargo fmt --all --check`; PASS `cargo clippy --workspace --all-targets --locked -- -D warnings`; PASS `cargo test --workspace --locked` (new: `defeat_and_respawn`, scrolling, spell caps, the menu's draws stay inside its box); PASS `cargo build --workspace --locked`; PASS smoke `cargo run -p windows_shell --locked -- --frames 180`. PASS a 60-frame interactive start of the test room (`test-room-arena-07`).
+
+Unattended run of the same room (9400 ticks, 151 captures): exits 1 on this branch and on `main` alike, with the same 151 captures; the cause of that exit was not looked into. PASS a local probe build (not committed) that drove the menu's own actions during an unattended run of the same room: Fill every item (every listed item at 99), Level up (level 2), Defeat enemy (prize orbs dropped) and Valor Form (entered with a full gauge, Revert offered); the captures show the box, highlight bar, values and footer drawn as intended.
+
+Evidence: private captures outside the checkout. NOT RUN: opening the menu by hand with the keyboard or a controller, Warp in Twilight Town, Invincible, Freeze and Respawn in a run (the owner may be using the PC; no keys were sent to it).
 
 ## Uncertainty
 

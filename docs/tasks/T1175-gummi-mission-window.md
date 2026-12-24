@@ -1,5 +1,7 @@
 # T1175 — The Gummi flight's mission window during the opening (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the Gummi flight's opening; no gate moves. Prerequisites: the opening
 (T1173), the result panel (T903), the rank rules (T900). Build identity: local `main` at `a7817265` plus this change,

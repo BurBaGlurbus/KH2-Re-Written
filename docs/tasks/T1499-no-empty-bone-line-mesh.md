@@ -1,12 +1,14 @@
 # T1499: No bone-line mesh for a model of one bone ("Use-after-free" in the log) (#221)
 
-- ID: T1499
-- Gate: P11 story progression (#221, bugs seen in long runs); the log line comes from any room
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: none
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 to T1498 and this change (test builds `binDiag`, `binF`);
-  Bevy 0.19.1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1499 |
+| **Gate** | P11 story progression (#221, bugs seen in long runs); the log line comes from any room |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | none |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 to T1498 and this change (test builds `binDiag`, `binF`); Bevy 0.19.1 |
 
 ## Question
 

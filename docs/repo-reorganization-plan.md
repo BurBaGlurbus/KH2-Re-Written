@@ -1,8 +1,40 @@
-# Repository reorganization plan
+<h1 align="center">Repository reorganization plan</h1>
 
-Historical proposal. The user authorized T129 restructuring on 2026-10-15.
-Use [folder-guide.md](folder-guide.md) for current paths and naming rules.
-Earlier approval/hold notes below describe the state at the time.
+<p align="center">
+  <b>A historical proposal, kept for reference. Use the folder guide for current paths.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Principles](#principles)
+- [Where do I start? (developer map)](#where-do-i-start-developer-map)
+- [Target folder structure](#target-folder-structure)
+- [New files (proposed)](#new-files-proposed)
+- [Proposed deletions (need approval)](#proposed-deletions-need-approval)
+- [Proposed moves (need approval)](#proposed-moves-need-approval)
+- [Phases and gates](#phases-and-gates)
+- [Decisions](#decisions)
+- [Gaps this plan does not fix (listed for decision)](#gaps-this-plan-does-not-fix-listed-for-decision)
+- [Approval needed](#approval-needed)
+- [Status](#status)
+
+</details>
+
+> [!WARNING]
+> Historical proposal. The user authorized T129 restructuring on 2026-10-15.
+> Use [folder-guide.md](folder-guide.md) for current paths and naming rules.
+> Earlier approval/hold notes below describe the state at the time.
 
 Status: **partly applied; see [Status](#status) at the end.** Items not marked done there were held, and each held item says why. The current layout is described in [ARCHITECTURE.md](../ARCHITECTURE.md).
 

@@ -1,5 +1,7 @@
 # T232 — Save files written back byte for byte
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat (the byte-match feature, "Both, round-trip first":
 BAR first, then saves, then movement outputs). Gate: P23 (native saves) development; no gate acceptance is inferred.
 Prerequisites: T231, the save container and save image code (`source/game/save`). Build identity: branch

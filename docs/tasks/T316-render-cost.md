@@ -1,5 +1,7 @@
 # T316 — Rendering refactor: kept effect meshes, one staging belt, flat skinning, shared vertices
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba in the project thread: "refactor the code to make it even more optimized for rendering and research online what you can do to optimize games in rust bevy". Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T312, T313. Build: local `main`, base `d905230`, package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1, wgpu 29. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#rendering-refactor-t316). Private evidence stays in an output folder outside the checkout (`p-*`, `o*-prof`, `cap-*`, `tour-*`).

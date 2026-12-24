@@ -1,5 +1,7 @@
 # T334 — The camp's Abilities lists the Drive forms and Lion
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issue #161 (last item). Gate:
 development of the camp in the test room; no final gate is inferred. Prerequisites: T255, T323, T329. Build identity: local `main`
 after `812ffbd` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.

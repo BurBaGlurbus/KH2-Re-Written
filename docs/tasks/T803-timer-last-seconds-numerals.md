@@ -1,10 +1,14 @@
 # T803 — The mission timer's last seconds: 3, 2, 1 with their sound (#174, #175)
 
-- **ID:** T803
-- **Gate:** G-HUD (mission widgets), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T554 (the timer and `visual::mission_timer`, which already named the numerals' groups and sound), T800
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T803 |
+| **Gate** | G-HUD (mission widgets), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T554 (the timer and `visual::mission_timer`, which already named the numerals' groups and sound), T800 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): FUN_14018d830 in `%LOCALAPPDATA%\KH2FinalRewrite\research\decomp-guided-20261114\t701\d\vt\`; FUN_1401570d0 in `research\issues-pass-20261125\t174\out\d70`. Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\struggle*`.
 

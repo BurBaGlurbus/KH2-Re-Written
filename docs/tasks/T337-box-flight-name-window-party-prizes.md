@@ -1,5 +1,7 @@
 # T337 — A dropped box falls, bounces and flies; its name window; Donald and Goofy collect prizes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issue #17. Gate: development of
 combat in the test room; no final gate is inferred. Prerequisites: T161, T225, T228. Build identity: local `main` after `07650a1` plus this
 change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless

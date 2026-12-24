@@ -1,10 +1,14 @@
 # T1236: Agrabah's "Escort Abu" (AL09_GIMMICK) plays through: the route movement trap 1:178 answers
 
-- ID: T1236
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1235
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 32e70931
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1236 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1235 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 32e70931 |
 
 ## Problem
 

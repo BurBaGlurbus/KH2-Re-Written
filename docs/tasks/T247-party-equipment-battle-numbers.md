@@ -1,5 +1,7 @@
 # T247 — Donald's and Goofy's equipment counts in battle (issue #51, part)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue with more
 issues"). Gate: development of the test room only; no final gameplay acceptance is inferred.
 Prerequisites: T132 (equipment stat rows), T220 (member equipment in the camp). Build identity:

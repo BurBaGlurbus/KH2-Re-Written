@@ -1,14 +1,12 @@
 # T702 — Party AI from the decomp review: the field party change, Auto Change, each member's limit ability, Sora's call
 
-Owner Claude, 2026-11-14, requested by burba through the project's coordinator ("improve Donald and Goofy's
-party AI toward 1:1 with KH2FM Steam PC, using the zcroker PS2 decomp as a reading reference only"). Brief:
-T702 of the private `decomp-guided-20261114/BRIEFS.md` (Donald/Goofy Limits, item-use rules and camp settings;
-guides kn::Friend, kn::FriendPersonality, YS::FRIEND, YS::PARTY, YS::LIMIT, ACTION_FRIEND_FLY*). Gate:
-development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T186, T203, T207,
-T215, T221, T429, T574. Build identity: local `main` at `c5814988` plus this change, package 0.1.2, Rust 1.99.0
-Windows MSVC, built in a private export of HEAD with my files (other threads' uncommitted edits in the shared
-folder left out). Source: the selected Steam KH2FM build, validated at each run; the install was only read.
-Plain Ghidra 12.1.4 headless on a read-only project copy (no Ghidra MCP).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-14, requested by burba through the project's coordinator ("improve Donald and Goofy's party AI toward 1:1 with KH2FM Steam PC, using the zcroker PS2 decomp as a reading reference only"). Brief: T702 of the private `decomp-guided-20261114/BRIEFS.md` (Donald/Goofy Limits, item-use rules and camp settings; guides kn::Friend, kn::FriendPersonality, YS::FRIEND, YS::PARTY, YS::LIMIT, ACTION_FRIEND_FLY*).
+
+Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T186, T203, T207, T215, T221, T429, T574. Build identity: local `main` at `c5814988` plus this change, package 0.1.2, Rust 1.99.0 Windows MSVC, built in a private export of HEAD with my files (other threads' uncommitted edits in the shared folder left out).
+
+Source: the selected Steam KH2FM build, validated at each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy (no Ghidra MCP).
 
 Private evidence (outside the checkout): `research\decomp-guided-20261114\t702\` (runner `gh.cmd`, decompiles
 `out\d1`..`out\d6`, `out\refs1.txt`, `out\data1.txt`) and the runs under `%USERPROFILE%\kh2-t702\runs\`. The

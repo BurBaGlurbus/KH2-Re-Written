@@ -1,5 +1,7 @@
 # T330 — Debug menu: every Sora and Roxas model, and the crowns
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("add all soras models and costumes, roxas, and crowns, add them
 all to debug mode"). Gate: development aid in the test room; no final gate is inferred. Prerequisites: issue #39's debug menu, T108
 Drive form kits. Build identity: local `main` after `efc3281` plus this change, package 0.1.2. Source: the selected Steam KH2FM build,

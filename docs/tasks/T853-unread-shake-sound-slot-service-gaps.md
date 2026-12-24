@@ -1,10 +1,14 @@
 # T853 — The camera shake and range 0x33 struck as unread on PC; the services the room never acts on, listed (#61, #163)
 
-- **ID:** T853
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 26)
-- **Prerequisites:** T852, T841
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125v`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T853 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 26) |
+| **Prerequisites** | T852, T841 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125v` |
 
 Private evidence: T852's searches. The gap list with script counts is `%USERPROFILE%\kh2-issues-out\pass-20261125\service-gaps-r26.txt`. The survey it reads is `%LOCALAPPDATA%\KH2FinalRewrite\research\enemy-ai-20261016\survey-01.json`.
 

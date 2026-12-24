@@ -1,5 +1,7 @@
 # T726 — Android: the game files, settings and saves survive an uninstall
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15. burba asked in the project thread: "when i uninstall the app it also uninstalls the game
 files required to run it i dont want that to happen"; the coordinator briefed the details. Gate: none advanced; no
 game rule changes. Prerequisites: T604-T606, T724 (the Android app). Build identity: worktree branch

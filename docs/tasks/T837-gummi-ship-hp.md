@@ -1,10 +1,14 @@
 # T837 — Gummi flight: the ship's HP from its blueprint, and its destruction; calls 3:18, 3:69, 3:80 (#142)
 
-- **ID:** T837
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 17)
-- **Prerequisites:** T835 (enemy shots, `Ship::hit`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125l`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T837 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 17) |
+| **Prerequisites** | T835 (enemy shots, `Ship::hit`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125l` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - the HP sum FUN_14052e5d0 and the ship's set-up FUN_1401fb8b0 (`r17a`);

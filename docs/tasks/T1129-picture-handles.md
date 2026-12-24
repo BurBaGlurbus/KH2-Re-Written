@@ -1,5 +1,7 @@
 # T1129 — Fighters' pictures: `obj_show_picture` hands back a handle; `picture_change` and `picture_set_pos` (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and its presentation in the test room only; no gate moves. Prerequisites: the summons'
 pictures (`summon_picture`, Peter Pan's limit), T1128 (Xigbar's scope camera). Build identity: local `main` at

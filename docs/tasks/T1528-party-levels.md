@@ -1,14 +1,16 @@
 # T1528: Donald, Goofy and the guests level up with Sora (#221)
 
-- ID: T1528
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fights that show it)
-- Build/source identity: local main at 3943e5ab plus T1526, T1527 and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: DONE 2026-12-22
-- Evidence: private story folder (`kh2-story-rescue-20261222`), `t1528/` and `runs/party/`; `expect.py`
-  compares every party record of a save image with the installed tables
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1528 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fights that show it) |
+| **Build/source identity** | local main at 3943e5ab plus T1526, T1527 and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-22 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`), `t1528/` and `runs/party/`; `expect.py` compares every party record of a save image with the installed tables |
 
 ## Fault
 

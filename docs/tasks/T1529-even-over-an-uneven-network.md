@@ -1,11 +1,14 @@
 # T1529: Other players and the enemies they run, shown evenly over an uneven network
 
-- ID: T1529
-- Gate: none of the roadmap's (the KH2 Multiplayer mod's party, MP-015)
-- Owner: Claude for burba (multiplayer thread)
-- Prerequisites: T1517, T1518, T1519
-- Build/source identity: KH2RW from local main at 425f3d81 plus this change; the mod's 0.16; no exe
-  reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1529 |
+| **Gate** | none of the roadmap's (the KH2 Multiplayer mod's party, MP-015) |
+| **Owner** | Claude for burba (multiplayer thread) |
+| **Prerequisites** | T1517, T1518, T1519 |
+| **Build/source identity** | KH2RW from local main at 425f3d81 plus this change; the mod's 0.16; no exe reading in this task |
 
 ## What it is
 

@@ -1,5 +1,7 @@
 # T302 — General lag, the biggest frame costs first
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("please make the game less lagging and more optimized"), after
 T298. Gate: P30 performance engineering; no gameplay gate is inferred. Prerequisites: T236, T237, T298. Build identity: local `main`
 from T298's commit on, package 0.1.2, Rust 1.99.0 Windows MSVC. Source: the selected Steam KH2FM build, validated at each run; the

@@ -1,12 +1,16 @@
 # T1565: Sora held by one enemy is held for all of them
 
-- ID: T1565
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1527, T1564
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after T1564
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list17/g1/r30` (step 752 before), `runs/list21/g1/r0` (after); `dec10`; the listing of the Bolt Towers' script in `lst`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1565 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1527, T1564 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after T1564 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list17/g1/r30` (step 752 before), `runs/list21/g1/r0` (after); `dec10`; the listing of the Bolt Towers' script in `lst` |
 
 ## What was wrong
 

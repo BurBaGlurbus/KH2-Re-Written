@@ -1,5 +1,7 @@
 # T597 — Enemies and party members ride object meshes; the rider's edge refusal and floor snap
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #155 (the rest of FUN_1403b9090 and the
 per-object update). Gate: development of object movement in the test room; no final gate is inferred.
 Prerequisites: T264 / T289 (land and leave), T418 (edge refusal), T421 / T422 (object meshes, Sora's ride), T501 (the

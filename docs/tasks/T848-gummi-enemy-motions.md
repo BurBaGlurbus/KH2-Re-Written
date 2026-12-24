@@ -1,10 +1,14 @@
 # T848 — Gummi flight: the enemies play the motions their scripts ask for (#142)
 
-- **ID:** T848
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 22)
-- **Prerequisites:** T845 (the enemies drawn)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125q`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T848 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 22) |
+| **Prerequisites** | T845 (the enemies drawn) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125q` |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\g24\` (captures at 140, 150, 160, 300; private), `g24.out` / `g24.err`.
 

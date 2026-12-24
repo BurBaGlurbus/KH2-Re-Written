@@ -1,12 +1,16 @@
 # T1548: what is attached to another acts off the ground too
 
-- ID: T1548
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1547
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built; the fight that shows it is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat6` (before), `runs/boat7` (after), step 389; routines in `dec8`; listing of F_WI390
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1548 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1547 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73 |
+| **State** | built; the fight that shows it is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boat6` (before), `runs/boat7` (after), step 389; routines in `dec8`; listing of F_WI390 |
 
 ## What was wrong
 

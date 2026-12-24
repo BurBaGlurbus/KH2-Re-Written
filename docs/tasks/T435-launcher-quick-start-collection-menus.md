@@ -1,5 +1,7 @@
 # T435 — Launcher quick start, preloading and the 1.5+2.5 menus
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("when first opening the launcher it should go through a quickstart setting the game folder by opening a file explorer, asking if you want to preload all assets for less lag. and it should use the 1.5+2.5 menus and sfx and style extract those using ghidra 1:1."). Gate: P30 presentation; no gameplay gate moves. Prerequisites: T100 (one launcher), T433 (one window, the loading path). Build: local `main` from `53fb83e`; package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH 1.5+2.5 install, only read; the launcher's art and sounds are read from it at run time and never stored.
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\launcher-menu-20261107\` (`launcher-menu-spec.md` §1–§6, `pseudocode\` decompiles, probes `scripts\l2d.py`, `scd.py`, `ctd2.py`, `l2dcheck.py`, the plain headless Ghidra 12.1.4 project `ghidra-launcher` of `KINGDOM HEARTS HD 1.5+2.5 Launcher.exe`); launcher captures in the session scratchpad and `%USERPROFILE%\kh2-launcher-out\`.

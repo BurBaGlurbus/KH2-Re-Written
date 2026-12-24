@@ -1,5 +1,7 @@
 # T1102 — Riku's limit: the row command and the held gauge (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: party limits (P15 work) in the test room only; no gameplay gate moves. Prerequisites: T1085 (the limit props),
 T721 (guest limits and their tour). Build identity: local `main` at `68d350bf` plus this change, Rust 1.99.0 Windows

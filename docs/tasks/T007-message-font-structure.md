@@ -1,5 +1,7 @@
 # T007 — source-bound message records and font containers
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-04 UTC / 2026-10-03 local. P07/P12 structure work and P25 dependency leads. Prerequisites: code `a3fea51`, private T005 source manifest and T006 candidate catalog, pinned OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`. Previous goal turn: PROGRESS. This turn revalidated the clean checkout and found the same live KH2FM process; physical settings/mod-history clarification remains pending, without preventing source work. Execution remains authorized; no supported gameplay source or final gate is asserted.
 
 Implementation: `message::read_messages` validates magic/count/table/ranges, preserves signed IDs and source offsets, and fingerprints complete encoded records including terminators. Command parameter bytes may contain zero; their lengths follow pinned `Msg.GetMsgData`, with upstream attribution retained. Duplicate IDs, repeated offsets and table overlaps are reported. Repeated offsets reuse scanned spans. Limits: 100,000 table records, 1 MiB per encoded message and 128 MiB of aggregate scanned bytes. No glyph/Unicode dictionary or inferred game-text rule is introduced.

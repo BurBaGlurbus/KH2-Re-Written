@@ -1,14 +1,16 @@
 # T1530: A mission counts hits that do no damage (#221)
 
-- ID: T1530
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fights that show it), T1526
-- Build/source identity: local main at a86813e8 plus T1527's test aid and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: DONE 2026-12-22
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/try1` (before), `runs/try3`
-  (after), the mission scripts' listings in `msn/dis/`, the routines in `dec3/`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1530 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fights that show it), T1526 |
+| **Build/source identity** | local main at a86813e8 plus T1527's test aid and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-22 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/try1` (before), `runs/try3` (after), the mission scripts' listings in `msn/dis/`, the routines in `dec3/` |
 
 ## Fault
 

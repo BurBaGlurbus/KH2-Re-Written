@@ -1,4 +1,8 @@
-# Mod template
+<h1 align="center">Mod template</h1>
+
+<p align="center">
+  <b>Copy this folder, rename it, and it is a mod.</b>
+</p>
 
 Copy this whole folder into the game's `mods` folder, rename the copy, and it is a mod the game will list.
 The full guide is [docs/mods.md](../mods.md).
@@ -11,4 +15,5 @@ The full guide is [docs/mods.md](../mods.md).
 6. Open MODS on the title screen. Anything wrong with the mod is written there in orange.
 7. When it works, select it there and press Insert (Start on a gamepad). The game writes `<folder name>.kh2mod` into the mods folder's `exported` folder. That one file is the mod players install.
 
-You can delete this file and the `README.md` files in `files` and `assets` from your copy.
+> [!NOTE]
+> You can delete this file and the `README.md` files in `files` and `assets` from your copy.

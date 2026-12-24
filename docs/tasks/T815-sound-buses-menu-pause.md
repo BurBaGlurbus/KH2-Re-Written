@@ -1,10 +1,14 @@
 # T815 — Sound buses: bus 1 takes the music volume, and a menu pauses the field's buses (#182)
 
-- **ID:** T815
-- **Gate:** G-AUDIO, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 6)
-- **Prerequisites:** T804 (the bus per sound, the voices gain)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T815 |
+| **Gate** | G-AUDIO, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 6) |
+| **Prerequisites** | T804 (the bus per sound, the voices gain) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t188\t188-spec.md`; `research\issues-pass-20261125\t174\out\pbd` (FUN_140138e80), `pb3`, `pb5` (FUN_1401df710, FUN_1401dcbf0, FUN_1401dcbc0, FUN_1401dc190, FUN_1402eb810, FUN_1402eb790), `pb*.txt` (their callers), `dd.txt` (DAT_140623a4c = 0.5).
 

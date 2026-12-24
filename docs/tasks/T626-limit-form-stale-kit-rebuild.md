@@ -1,5 +1,7 @@
 # T626 — Drive: a kit rebuild asked before a form change no longer swaps the old kit back over the form
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. No open issue fits (searched the open
 list; none covers Drive forms or the test room's kit swaps). Gate: development of Drive forms in the test room; no
 gameplay gate moves. Prerequisites: T108/T113 (forms), T573 (the Drive tour), T623 (the crash found). Build identity:

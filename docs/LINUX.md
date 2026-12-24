@@ -1,12 +1,41 @@
-# Running on Linux
+<h1 align="center">Running on Linux</h1>
 
-KH2 Re:Written builds for Linux, and [T333](tasks/T333-linux-port.md) records how far that is proven. It builds and
-passes every test on Ubuntu (1191). `./build.sh` builds the launcher, the smoke test opens a
-window and exits cleanly, and the launcher opens with readable text. Those runs had a virtual X11 display and software
-Vulkan. **The game itself has never run on Linux:** no real KH2 install, real GPU, Wayland, sound or gamepad has been
-tried. Expect to find problems there; [what to test](#what-to-test-first) lists them in order.
+<p align="center">
+  <b>What to install, how to build it, and what still needs testing on a real desktop.</b>
+</p>
 
-No game files are distributed. You need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX.
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [1. System packages](#1-system-packages)
+- [2. Game files](#2-game-files)
+- [3. Build and run](#3-build-and-run)
+- [If something goes wrong](#if-something-goes-wrong)
+- [What works differently from Windows](#what-works-differently-from-windows)
+- [What was changed, and what still blocks](#what-was-changed-and-what-still-blocks)
+- [What to test first](#what-to-test-first)
+
+</details>
+
+> [!WARNING]
+> KH2 Re:Written builds for Linux, and [T333](tasks/T333-linux-port.md) records how far that is proven. It builds and
+> passes every test on Ubuntu (1191). `./build.sh` builds the launcher, the smoke test opens a
+> window and exits cleanly, and the launcher opens with readable text. Those runs had a virtual X11 display and software
+> Vulkan. **The game itself has never run on Linux:** no real KH2 install, real GPU, Wayland, sound or gamepad has been
+> tried. Expect to find problems there; [what to test](#what-to-test-first) lists them in order.
+
+> [!NOTE]
+> No game files are distributed. You need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX.
 
 ## 1. System packages
 

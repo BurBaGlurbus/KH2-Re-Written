@@ -1,5 +1,7 @@
 # T124 — Enemy action arguments and scheduler research
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-14. Gates P10/P12/P13 inspection prerequisites for
 P15/P19/P21/P27. Prerequisites: fidelity contract, milestones, unknowns,
 T106/T122/T123 and existing Shadow runtime. User authorizes continuing the

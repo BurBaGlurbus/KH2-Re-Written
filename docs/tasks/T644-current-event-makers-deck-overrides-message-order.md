@@ -1,5 +1,7 @@
 # T644 — King Mickey: every maker of "an event is playing", the override records on his deck rows, the message search order
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #187. Gate: development of the
 test room's Mickey turn; no final gate is inferred. Prerequisites: T483, T602, T618, T622. Build identity: detached
 worktree `kh2-pass3-b` from local `main` `8855460f`, package 0.1.2. Source: the selected Steam KH2FM build (Steam

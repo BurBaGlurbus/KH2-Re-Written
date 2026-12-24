@@ -1,5 +1,7 @@
 # T715 — The Aerial Dodge loops until FALL takes over near the apex
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba: the aerial dodge animation did not loop correctly and stopped midway. Goal: play
 and loop motion 202 as the original does, with its loop range and end frame. Gate: presentation of the Aerial
 Dodge (its arc, speed and once-per-airtime rule are unchanged). Prerequisites: the growth abilities (`growth.rs`,

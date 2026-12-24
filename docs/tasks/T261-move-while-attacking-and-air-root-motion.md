@@ -1,5 +1,7 @@
 # T261 — Moving while attacking (range 41) and root motion in the air
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project chat ("wisdom form doesnt flow and combat like the
 original i cant shoot and walk at the same time, final form combos arent like the original effects are weird, air
 combos play but they are stuck in one place. you need to make sure its 1:1"). Gate: development of the test room's

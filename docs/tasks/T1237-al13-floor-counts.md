@@ -1,10 +1,14 @@
 # T1237: Agrabah's "Trap" climb (AL13_TRAP) plays through: group enemies join their unit's count when the room loads
 
-- ID: T1237
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1236
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 3d99c8be
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1237 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1236 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 3d99c8be |
 
 ## Problem
 

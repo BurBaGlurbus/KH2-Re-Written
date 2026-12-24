@@ -1,5 +1,7 @@
 # T206 — Boss framework, and Sephiroth on it
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("I want to start working on
 boss framework, so the first boss i want to complete recreate is sephiroth 1:1 using ghidra with
 all attacks reactions commands vfx sfx everything"). Gate: enemy AI, combat and scripts

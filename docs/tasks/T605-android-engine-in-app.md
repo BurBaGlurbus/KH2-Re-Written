@@ -1,5 +1,7 @@
 # T605 — Android: the game's launcher and engine inside the app (built, not yet run on the phone)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's Android port (Samsung Galaxy A36). Milestone 2 of
 [docs/ANDROID.md](../ANDROID.md). Gate: none. Prerequisite: T604, whose test app runs on the A36 (Adreno 710,
 Vulkan). Build identity: local `main` from `b50a00fb`, package 0.1.2, Rust 1.99.0, `aarch64-linux-android`, NDK r28c.

@@ -1,5 +1,7 @@
 # T614 — Character shadows on the map (field and events), SeqKage / ShadowAlpha / SeqBgcol driving them, the recap subtitles
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 field renderer and the event player; no final gate is inferred. Prerequisites: T500 (event opcodes), T590 / T601
 (the opcodes left), T427 (GPU skinning, whose bone matrices the shadows reuse). Build identity: a detached worktree

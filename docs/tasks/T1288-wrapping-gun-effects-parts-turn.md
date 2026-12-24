@@ -1,11 +1,13 @@
 # T1288: the wrapping gun's effects, model parts and stick turn (#195)
 
-- Gate: #195 (Wrapping Room gun, YS::NMPLAYER), follows T1281.
-- Owner: issues pass 2026-12-14.
-- Prerequisites: T1242 (gun built), T1281 (reload command).
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02). Local `main` at `da05bdee`
-  plus this change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #195 (Wrapping Room gun, YS::NMPLAYER), follows T1281. |
+| **Owner** | issues pass 2026-12-14. |
+| **Prerequisites** | T1242 (gun built), T1281 (reload command). |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). Local `main` at `da05bdee` plus this change. |
 
 ## What changed
 

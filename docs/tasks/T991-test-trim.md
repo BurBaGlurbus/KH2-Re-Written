@@ -1,10 +1,14 @@
 # T991 — Ten tests out of quiet files
 
-- **ID:** T991
-- **Gate:** none
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T706
-- **Build/source identity:** rewrite at branch `wt/cutscene-open` off local main b1ba17a1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T991 |
+| **Gate** | none |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T706 |
+| **Build/source identity** | rewrite at branch `wt/cutscene-open` off local main b1ba17a1 |
 
 burba (2026-11-27): "reduce tests". The project rule is a suite of about one or two tests; T706 left two, and 38 had grown back.
 

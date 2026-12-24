@@ -1,4 +1,87 @@
-# Code mod cookbook
+<h1 align="center">Code mod cookbook</h1>
+
+<p align="center">
+  <b>Short, working recipes to copy into your own mod.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <b>Cookbook</b> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [A key that toggles something (`input`)](#a-key-that-toggles-something-input)
+- [Know the screen (no permission)](#know-the-screen-no-permission)
+- [Do nothing in menus and loads](#do-nothing-in-menus-and-loads)
+- [A meter on the HUD (`hud`)](#a-meter-on-the-hud-hud)
+- [Count events (no permission)](#count-events-no-permission)
+- [Each hit, with who and where (no permission)](#each-hit-with-who-and-where-no-permission)
+- [Stop Sora attacking (`player`, `control`)](#stop-sora-attacking-player-control)
+- [Notice when an attack starts (`player`)](#notice-when-an-attack-starts-player)
+- [Hold Sora still, or move him yourself (`control`)](#hold-sora-still-or-move-him-yourself-control)
+- [Your own camera (`camera`, `player`)](#your-own-camera-camera-player)
+- [Pose Sora (`player`, `control`)](#pose-sora-player-control)
+- [Look at the floor below a point (`world`)](#look-at-the-floor-below-a-point-world)
+- [A picture on the HUD (`hud`)](#a-picture-on-the-hud-hud)
+- [A sound (`sound`)](#a-sound-sound)
+- [A data file of your own (no permission, `"api": "1.13"`)](#a-data-file-of-your-own-no-permission-api-113)
+- [Your own music (`sound`, `"api": "1.14"`)](#your-own-music-sound-api-114)
+- [Your own font (`hud`, `"api": "1.14"`)](#your-own-font-hud-api-114)
+- [The game's own font, icons and a scrolling list (`hud`, `"api": "1.14"`)](#the-games-own-font-icons-and-a-scrolling-list-hud-api-114)
+- [Read a file the player owns (`needs`, `cache`)](#read-a-file-the-player-owns-needs-cache)
+- [Strike enemies around Sora (`attack`, `player`)](#strike-enemies-around-sora-attack-player)
+- [Show one of the game's models (`models`, `player`)](#show-one-of-the-games-models-models-player)
+- [A model of your own (`models`, `"api": "1.14"`)](#a-model-of-your-own-models-api-114)
+- [A mesh of your own (`models`)](#a-mesh-of-your-own-models)
+- [A setting the player changes (`settings`)](#a-setting-the-player-changes-settings)
+- [Turn the camera with the mouse (`input`, `camera`, `player`)](#turn-the-camera-with-the-mouse-input-camera-player)
+- [A button the player clicks (`input`, `hud`)](#a-button-the-player-clicks-input-hud)
+- [Bring in enemies (`spawn`, `player`)](#bring-in-enemies-spawn-player)
+- [Give the player something (`save`)](#give-the-player-something-save)
+- [Spells, Drive forms and the party's numbers (`save`, `party`, `"api": "1.14"`)](#spells-drive-forms-and-the-partys-numbers-save-party-api-114)
+- [The room's people, chests and prizes (`world`, `spawn`, `"api": "1.14"`)](#the-rooms-people-chests-and-prizes-world-spawn-api-114)
+- [A sound that follows something (`sound`, `enemies`, `"api": "1.14"`)](#a-sound-that-follows-something-sound-enemies-api-114)
+- [Touch (`input`, `"api": "1.14"`)](#touch-input-api-114)
+- [A place to talk at, with a question (`control`, `"api": "1.15"`)](#a-place-to-talk-at-with-a-question-control-api-115)
+- [A cutscene from code (`session`, `"api": "1.15"`)](#a-cutscene-from-code-session-api-115)
+- [Strike Sora as an enemy does (`attack`, `"api": "1.15"`)](#strike-sora-as-an-enemy-does-attack-api-115)
+- [A spell of the mod's own in the Magic list (`control`, `attack`, `"api": "1.16"`)](#a-spell-of-the-mods-own-in-the-magic-list-control-attack-api-116)
+- [Have Sora act (`control`, `"api": "1.16"`)](#have-sora-act-control-api-116)
+- [A power-up for ten seconds (`control`, `attack`, `"api": "1.16"`)](#a-power-up-for-ten-seconds-control-attack-api-116)
+- [A reward for a cleared mission (`world`, `save`, `"api": "1.17"`)](#a-reward-for-a-cleared-mission-world-save-api-117)
+- [A shop that sells the mod's item (`world`, `save`, `control`, `"api": "1.17"`)](#a-shop-that-sells-the-mods-item-world-save-control-api-117)
+- [A wall, a locked door and a dark room (`room`, `world`, `"api": "1.18"`)](#a-wall-a-locked-door-and-a-dark-room-room-world-api-118)
+- [A person or a chest of the mod's own (`models`, `control`, `save`, `room`, `"api": "1.18"`)](#a-person-or-a-chest-of-the-mods-own-models-control-save-room-api-118)
+- [Direct an enemy (`enemies`, `spawn`, `attack`, `"api": "1.18"`)](#direct-an-enemy-enemies-spawn-attack-api-118)
+- [A spell's fire where you want it (`models`, `"api": "1.19"`)](#a-spells-fire-where-you-want-it-models-api-119)
+- [A video, a fade and a shake (`hud`, `camera`, `"api": "1.19"`)](#a-video-a-fade-and-a-shake-hud-camera-api-119)
+- [Text in the player's language (no permission, `"api": "1.19"`)](#text-in-the-players-language-no-permission-api-119)
+- [Long music from a file (`sound`, `"api": "1.19"`)](#long-music-from-a-file-sound-api-119)
+- [The player pressed Jump, on any device (`input`, `"api": "1.20"`)](#the-player-pressed-jump-on-any-device-input-api-120)
+- [A page of your own in the camp menu (`hud`, `input`, `"api": "1.20"`)](#a-page-of-your-own-in-the-camp-menu-hud-input-api-120)
+- [The hour on the player's clock (no permission, `"api": "1.20"`)](#the-hour-on-the-players-clock-no-permission-api-120)
+- [Another player as another character (`players`, `models`, `"api": "1.20"`)](#another-player-as-another-character-players-models-api-120)
+- [Who stands beside Sora (`party`)](#who-stands-beside-sora-party)
+- [A row of your own on the title screen (`input`, `hud`, `session`)](#a-row-of-your-own-on-the-title-screen-input-hud-session)
+- [Your own command in the deck's Party row (`control`)](#your-own-command-in-the-decks-party-row-control)
+- [Go to another room, world or the world map (`world`, `session`, `input`, `hud`)](#go-to-another-room-world-or-the-world-map-world-session-input-hud)
+- [Packets between games on one network (`net`)](#packets-between-games-on-one-network-net)
+- [Another player's Sora in the room (`players`, `net`, `world`, `hud`)](#another-players-sora-in-the-room-players-net-world-hud)
+- [A duel between two players (`players`, `net`, `player`)](#a-duel-between-two-players-players-net-player)
+- [A loading step (no permission)](#a-loading-step-no-permission)
+- [Keep things fast](#keep-things-fast)
+- [Use other crates](#use-other-crates)
+
+</details>
 
 Short recipes with the Rust SDK. Each names the `mod.json` permissions it needs. All
 assume `use kh2mod::prelude::*;` and code inside `impl Mod for YourMod`. The full API is

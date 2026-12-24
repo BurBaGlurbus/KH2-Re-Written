@@ -1,5 +1,7 @@
 # T422 — Enemies and the party meet the objects' meshes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("tell everyone to keep on working and making everything 1:1"). Issues #155 and #156 (the follow-up T421 left open). Gate: development of map collision in the test room; no final gate is inferred.
 Prerequisites: T421. Build identity: branch `issue-156-dynamic-enemies` from local `main` at `63c1a5f` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

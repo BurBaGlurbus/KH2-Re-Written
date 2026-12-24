@@ -1,5 +1,7 @@
 # T209 — Sephiroth follow-ups: his late attacks, the clear overlays, voice and physics fixes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep making this until
 there's nothing left to do"), relayed with the list T206 left open. Gate: enemy AI, combat and
 scripts (P19/P20 work; nothing here is inferred as a gate pass). Prerequisites: T206 (boss

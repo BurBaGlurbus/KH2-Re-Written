@@ -1,9 +1,13 @@
 # T1339: Gummi last check's cancel wait in real time (#164)
 
-- Gate: #164 (follow-up list: the last check before take-off).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1257 (the last check).
-- Build/source identity: local main after 65f61408; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #164 (follow-up list: the last check before take-off). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1257 (the last check). |
+| **Build/source identity** | local main after 65f61408; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

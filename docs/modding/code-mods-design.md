@@ -1,4 +1,36 @@
-# Code mods: design
+<h1 align="center">Code mods: design</h1>
+
+<p align="center">
+  <b>How code mods work inside the game, and why.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [The three ways to mod](#the-three-ways-to-mod)
+- [What a code mod is](#what-a-code-mod-is)
+- [mod.json additions](#modjson-additions)
+- [Permission groups](#permission-groups)
+- [Runtime choice: Wasmtime](#runtime-choice-wasmtime)
+- [Limits](#limits)
+- [Life of a code mod](#life-of-a-code-mod)
+- [The tick](#the-tick)
+- [Coordinates and units](#coordinates-and-units)
+- [Not in v1](#not-in-v1)
+
+</details>
 
 Status: design for host API v1, written with task T1064 and kept up with each minor
 version since. What is not built is listed at the end; the

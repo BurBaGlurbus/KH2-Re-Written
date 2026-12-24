@@ -1,5 +1,7 @@
 # T075 — One gamma-space 2D composition over the rendered scene
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T074.
 
 ## Why

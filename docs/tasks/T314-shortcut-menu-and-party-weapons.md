@@ -1,5 +1,7 @@
 # T314 — The L1 shortcut menu; Donald's and Goofy's weapons out only for combat
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba in the project thread: "make the shortcut menu for magic appear 1:1 and make donald and goofy not always having their weapons out and only taking them out when combat happenes just like the original". Gate: development of the test room only; no gameplay gate moves. Prerequisites: T062, T092, T201, T202, T212. Build: local `main` from `28eb6a1`, package 0.1.2, Rust 1.99.0 Windows MSVC. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 "Shortcut menu" is taken as the menu L1 shows (menu 5), which is the menu that lists the Customize slots. It did not draw at all: L1 + a face button cast, with nothing on screen. The Magic list under the command menu (menu 1) was read against the same routines and needed no change.

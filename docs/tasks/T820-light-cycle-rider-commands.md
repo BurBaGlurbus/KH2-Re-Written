@@ -1,10 +1,14 @@
 # T820 — The Light Cycle rider's button commands (#169)
 
-- **ID:** T820
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 8)
-- **Prerequisites:** T540, T811 (the race start, turns, enemy riders, crash)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T820 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 8) |
+| **Prerequisites** | T540, T811 (the race start, turns, enemy riders, crash) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125c` |
 
 Private evidence (outside the checkout):
 - TRPLAYER's vtables (`YS::OBJ/STDOBJ/BTLOBJ/PARTY/PLAYER::VTABLE<YS::TRPLAYER>`, 0x1405ca288..0x1405ca948) with their slots, in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r8b\`.

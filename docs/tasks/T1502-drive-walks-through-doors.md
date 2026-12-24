@@ -1,11 +1,14 @@
 # T1502: [Test aid] The story drive walks through the door a step's signal belongs to (#221)
 
-- ID: T1502
-- Gate: P11 story progression (#221, item 3: fewer stand-ins)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497, T1498
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 to T1499 and this change (test build `binG`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1502 |
+| **Gate** | P11 story progression (#221, item 3: fewer stand-ins) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497, T1498 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 to T1499 and this change (test build `binG`) |
 
 ## Question
 

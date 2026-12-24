@@ -1,5 +1,7 @@
 # T323 — Saves hold the game: capture, load and the title's Load
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work on issues on the github"). Issues #79 and #32 (part),
 #69 (part). Gate: development of saves in the test room; no final gate is inferred. Prerequisites: T155 (container, menu), T251
 (the field's Save menu), T303 (puzzle fields). Build identity: local `main` after `e2e23b3` plus this change, package 0.1.2.

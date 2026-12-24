@@ -1,5 +1,7 @@
 # T761 — Ability Builder: keys, choosing and scrubbing checked with real input, three faults fixed
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-21. Ask (owner, in the project thread): "make sure all useful keyboard shortcuts work and
 selecting stuff works, and time line scraping" (scrubbing). Gate: none advanced; rewrite design. Prerequisites:
 T760. Build identity: branch `wip/creation-flow` from `0952188a`, package 0.1.2, Rust 1.99.0.

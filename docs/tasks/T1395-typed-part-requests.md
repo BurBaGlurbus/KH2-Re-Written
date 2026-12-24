@@ -1,9 +1,13 @@
 # T1395: parts hand over typed requests (#205)
 
-- **Gate:** code health only (issue #205); no gameplay gate advanced, no game rule changed.
-- **Owner:** Claude (issue thread #205, for burba).
-- **Prerequisites:** T433 (one window host), T1076 (chain tests' added arguments).
-- **Build/source identity:** local main after ee43beb5; worked in a private scratch clone and landed here. No run touched the installed source beyond the usual read-only source check.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | code health only (issue #205); no gameplay gate advanced, no game rule changed. |
+| **Owner** | Claude (issue thread #205, for burba). |
+| **Prerequisites** | T433 (one window host), T1076 (chain tests' added arguments). |
+| **Build/source identity** | local main after ee43beb5; worked in a private scratch clone and landed here. No run touched the installed source beyond the usual read-only source check. |
 
 ## What changed
 

@@ -1,10 +1,14 @@
 # T1275: the story walk records the outcomes it passes by (lose, quit, the other answer)
 
-- ID: T1275
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1274
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 84adc734
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1275 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1274 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 84adc734 |
 
 ## Problem
 

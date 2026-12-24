@@ -1,12 +1,14 @@
 # T1495: A display that goes away no longer closes the game (#221)
 
-- ID: T1495
-- Gate: P11 story progression (#221, bugs seen in long runs); the fault is in every part of the
-  game, not only in story runs
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T433 (one window host)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus this change (test build `binX`); Bevy 0.19.1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1495 |
+| **Gate** | P11 story progression (#221, bugs seen in long runs); the fault is in every part of the game, not only in story runs |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T433 (one window host) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus this change (test build `binX`); Bevy 0.19.1 |
 
 ## Question
 

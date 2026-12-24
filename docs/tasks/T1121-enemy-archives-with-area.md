@@ -1,5 +1,7 @@
 # T1121 — The area's enemy archives are read with the area (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy presentation in the test room only; no gate moves. Prerequisites: T278 (each enemy's sound bank, voice
 bank and effects read on first appearance), T432 (the area's enemies read ahead). Build identity: local `main` at

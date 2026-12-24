@@ -1,5 +1,7 @@
 # T1168 — The Gummi menu's World Map enters the map again at the route's entrance (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the world map's Gummi menu and the map's entry from a save on the map; no gate moves. Prerequisites: T1157 (the
 leave window), T1164. Build identity: local `main` at `daaf6f74` plus this change, Rust 1.99.0 Windows MSVC, a release

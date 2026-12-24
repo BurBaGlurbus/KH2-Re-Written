@@ -1,5 +1,7 @@
 # T044 — observed shared runtime import prerequisites
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-08. Gates P00/P02/P03/P09/P10 prerequisites. Starting clean `e1206518`; T043 PROGRESS and external backup verified. Contract, milestones, unknowns and latest task read. KH2FM only, Steam source read-only and quarantined; user reports never modded. Retained Ponytail/ECC and Computer Use guidance apply. Physical baseline/settings answers remain pending.
 
 Prerequisites/build: current complete thirteen-file source validation before inspection or reference observation; bind the two additional installation-root runtime leads to T043's private file identities. Build candidate 15194255 remains unqualified. Inspect only the selected KH2 executable and its two actually observed shared module files. No other collection game, source writer, vendor-save overwrite or publication.

@@ -1,10 +1,14 @@
 # T826 — Gummi flight: the stage script's zones and waves, enemies with HP, shot hits (#142)
 
-- **ID:** T826
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 11)
-- **Prerequisites:** T438 (the flight part, the rail), T541 (the ship and its gun)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125f`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T826 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 11) |
+| **Prerequisites** | T438 (the flight part, the rail), T541 (the ship and its gun) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125f` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - the script parser FUN_1401efb50 and the enemyparam loader FUN_1401f27b0 (`r11a`);

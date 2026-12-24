@@ -1,5 +1,7 @@
 # T109 — Launcher quick start guide and folder help
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: launcher usability (no gameplay gate). Starts from `main` at 46ad284. User request (relayed): a short quick start guide for people new to the repo, the common path made obvious, clear errors when the game folder is wrong.
 
 ## Prerequisites / source

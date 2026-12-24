@@ -1,11 +1,13 @@
 # T1291: the capture form and the Gambler's dice and card (#61)
 
-- Gate: #61 (enemy script services left as recorded-only stubs).
-- Owner: issues pass 2026-12-14.
-- Prerequisites: T133, T719 (worn bodies), T1145.
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02). Local `main` at `0ff3dcc1`
-  plus this change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #61 (enemy script services left as recorded-only stubs). |
+| **Owner** | issues pass 2026-12-14. |
+| **Prerequisites** | T133, T719 (worn bodies), T1145. |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). Local `main` at `0ff3dcc1` plus this change. |
 
 ## Why
 

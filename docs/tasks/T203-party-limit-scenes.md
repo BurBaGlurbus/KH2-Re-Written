@@ -1,5 +1,7 @@
 # T203 — Party limits run from the second deck
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-20, requested by burba in the project chat (follow-on to T202: "make
 picking a summon, a Party entry and a party limit actually do their action after the menu
 closes, recovered 1:1 from the exe"). Gate: development of the test room only; no final

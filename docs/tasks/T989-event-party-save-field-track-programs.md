@@ -1,10 +1,14 @@
 # T989 — A room's save gives a cutscene its party, Drive form and weapons; the field track carries on; effect programs 134 and 193 (#177, #182)
 
-- **ID:** T989
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T982, T987, T988
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-open` off local main b1ba17a1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T989 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T982, T987, T988 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-open` off local main b1ba17a1 |
 
 burba (2026-11-27): "do everything thats still open and reduce tests". This record takes T988's open items; T990 and T991 take the rest.
 

@@ -1,10 +1,14 @@
 # T1374 — Other players as real Soras in the room and Gummi ships on the world map (host API 1.7)
 
-- **ID:** T1374
-- **Gate:** none moved (mod hooks; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16: use Kingdom Hearts: Connected's own code so the game understands two Soras walking around and meeting each other, and build what was not built yet; for the KH2 Multiplayer code mod, its record `MP-005` in that mod's repository)
-- **Prerequisites:** T1372 (host API 1.6: net, session), KHC's duel code (`rival_play.rs`, `duel_sync.rs`, `duel_wire.rs` in KHC's tree, read from a local backup of that repository), `test_room/rival.rs`
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `e8c7f1ee` with that checkout's uncommitted work of other threads (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1374 |
+| **Gate** | none moved (mod hooks; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16: use Kingdom Hearts: Connected's own code so the game understands two Soras walking around and meeting each other, and build what was not built yet; for the KH2 Multiplayer code mod, its record `MP-005` in that mod's repository) |
+| **Prerequisites** | T1372 (host API 1.6: net, session), KHC's duel code (`rival_play.rs`, `duel_sync.rs`, `duel_wire.rs` in KHC's tree, read from a local backup of that repository), `test_room/rival.rs` |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `e8c7f1ee` with that checkout's uncommitted work of other threads (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game runs `f1` to `f4` (logs, room/world map/title captures), the test mods folders `party-host`, `party-guest`, the script `run-field.sh` that starts both whole games (launcher, title, world map, room).
 

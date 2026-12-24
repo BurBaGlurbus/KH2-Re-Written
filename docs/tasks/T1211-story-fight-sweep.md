@@ -1,10 +1,14 @@
 # T1211: fight-skip tour aids and a sweep of every story fight step after Day 5
 
-- ID: T1211
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1208, T1209, T1210
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 9aef320d
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1211 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1208, T1209, T1210 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 9aef320d |
 
 ## Problem
 

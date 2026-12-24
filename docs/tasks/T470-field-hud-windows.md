@@ -1,5 +1,7 @@
 # T470 — Field HUD: EXP popup, NEXT EXP, munny window, information bar, navigation map
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba in the project thread (GitHub issue #183). Gate: field HUD; no final gate is inferred.
 Prerequisites: T420 (GPU HUD canvas), the level-up panels and treasure windows (`visual::level_up`, `visual::treasure_info`), `visual::hud_slots`. Build identity: local `main` from `5165968` plus this change, package 0.1.2. Source: the selected Steam KH2FM build (Steam build 15194255); the install was only read.
 

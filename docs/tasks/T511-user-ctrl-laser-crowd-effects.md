@@ -1,5 +1,7 @@
 # T511 — The UserCtrl effect programs and the crowd of lasers' look
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator (GitHub issue #65).
 Gate: effects (P20 work); no gameplay gate moves. Prerequisites: T150 (effect VM), T444 (the final
 Xemnas's crowd of lasers), T510. Build: local `main` at `9a8e6333` plus T510 and this change, built

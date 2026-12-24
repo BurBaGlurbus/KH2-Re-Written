@@ -1,5 +1,7 @@
 # T602 — King Mickey: his events, Sora's body under him, the friends after the revive, his abilities
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's issue pass. Issue #187. Gate: development of the
 test room's Mickey turn; no final gate is inferred. Prerequisites: T483, T501, T572, T591. Build identity: detached
 worktree from local `main` `22bd9d56`, package 0.1.2. Source: the selected Steam KH2FM build (Steam build 15194255),

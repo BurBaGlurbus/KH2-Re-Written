@@ -1,10 +1,14 @@
 # T1299 — Zexion's capture takes Sora, so his book comes (#190)
 
-- **ID:** T1299
-- **Gate:** G-BOSS, no gate advanced
-- **Owner:** Claude (issues pass 2026-12-14, round 3)
-- **Prerequisites:** T1063 (enemy reaction commands), T448 (boss decks)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1299 |
+| **Gate** | G-BOSS, no gate advanced |
+| **Owner** | Claude (issues pass 2026-12-14, round 3) |
+| **Prerequisites** | T1063 (enemy reaction commands), T448 (boss decks) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite on local `main` |
 
 Private evidence (outside the checkout): the pass's script listings of B_EX370 and B_EX410 (`tmpex`), the object rows printed by `objentry_row`, and the run logs `zx3`..`zx12` in the pass's run folder.
 

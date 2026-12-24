@@ -1,10 +1,14 @@
 # T1244: Hollow Bastion's rock (hb21, FM_MAP1_ROCK_OFF) breaks and sets its flag
 
-- ID: T1244
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 7fa259d2
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1244 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 7fa259d2 |
 
 ## Problem
 

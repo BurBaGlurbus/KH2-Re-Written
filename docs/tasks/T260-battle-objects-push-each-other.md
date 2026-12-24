@@ -1,5 +1,7 @@
 # T260 — Battle objects push each other apart (Final Form's combo no longer runs through the enemy)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("final forms combo isnt like the original he
 just attacks in place you need to recrate it 1:1 using ghidra"), with the coordinator's note to check Valor, Master
 and Antiform the same way. Gate: development of the test room's combat; no final gate is inferred. Prerequisites:

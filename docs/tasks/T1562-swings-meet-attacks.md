@@ -1,12 +1,16 @@
 # T1562: Sora's swings meet the attacks of others
 
-- ID: T1562
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T069 (guard), T1527
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 530b424d
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list17/g1/r27` (step 739 before), `runs/list18/g1/r0` (after); routines in `dec10`; the listing of Hercules' script in `lst`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1562 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T069 (guard), T1527 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 530b424d |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list17/g1/r27` (step 739 before), `runs/list18/g1/r0` (after); routines in `dec10`; the listing of Hercules' script in `lst` |
 
 ## What was wrong
 

@@ -1,5 +1,7 @@
 # T381 — The 1.0 sandbox: title, Continue, every world, no story flags
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread (the 1.0 update post: "the game just putting you in the title sequence instantly like a normal game ... just have a Continue button, and it drops you in the world map with every world accessible with all enemy spawns"; then "no story flags at all"). Gate: development of the launch flow and the field's spawns; no final gate is inferred. Prerequisites: T328, T347, T269-T273. Build identity: branch `claude/project-thread-w5rya3` from local `main` at `c9fea04` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 
 Private evidence (outside the checkout): runs under `%USERPROFILE%\kh2-1.0-out\` (`t5` title captures, `w1` world map, `L1t`/`L1w`/`L1r.jsonl` the launcher chain, `r-*.jsonl` and `ct1` field areas, `end.txt` the story-end program table, `img\img8.png` the title's row image).

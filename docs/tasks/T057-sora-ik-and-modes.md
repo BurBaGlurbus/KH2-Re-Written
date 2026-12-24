@@ -1,5 +1,7 @@
 # T057 — Sora IK, constraints, field/battle modes and root motion
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-08. Gates P15/P18/P21 (test-room scope). Starts from T056 (`accfa30`). User report with a reference image: Sora's IK and animations looked wrong; the reference shows field-mode Sora walking upright with relaxed arms and no Keyblade. The user also asked where to launch the game.
 
 ## Prerequisites / source

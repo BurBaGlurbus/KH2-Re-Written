@@ -1,5 +1,7 @@
 # T224 — The boss's script effects on the tracked effect path
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep making this until
 there's nothing left to do", then "keep going"), from T223's finding. Gate: enemy AI and VFX
 (P19/P20 work; nothing here is inferred as a gate pass). Prerequisites: T206, T207 (the summon's

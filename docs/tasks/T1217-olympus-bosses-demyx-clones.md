@@ -1,10 +1,14 @@
 # T1217: Olympus' boss and clone fights end by their own missions: the defeat aid takes bosses and script-made enemies, and made enemies leave the list when gone
 
-- ID: T1217
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1215
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 14d1a10f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1217 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1215 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 14d1a10f |
 
 ## Problem
 

@@ -1,5 +1,7 @@
 # T179 — World map: gated land reactions and program-id jumps
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-18. Issues #87 / #89
 (part of #81). Gate: none passed; PROGRESS toward the world map work.
 Prerequisites: T178. Branch `claude/project-thread-9zxl2w-gates`, stacked

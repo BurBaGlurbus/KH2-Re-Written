@@ -1,5 +1,7 @@
 # T1060 — A grabbed script object plays the grab, not its own clip (Riku's Reflect)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba ("all enemy reaction commands"). Gate: combat (P19
 work); no gameplay gate moves. Prerequisites: T436–T448 (enemy and boss reaction commands), T444
 (final Xemnas's crowd of lasers). Build: local `main` at `5a0a5b3d` plus this change, built in the

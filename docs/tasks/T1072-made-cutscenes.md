@@ -1,5 +1,7 @@
 # T1072 — A mod's made cutscene plays in the game
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-28, requested by burba in the project thread (the Cutscene Maker's phase 2; on a card the same day he chose that a made scene starts from the Theater and the Studio's Play, when the player enters a chosen room, and in place of one of the game's scenes), brief from the project's coordinator. Gate: none (a rewrite addition; the original has no mods or made scenes); no gameplay gate moves. Prerequisites: the mods system (T729–T752), Mythril Studio and its Cutscene Maker (phase 1 and pass 2, Mythril Studio's `docs/cutscene-maker.md`), mod formats (T1071). Build: local `main` at `985b7be7` with other sessions' uncommitted work in the tree (left alone), Rust 1.99.0 Windows MSVC; Mythril Studio at its `main` `49e5e70` with its uncommitted Cutscene Maker. Source: the owner's selected install, read only.
 
 [rewrite design] throughout: the original has no made scenes. A made scene is sampled from its document; it is not turned into event script commands.

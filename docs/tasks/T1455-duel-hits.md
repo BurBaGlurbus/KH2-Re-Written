@@ -1,10 +1,14 @@
 # T1455 — Duels between the players' Soras (host API 1.9), Kingdom Hearts: Connected's duel hits
 
-- **ID:** T1455
-- **Gate:** none moved (mod hooks and a rewrite-design multiplayer feature; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-19: "during 1v1 duels it should use the same way duels were handled in kh connected's repo ... just copy that battle duel code so it works in here"; for the KH2 Multiplayer code mod, its record `MP-007` in that mod's repository)
-- **Prerequisites:** T1374 (other players as real Soras, host API 1.7), T1375/T1376 (their spells and blows on enemies), KHC's duel code: `source/khc/src/room/duel_hits.rs`, `duel_rules.rs`, `ruleset.rs` (the KH2 parts), `duel_match.rs`, `duel_match_room.rs`, `duel_rewind.rs` (`DodgePolicy`), read from a local bundle of KHC's repository at `3403c41`
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `d289f824` with that checkout's uncommitted work of other threads (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1455 |
+| **Gate** | none moved (mod hooks and a rewrite-design multiplayer feature; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-19: "during 1v1 duels it should use the same way duels were handled in kh connected's repo ... just copy that battle duel code so it works in here"; for the KH2 Multiplayer code mod, its record `MP-007` in that mod's repository) |
+| **Prerequisites** | T1374 (other players as real Soras, host API 1.7), T1375/T1376 (their spells and blows on enemies), KHC's duel code: `source/khc/src/room/duel_hits.rs`, `duel_rules.rs`, `ruleset.rs` (the KH2 parts), `duel_match.rs`, `duel_match_room.rs`, `duel_rewind.rs` (`DodgePolicy`), read from a local bundle of KHC's repository at `3403c41` |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `d289f824` with that checkout's uncommitted work of other threads (not part of this change). |
 
 Private evidence (private storage outside the checkout, the multiplayer mod's scratch folder): the two-game runs `duel4` to `duel8` and `reg1` (logs, room logs, captures), the test mods folders `duel-host`, `duel-guest`, the script `run-duel2.sh` and the exe it ran.
 

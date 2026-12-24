@@ -1,5 +1,7 @@
 # T171 — Debug menu: enemy animation preview tabs, search and skeleton
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat. Gate:
 development of the test room only; no gameplay acceptance is inferred.
 Prerequisites: the enemy gallery (T110-era preview) and the F3 debug menu. Build

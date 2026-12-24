@@ -1,15 +1,10 @@
 # T734 — OpenKH mods: every `listpatch` table, `synthpatch` and `spawnpoint`
 
-Owner Claude, 2026-11-19. Third part of burba's "make everything compatible so it works as easy as 1 2 3" (T732,
-T733 before it), on branch `wt/openkh-mods` (the OpenKH half of the mod work, stacked on `wt/kh2mod`). Gate: none
-advanced; no game rule changes: the tables are the installed game's, changed only by a mod the player turned on.
-Prerequisites: T733. Build identity: `wt/openkh-mods` at `86f1ccf7`, package 0.1.2, Rust 1.99.0. Source: the
-owner's Steam KH2FM, read only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6b9b89973360877a5d96`:
-`OpenKh.Patcher/PatcherProcessor.cs` (`PatchList`, `PatchSynth`, `PatchSpawnPoint`, `worldIndexMap`,
-`wentNameMap`), `OpenKh.Kh2/BaseTable.cs`, `OpenKh.Kh2/SystemData/Pref/{BasePrefTable,Sstm,Prty,Fmab}.cs`,
-`OpenKh.Kh2/SystemData/{Went,Shop,Arif,Memt}.cs`, `OpenKh.Kh2/Battle/{Lvpm,LvpmHelper}.cs`,
-`OpenKh.Kh2/{Objentry,Slct,Localset,Jigsaw,Place,Soundinfo,Libretto}.cs`, `OpenKh.Kh2/Mixdata/*_LP.cs`,
-`OpenKh.Kh2/Ard/SpawnPoint.cs`, `docs/tool/GUI.ModsManager/{creatingMods,listpatch_information}.md`.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-19. Third part of burba's "make everything compatible so it works as easy as 1 2 3" (T732, T733 before it), on branch `wt/openkh-mods` (the OpenKH half of the mod work, stacked on `wt/kh2mod`). Gate: none advanced; no game rule changes: the tables are the installed game's, changed only by a mod the player turned on.
+
+Prerequisites: T733. Build identity: `wt/openkh-mods` at `86f1ccf7`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6b9b89973360877a5d96`: `OpenKh.Patcher/PatcherProcessor.cs` (`PatchList`, `PatchSynth`, `PatchSpawnPoint`, `worldIndexMap`, `wentNameMap`), `OpenKh.Kh2/BaseTable.cs`, `OpenKh.Kh2/SystemData/Pref/{BasePrefTable,Sstm,Prty,Fmab}.cs`, `OpenKh.Kh2/SystemData/{Went,Shop,Arif,Memt}.cs`, `OpenKh.Kh2/Battle/{Lvpm,LvpmHelper}.cs`, `OpenKh.Kh2/{Objentry,Slct,Localset,Jigsaw,Place,Soundinfo,Libretto}.cs`, `OpenKh.Kh2/Mixdata/*_LP.cs`, `OpenKh.Kh2/Ard/SpawnPoint.cs`, `docs/tool/GUI.ModsManager/{creatingMods,listpatch_information}.md`.
 
 Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-lists`: one installed table of every kind,
 named by kind; `dump-files2`, `dump-files3`: every world's `soundinfo` and `libretto`, `menu/us/mixdata.bar`;

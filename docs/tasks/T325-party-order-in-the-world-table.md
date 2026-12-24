@@ -1,5 +1,7 @@
 # T325 — A Party swap goes into the world's table; locked members
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work on issues on the github"). Issue #34. Gate: development
 of the camp and the test room; no final gate is inferred. Prerequisites: T220, T323. Build identity: local `main` after `a62da28`
 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.

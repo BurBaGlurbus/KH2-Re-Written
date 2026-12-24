@@ -1,10 +1,14 @@
 # T1213: the defeat command goes through the game's own death path; 23 of the skipped story fights now end by themselves
 
-- ID: T1213
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1212
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 7d659897
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1213 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1212 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 7d659897 |
 
 ## Problem
 

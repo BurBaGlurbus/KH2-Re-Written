@@ -1,4 +1,32 @@
-# Source enemy roster and animation action inspection
+<h1 align="center">Source enemy roster and animation action inspection</h1>
+
+<p align="center">
+  <b>The enemies, actions and motions found in the installed game files.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="package-inspection.md">Packages</a> ·
+  <a href="image-inspection.md">Images</a> ·
+  <a href="model-inspection.md">Models</a> ·
+  <a href="managed-inspection.md">Managed code</a> ·
+  <a href="native-inspection.md">Native code</a> ·
+  <a href="../../tools/README.md">Tools</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Roster identity](#roster-identity)
+- [Named action and motion candidates](#named-action-and-motion-candidates)
+- [Motion argument and scheduler continuation](#motion-argument-and-scheduler-continuation)
+- [MSET routing](#mset-routing)
+- [Raw matrix animation inspection](#raw-matrix-animation-inspection)
+- [Remaining requirements](#remaining-requirements)
+- [Executable ordinary enemy combat](#executable-ordinary-enemy-combat)
+
+</details>
 
 The development gallery reads the installed KH2FM object, journal, model,
 animation and script records. Source action names and motion candidates are
@@ -35,15 +63,9 @@ completed both read-only audits. No installed game was launched or written.
 
 ## Roster identity
 
-The pinned [OpenKH journal character layout](https://github.com/OpenKH/OpenKh/blob/7a3b945c538d32c6a285128c98aefba093f52ceb/OpenKh.Kh2/Jiminy/Char.cs)
-provides a direct object ID at record offset `+0x0c` and journal display motion
-at `+0x0e`. This supports a direct join to installed object entries; the object
-entry's gameplay character/status field is a different identity. Journal
-categories distinguish Heartless and Nobodies. The pinned
-[object entry types](https://github.com/OpenKH/OpenKh/blob/7a3b945c538d32c6a285128c98aefba093f52ceb/OpenKh.Kh2/Objentry.cs)
-also include ordinary enemy categories, but an enemy type alone does not prove
-Heartless/Nobody membership, story reachability or ordinary-versus-special
-semantics. Unresolved candidate records must remain visible in the inventory.
+The pinned [OpenKH journal character layout](https://github.com/OpenKH/OpenKh/blob/7a3b945c538d32c6a285128c98aefba093f52ceb/OpenKh.Kh2/Jiminy/Char.cs) provides a direct object ID at record offset `+0x0c` and journal display motion at `+0x0e`. This supports a direct join to installed object entries; the object entry's gameplay character/status field is a different identity.
+
+Journal categories distinguish Heartless and Nobodies. The pinned [object entry types](https://github.com/OpenKH/OpenKh/blob/7a3b945c538d32c6a285128c98aefba093f52ceb/OpenKh.Kh2/Objentry.cs) also include ordinary enemy categories, but an enemy type alone does not prove Heartless/Nobody membership, story reachability or ordinary-versus-special semantics. Unresolved candidate records must remain visible in the inventory.
 
 Shared model names can identify the same visual assets across variants. They
 do not establish identical AI, stats, animation routing or spawn conditions.
@@ -124,16 +146,9 @@ effects, texture events, contact windows and transitions need comparisons.
 
 ## Raw matrix animation inspection
 
-The first broad source scan exposed type-one raw skeletal animations that the
-previous interpolated reader rejected. The new bounded raw reader preserves
-the source header, complete bone-matrix and position-matrix tables and extra
-span. It uses the pinned OpenKH Motion layout and an explicit discrete stored
-matrix inspection profile. Sampling subtracts the declared start frame before
-flooring/clamping the matrix index. The declared timeline must span the full
-stored frame table with an inclusive or exclusive endpoint; an unknown relationship
-remains a failure. The v2 inspection profile holds the last stored pose at the
-exclusive endpoint. Nonzero starts
-were found in actual source records and are covered by generated regressions.
+The first broad source scan exposed type-one raw skeletal animations that the previous interpolated reader rejected. The new bounded raw reader preserves the source header, complete bone-matrix and position-matrix tables and extra span. It uses the pinned OpenKH Motion layout and an explicit discrete stored matrix inspection profile.
+
+Sampling subtracts the declared start frame before flooring/clamping the matrix index. The declared timeline must span the full stored frame table with an inclusive or exclusive endpoint; an unknown relationship remains a failure. The v2 inspection profile holds the last stored pose at the exclusive endpoint. Nonzero starts were found in actual source records and are covered by generated regressions.
 
 Private `raw-oracle-02.json` compares 69 retained motions, 209,922 animation
 matrices, 794 position matrices and 3,371,456 complete words against an

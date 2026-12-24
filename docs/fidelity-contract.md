@@ -1,8 +1,23 @@
-# P00 fidelity and scope contract
+<h1 align="center">P00 fidelity and scope contract</h1>
+
+<p align="center">
+  <b>What the rewrite covers, and what counts as proof that it matches the original.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <b>Fidelity contract</b> ·
+  <a href="research/source-and-release-policy.md">Source policy</a> ·
+  <a href="research/supported-builds.md">Supported builds</a> ·
+  <a href="release/provenance.md">Provenance</a> ·
+  <a href="release/publishing.md">Publishing</a>
+</p>
 
 Authority: [user-supplied roadmap](https://docs.google.com/document/d/1lewKD-h2ZVOOES1qugUgj82QVMybWwb8sqK3ed-4wPI/edit?tab=t.0), and the user's 2026-10-03 instruction to start P00 and continue, clarified as "only kh2fm nothing else and use steam files". Execution is authorized; unresolved product choices below are not presented as user approvals.
 
-Status: DRAFT WITH CONFIRMED CORE SCOPE. P00 final acceptance awaits the comparison configuration and remaining user choices. Independent source inspection and platform smoke work are allowed by P00's failure route.
+> [!NOTE]
+> Status: DRAFT WITH CONFIRMED CORE SCOPE. P00 final acceptance awaits the comparison configuration and remaining user choices. Independent source inspection and platform smoke work are allowed by P00's failure route.
 
 | Dimension | Contract / current evidence | Confidence | Verification and owner |
 |---|---|---|---|

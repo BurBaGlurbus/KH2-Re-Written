@@ -1,9 +1,13 @@
 # T1385: mods' menus flickered on the title screen
 
-- **Gate:** mods (code mods' HUD off the field); no gameplay gate advanced.
-- **Owner:** Claude (thread "Mirage Arena hub", for burba).
-- **Prerequisites:** T1076 (mods' HUD on the title and world map).
-- **Build/source identity:** local main after dbdc5e03; the selected install of 1.5+2.5 validated at each run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | mods (code mods' HUD off the field); no gameplay gate advanced. |
+| **Owner** | Claude (thread "Mirage Arena hub", for burba). |
+| **Prerequisites** | T1076 (mods' HUD on the title and world map). |
+| **Build/source identity** | local main after dbdc5e03; the selected install of 1.5+2.5 validated at each run. |
 
 ## What changed
 

@@ -1,9 +1,13 @@
 # T1337: Gummi missile guns (0x1f9/0x1fa) and the lock-on (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1330 (gun blocks), T1335 (bomb guns), T1336 (damage factor).
-- Build/source identity: local main after 3e000968; installed Steam KH2FM PC exe, selected source validated at the runs.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1330 (gun blocks), T1335 (bomb guns), T1336 (damage factor). |
+| **Build/source identity** | local main after 3e000968; installed Steam KH2FM PC exe, selected source validated at the runs. |
 
 ## What the executable does
 

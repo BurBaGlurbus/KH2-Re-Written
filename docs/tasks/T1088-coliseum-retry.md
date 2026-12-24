@@ -1,5 +1,7 @@
 # T1088 — Retry from the Coliseum's repeat-clear list, and the ceremony's notices (#197)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T557 (the
 Quit / Retry list), T558 (the ceremony's gifts), T1086 (the gifts' notice). Build identity: local `main` at

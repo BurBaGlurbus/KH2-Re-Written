@@ -1,5 +1,7 @@
 # T725 — The preloader during play: rooms next door, sounds, summons; a Skate 3 step in the quick start
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15, burba (through the project coordinator): "the preloader should be preloading load
 times and rooms and models and worlds and sounds music all that stuff so that theres no lag", then "also make
 another option after asking if you want to preload, make it ask if you wanna locate your skate 3 for skate 3
@@ -69,12 +71,8 @@ T723 build) and `preload-summon2*` (this build).
 | `cargo fmt --all --check`, `cargo clippy -p main -p visual -p data -p audio --all-targets --locked -- -D warnings`, `cargo test -p main --lib read_ahead` (1 test), release build with `skate3` | PASS |
 | Skate 3 step by hand (picker, skip, settings rows), real door play with the iris, installed-game comparison | NOT RUN |
 
-Uncertainty: in real door play the area decode already ran under the 71-frame iris close (about 1.2 s), so on
-this PC the doors did not hold black for long before; the read-ahead pays off where a decode outlasts the iris
-(slower disks or CPUs, a busy PC) and in warps. The first summon of a session still builds its meshes and
-textures on the game's thread (the 60-232 ms left). The iris-opening frames after a door (GPU uploads of the new
-area, 50-150 ms) are unchanged, as is the capture-kit rebuild an area with new captors starts
-(`boss::area_captures` → `base_kit_changed`). World entry (another world, the world map) still decodes at its
-loading screen; there is no prefetch from the world map into a world. Verdict: PASS for the measured load and
-summon timings; PARTIAL for "no lag" as a whole. Next: GPU upload of an area while the iris opens, the first
-summon's meshes, world-map → world prefetch.
+Uncertainty: in real door play the area decode already ran under the 71-frame iris close (about 1.2 s), so on this PC the doors did not hold black for long before; the read-ahead pays off where a decode outlasts the iris (slower disks or CPUs, a busy PC) and in warps. The first summon of a session still builds its meshes and textures on the game's thread (the 60-232 ms left).
+
+The iris-opening frames after a door (GPU uploads of the new area, 50-150 ms) are unchanged, as is the capture-kit rebuild an area with new captors starts (`boss::area_captures` → `base_kit_changed`). World entry (another world, the world map) still decodes at its loading screen; there is no prefetch from the world map into a world.
+
+Verdict: PASS for the measured load and summon timings; PARTIAL for "no lag" as a whole. Next: GPU upload of an area while the iris opens, the first summon's meshes, world-map → world prefetch.

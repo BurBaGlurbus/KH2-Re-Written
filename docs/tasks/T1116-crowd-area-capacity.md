@@ -1,5 +1,7 @@
 # T1116 — A crowd makes its real enemies only within the area's capacity (#186)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gate moves. Prerequisites: T501 (event crowds), the M_EX660 charge
 trace (#186 comment of 2026-12-03), `area_enemies`' used-capacity count (1:197 `trap_area_cost_rest`). Build identity:

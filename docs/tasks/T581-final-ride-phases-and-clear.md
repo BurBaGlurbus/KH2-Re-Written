@@ -1,5 +1,7 @@
 # T581 — Final ride (Xemnas's dragon): Megalaser, Energy gauge, rail phases and the clear (#171)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread (issue #171, the dragon ride 1:1 with the Steam PC
 KH2FM), briefed by the coordinator to resume the stopped session's worktree. Gate: development of the final ride
 (issue #171); no final gate is inferred. Prerequisites: T490 (minigame crate, `MG_EHSidecar` ride, vehicle deck),

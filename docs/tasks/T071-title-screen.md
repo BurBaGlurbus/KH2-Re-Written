@@ -1,5 +1,7 @@
 # T071 — Title screen: layout player, GPU 2D drawing, title task and pad mapping
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (front-end scope). Starts from T070. User request: rebuild the main menu (title) and pause menu 1:1, with all sounds, music and controller controls.
 
 ## Prerequisites / source

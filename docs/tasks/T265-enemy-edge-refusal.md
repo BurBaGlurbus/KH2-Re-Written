@@ -1,5 +1,7 @@
 # T265 — Grounded objects that refuse to step off an edge
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project thread ("you can keep going"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T219 (map body), T262 (map bodies for ordinary
 enemies), T264. Build identity: local `main` after `119bf85`, package 0.1.2, release launcher with the `skate3`

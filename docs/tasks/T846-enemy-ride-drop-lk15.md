@@ -1,10 +1,14 @@
 # T846 — An enemy dropped onto Groundshaker's mesh: the second actor is a still prop (#155)
 
-- **ID:** T846
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 21)
-- **Prerequisites:** T822 (`KH2RW_TOUR_RIDE_BODY`), T821
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at local main 9402acfd (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T846 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 21) |
+| **Prerequisites** | T822 (`KH2RW_TOUR_RIDE_BODY`), T821 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at local main 9402acfd (no code change) |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\lk15-enemy` and `lk15-enemy.jsonl`. The command:
 

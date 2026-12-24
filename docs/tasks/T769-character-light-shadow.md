@@ -1,5 +1,7 @@
 # T769 — Characters lit by the area's light table; the shadow scaled by the light
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-25, burba through the project coordinator (round 2 of T768: "keep going toward 1:1, use
 Ghidra"). Gate: presentation only (no rule changes). Prerequisites: T768. Build identity: local `main` after
 `646b4c42` plus this change, release build of the shared folder. Source: the selected Steam KH2FM build, validated by

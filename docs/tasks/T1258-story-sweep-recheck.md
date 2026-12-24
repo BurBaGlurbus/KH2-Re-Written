@@ -1,10 +1,14 @@
 # T1258: the story mission sweep, run again after the rule changes of T1215 to T1248
 
-- ID: T1258
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1215 to T1248
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); 281dc84a with T1246 to T1248 (the same code as 7fc1e3eb), then with T1249
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1258 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1215 to T1248 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); 281dc84a with T1246 to T1248 (the same code as 7fc1e3eb), then with T1249 |
 
 ## Why
 

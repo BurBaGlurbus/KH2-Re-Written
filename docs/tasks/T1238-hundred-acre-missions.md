@@ -1,10 +1,14 @@
 # T1238: 100 Acre Wood's three first-visit games play through; Balloon Bounce's win reaches the area's mission
 
-- ID: T1238
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1237, T490 (the Pooh games)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 7cee6ff7
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1238 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1237, T490 (the Pooh games) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 7cee6ff7 |
 
 ## Problem
 

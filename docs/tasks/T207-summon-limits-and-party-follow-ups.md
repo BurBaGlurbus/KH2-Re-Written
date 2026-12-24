@@ -1,5 +1,7 @@
 # T207 — Summons, summon limits and party follow-ups
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("finish all summons, limits,
 and party stuff until its 1:1 using ghidra"), handed over by the project's coordinator session.
 Gate: development of the test room only; no final gameplay acceptance is inferred.

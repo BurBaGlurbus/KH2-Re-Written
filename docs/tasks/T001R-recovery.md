@@ -1,5 +1,7 @@
 # T001R — P04 clean-checkout and backup recovery evidence
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Date 2026-10-03. Owner Codex. Dependency T001 foundation commit `3135a9526f52cff0813567e7b930796357dc3b50`. Objective: prove the authored source and pinned dependencies can be recovered without `.local/` research, installed game bytes or private captures.
 
 Created and verified an independent complete Git bundle outside the checkout under `%LOCALAPPDATA%/KH2FinalRewrite/backups/foundation-20261003/foundation.bundle`. Restored `codex/roadmap-foundation` from that bundle into `recovered-checkout` in the same external backup root. The restored checkout contains project source, synthetic BMP, lockfile and records, with no `.local/tools` or installed-source data.

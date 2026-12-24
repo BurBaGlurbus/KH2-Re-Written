@@ -1,10 +1,13 @@
 # T1312: Xemnas's skyscraper chain after Facedown (561) runs in the room (#190)
 
-- Gate: #190 (bosses' reaction commands), follows T409.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T409, T1311.
-- Build/source identity: local main after a49d79b1; installed Steam KH2FM PC exe, selected source validated at every
-  run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (bosses' reaction commands), follows T409. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T409, T1311. |
+| **Build/source identity** | local main after a49d79b1; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

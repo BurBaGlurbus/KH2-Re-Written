@@ -1,5 +1,34 @@
-# Terms for code mods
+<h1 align="center">Terms for code mods</h1>
 
+<p align="center">
+  <b>Open source, always free, and no game files.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <b>Terms</b>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [1. Publish the source, under an open-source license](#1-publish-the-source-under-an-open-source-license)
+- [2. Always free](#2-always-free)
+- [3. Post it anywhere](#3-post-it-anywhere)
+- [4. Never include another game's files](#4-never-include-another-games-files)
+- [5. What the game checks, and what it cannot](#5-what-the-game-checks-and-what-it-cannot)
+- [6. The game's own license](#6-the-games-own-license)
+
+</details>
+
+> [!IMPORTANT]
 > **Draft for the owner to approve.** Written 2026-11-27 from the owner's request:
 > "all mods made must be open source and NEVER paid for ... it can be posted
 > anywhere". Nothing here is final until the owner says so.

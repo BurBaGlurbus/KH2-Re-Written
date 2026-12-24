@@ -1,5 +1,7 @@
 # T636 — The event player draws in the field's scene frame: actors on the map, no mirror
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 event player; no final gate is inferred. Prerequisites: T090 (the first event player and its mirror), T590 (actors
 drawn, the mirrored poster), T614 (tt10 524 showed no actor), T632 (event actors in map collision; found the frames

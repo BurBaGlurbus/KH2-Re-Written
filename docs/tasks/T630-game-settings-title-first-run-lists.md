@@ -1,5 +1,7 @@
 # T630 — Game Settings: open from the title, the first run's keyboard layout question, the lists on the game's layouts, Before You Stream...
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for GitHub issue #188 (requested by burba). Gate: PC settings;
 no final gate is inferred. Prerequisites: T521 (the overlay), T599 (what opens it), T611 (the pages' own layouts).
 Build identity: detached worktree from local `main` `9a6d0890` plus this change, package 0.1.2, Rust 1.99.0

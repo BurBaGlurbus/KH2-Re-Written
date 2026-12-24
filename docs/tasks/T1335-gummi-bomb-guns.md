@@ -1,9 +1,13 @@
 # T1335: Gummi bomb guns (0x1f3..0x1f5) (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1330 (gun blocks), T1334 (player shot looks).
-- Build/source identity: local main after 2614a294; installed Steam KH2FM PC exe, selected source validated at the runs.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1330 (gun blocks), T1334 (player shot looks). |
+| **Build/source identity** | local main after 2614a294; installed Steam KH2FM PC exe, selected source validated at the runs. |
 
 ## What the executable does
 

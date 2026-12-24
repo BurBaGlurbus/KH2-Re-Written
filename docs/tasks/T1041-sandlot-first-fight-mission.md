@@ -1,10 +1,14 @@
 # T1041 — The Sandlot's first fight mission ends: trigger threads kept, Sora's damage record, 1:284 (#189)
 
-- **ID:** T1041
-- **Gate:** story progression (#189); no gate advanced
-- **Owner:** Claude (story chain thread, 2026-11-27)
-- **Prerequisites:** T1040
-- **Build/source identity:** Steam KH2FM build 15194255, source manifest 02; rewrite branch `wt/story-chain` after T1040
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1041 |
+| **Gate** | story progression (#189); no gate advanced |
+| **Owner** | Claude (story chain thread, 2026-11-27) |
+| **Prerequisites** | T1040 |
+| **Build/source identity** | Steam KH2FM build 15194255, source manifest 02; rewrite branch `wt/story-chain` after T1040 |
 
 ## What the original does
 

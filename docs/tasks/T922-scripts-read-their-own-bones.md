@@ -1,10 +1,14 @@
 # T922 — Enemy scripts read their own posed bones (`obj_apply_bone_matrix`); the dragon's aim points (#171)
 
-- **ID:** T922
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (thread for #171 / #169, 2026-11-26)
-- **Prerequisites:** T920, T921
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T922 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (thread for #171 / #169, 2026-11-26) |
+| **Prerequisites** | T920, T921 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751` |
 
 ## Findings
 

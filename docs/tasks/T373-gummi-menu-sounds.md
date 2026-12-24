@@ -1,5 +1,7 @@
 # T373 — The Gummi menu's sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread (the Gummi mode in pieces). Issue #142. Gate: development of the Gummi menu in the world map program; no final gate is inferred.
 Prerequisites: T370, T371. Build identity: local `main` after T372 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

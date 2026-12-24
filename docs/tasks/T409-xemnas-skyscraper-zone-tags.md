@@ -1,5 +1,7 @@
 # T409 — Xemnas's skyscraper fight in eh19: zone tags and his reaction command
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba through the coordinator ("fix the boss fight issue for Xemnas in the skyscraper room eh19, where Sora's hits do 0 damage", after T404). Gate: development of boss fights; no final gate is inferred. Prerequisites: T383, T404, T405. Build identity: branch `fix/xemnas-eh19-damage` from local `main` at `14c3848`, rebased onto local `main` at `95092c1` (T418), release. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
 
 Private evidence (outside the checkout): decompiles under `%LOCALAPPDATA%\KH2FinalRewrite\research\xemnas-20261106\out\` (`d1` element rate and damage, `d2` zone task, `d3` signal and helpers, `cf4.txt` the users of +0xcf4); tours `x1` to `x6` under `%USERPROFILE%\kh2-xemnas-out\runs\` (`bossrun.sh eh 19 59 208 <name> <ticks>`, `KH2RW_TOUR_LOW=1500`); T404's `s-xemnas` under `%USERPROFILE%\kh2-1.0-out\runs\`; B_EX170's script listing in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.

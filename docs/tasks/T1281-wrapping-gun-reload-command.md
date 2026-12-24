@@ -1,10 +1,13 @@
 # T1281: wrapping gun reload as a reaction command (#195)
 
-- Gate: #195 (Wrapping Room gun, YS::NMPLAYER), follows T1242.
-- Owner: issues pass 2026-12-13.
-- Prerequisites: T1242 (gun built, fire/reload motions, shot count).
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #195 (Wrapping Room gun, YS::NMPLAYER), follows T1242. |
+| **Owner** | issues pass 2026-12-13. |
+| **Prerequisites** | T1242 (gun built, fire/reload motions, shot count). |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). |
 
 ## What changed
 

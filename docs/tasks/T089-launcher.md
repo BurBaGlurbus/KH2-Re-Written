@@ -1,5 +1,7 @@
 # T089 — Launcher window: game folder, build check, test menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gate P22 (front-end scope, developer tooling). Starts from T086–T088 (boot splash, title edits, journal). User request: opening `kh2fm.exe` shows a KH2-styled menu that asks for the game folder, loads it, then asks how to test the game; the title test includes the Disney/Square Enix sequence; the NPC and battle rooms are merged into one test; fast and smooth.
 
 The launcher is a **rebuild addition**, not an original screen. Its look is our own design in a KH2-like style.

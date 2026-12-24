@@ -1,5 +1,7 @@
 # T298 — An event's depth of field (SeqFocus)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues", then "continue").
 Issue #151; a correction to T291. Gate: development of the event player; no final gate is inferred. Prerequisites: T099 (event
 player), T291 (the render passes). Build identity: local `main` after `01716cb`, package 0.1.2. Source: the selected Steam KH2FM

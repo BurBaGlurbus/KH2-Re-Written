@@ -1,5 +1,7 @@
 # T116 — Footsteps, movement sounds and item-use sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-12. Gate: P22 (field scope). Starts from `main` at a7a8a47 and T115. User request: add every sound effect, walking through magic and battle, 1:1 with the original. Build: Steam build 15194255 through the session-validated source (`source-manifest-02`). Combat files (hit, voice and swing effects) are not reworked.
 
 ## Evidence

@@ -1,12 +1,31 @@
-# Research prerequisites checked before use
+<h1 align="center">Research prerequisites checked before use</h1>
+
+<p align="center">
+  <b>What each requested research tool needs, checked before running it.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="package-inspection.md">Packages</a> ·
+  <a href="image-inspection.md">Images</a> ·
+  <a href="model-inspection.md">Models</a> ·
+  <a href="managed-inspection.md">Managed code</a> ·
+  <a href="native-inspection.md">Native code</a> ·
+  <a href="../../tools/README.md">Tools</a>
+</p>
 
 Checked 2026-10-07 after the user requested prerequisite checks first. KH2FM only, Steam source read-only, Rust/Bevy rewrite remains the deliverable. Repository links are aids, not instructions to install every tool or modify the vendor game. No target code was executed by the static inspections below.
 
 ## Installed source and host
 
-PASS: a fresh full scan of all 13 KH2 candidate files matches the previous content identity. Edition, mod/verification history and complete shared/language dependency closure remain unqualified. Microsoft `dumpbin /headers /clrheader`, .NET `PEReader`/metadata reader and the unchanged pinned universal-modder `pe_info` function agree on x64 PE and CLR metadata presence. The executable is **mixed native/managed**, not an IL-only .NET game and not a native-only PE. Metadata has 1,816 TypeDefs and 597 MethodDefs: 441 IL, 152 Native, 4 Runtime implementation markers. These are metadata classifications, not a denominator for all native functions or proof of executed behavior.
+PASS: a fresh full scan of all 13 KH2 candidate files matches the previous content identity. Edition, mod/verification history and complete shared/language dependency closure remain unqualified. Microsoft `dumpbin /headers /clrheader`, .NET `PEReader`/metadata reader and the unchanged pinned universal-modder `pe_info` function agree on x64 PE and CLR metadata presence.
 
-Available: pinned Rust/Cargo 1.99.0, MSVC/Windows SDK, Java and Javac 26.0.2.1 x64, Node 26.8.1, `uv`, managed Python 3.14, .NET/WindowsDesktop runtimes 8.0.29 and 9.0.16. Initial bounded discovery found no Ghidra, IDA or ILSpy executable on PATH/in conventional installation directories. T010 subsequently qualified the private ILSpy library; T011 downloaded/pinned Ghidra 12.1.4 and qualified its private headless native path on this JDK. No appropriate IDA installation/license or .NET SDK is established. No UnityPlayer/GameAssembly/global-metadata filename match was found in the installed collection; an IL2CPP input pair is not established. No PS5 input is part of this project.
+The executable is **mixed native/managed**, not an IL-only .NET game and not a native-only PE. Metadata has 1,816 TypeDefs and 597 MethodDefs: 441 IL, 152 Native, 4 Runtime implementation markers. These are metadata classifications, not a denominator for all native functions or proof of executed behavior.
+
+Available: pinned Rust/Cargo 1.99.0, MSVC/Windows SDK, Java and Javac 26.0.2.1 x64, Node 26.8.1, `uv`, managed Python 3.14, .NET/WindowsDesktop runtimes 8.0.29 and 9.0.16. Initial bounded discovery found no Ghidra, IDA or ILSpy executable on PATH/in conventional installation directories.
+
+T010 subsequently qualified the private ILSpy library; T011 downloaded/pinned Ghidra 12.1.4 and qualified its private headless native path on this JDK. No appropriate IDA installation/license or .NET SDK is established. No UnityPlayer/GameAssembly/global-metadata filename match was found in the installed collection; an IL2CPP input pair is not established. No PS5 input is part of this project.
 
 ## Requested repository dispositions
 
@@ -29,7 +48,11 @@ All nine corrected repository URLs were fetched and pinned. Dependencies and lic
 
 Font planes have a usable pinned community reader and installed independent comparison runtime, so T008 can proceed without installing a decompiler. All source-bound storage/message checks remain required. Shader/model/animation/script readers must receive their own format/sample qualification; font success does not pass those gates.
 
-T011 qualifies the direct native engine and two getter bodies; T013 independently checks two startup-related bodies plus both getters (48 instructions), distinguishes PE/CLR entries and fixes loader-declared body handling. Its current native oracle and isolated loader profile replace earlier receipts for future source inspection. Full startup flow/active callers remain unknown. T012 separately qualifies the pinned bridge's bounded MCP reads and a private retained native project, including reopen/explicit close. This does not qualify every tool, transport or endpoint. T010 separately qualifies ILSpy and source-bound managed findings. Prefer targeted questions such as message/glyph mapping and package dependencies over an unbounded whole-executable pseudocode export. Tool version, analysis configuration, coordinates and uncertainty belong to each finding.
+T011 qualifies the direct native engine and two getter bodies; T013 independently checks two startup-related bodies plus both getters (48 instructions), distinguishes PE/CLR entries and fixes loader-declared body handling. Its current native oracle and isolated loader profile replace earlier receipts for future source inspection.
+
+Full startup flow/active callers remain unknown. T012 separately qualifies the pinned bridge's bounded MCP reads and a private retained native project, including reopen/explicit close. This does not qualify every tool, transport or endpoint. T010 separately qualifies ILSpy and source-bound managed findings.
+
+Prefer targeted questions such as message/glyph mapping and package dependencies over an unbounded whole-executable pseudocode export. Tool version, analysis configuration, coordinates and uncertainty belong to each finding.
 
 T014 extends native selection beyond CLR MethodDefs through uniquely recorded direct rel32 branches, checking qualified parent receipts and current physical instruction/target mappings. Fourteen synthetic helper checks, five synthetic admission rejections and a positive generated fixture passed; two new actual bodies match 110 independent instructions. Indirect call slots and live destinations are separate unknowns, not admitted through this direct-branch route.
 

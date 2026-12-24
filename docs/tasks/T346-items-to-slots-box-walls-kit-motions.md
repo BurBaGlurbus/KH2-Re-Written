@@ -1,5 +1,7 @@
 # T346 — Items go where the executable puts them, boxes stop at walls, a Keyblade change keeps Sora's other motions
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("commit to local main and continue working on issues on guthub"). Issues #79, #67,
 #69 (parts). Gate: development of the field in the test room; no final gate is inferred. Prerequisites: T337, T338, T341. Build identity: local `main`
 after `dec6d1c` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.

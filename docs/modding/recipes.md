@@ -1,4 +1,33 @@
-# Recipes you can write by hand: synthesis, puzzle pieces, the Journal, Gummi parts and scripts
+<h1 align="center">Recipes you can write by hand: synthesis, puzzle pieces, the Journal, Gummi parts and scripts</h1>
+
+<p align="center">
+  <b>Small JSON files that change the game's tables by name.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [How a recipe is read](#how-a-recipe-is-read)
+- [Synthesis (`create/synthesis/`)](#synthesis-createsynthesis)
+- [Puzzle pieces (`create/puzzles/`)](#puzzle-pieces-createpuzzles)
+- [The Journal (`create/journal/`)](#the-journal-createjournal)
+- [Gummi parts (`create/gummi/`)](#gummi-parts-creategummi)
+- [Scripts (`create/scripts/`)](#scripts-createscripts)
+- [Not there yet](#not-there-yet)
+
+</details>
 
 A mod's `create` folder holds **recipes**: small JSON files that say what to change. The
 game reads them when it loads the mod and makes the change to its own tables as it reads

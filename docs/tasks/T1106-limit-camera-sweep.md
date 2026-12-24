@@ -1,5 +1,7 @@
 # T1106 — A limit camera sweeps Sora out of the walls (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: party limits (P15 work) in the test room only; no gameplay gate moves. Prerequisites: T721 (limit cameras),
 T1105, the map collision port (`collision::solve_with`). Build identity: local `main` at `546fe640` plus this change,

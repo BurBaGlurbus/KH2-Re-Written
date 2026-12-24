@@ -1,9 +1,13 @@
 # T1348: Damage in no-game-over battles: the special battle scale (#216)
 
-- Gate: #216; Coliseum rounds (T550-T558).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: the damage formula (`player::combat::damage_with`), the world work (`trap_worldwork_get`, T550).
-- Build/source identity: local main after 75c03b88; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #216; Coliseum rounds (T550-T558). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | the damage formula (`player::combat::damage_with`), the world work (`trap_worldwork_get`, T550). |
+| **Build/source identity** | local main after 75c03b88; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

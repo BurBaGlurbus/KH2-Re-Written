@@ -1,5 +1,7 @@
 # T1081 — Pride Lands limits: Simba's limit loads on the lion, no Donald or Goofy limit for him (#191, #193)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-02, requested by burba through the project's coordinator ("work through github issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T721 (guest
 limits; Simba's left unloaded), T461 (the lion's dash; FUN_1403e7800's rule named, not built). Build identity:

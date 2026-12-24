@@ -1,11 +1,14 @@
 # T1507: The story drive picks the row of the list a mission's end opens (#221)
 
-- ID: T1507
-- Gate: P11 story progression (#221, item 1: one unbroken New Game run)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497 (the drive locks on in a mission), T1505 (the step's waited signal)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 8488a853 plus this change (test build `binK`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1507 |
+| **Gate** | P11 story progression (#221, item 1: one unbroken New Game run) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497 (the drive locks on in a mission), T1505 (the step's waited signal) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 8488a853 plus this change (test build `binK`) |
 
 ## Fault
 

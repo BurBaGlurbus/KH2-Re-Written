@@ -1,5 +1,7 @@
 # T1149 — Gummi flight: the goal's white flash clears the enemies, and the screen fades to white (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the Gummi flight only; no gate moves. Prerequisites: T901 (the goal sequence), T903. Build
 identity: local `main` at `c9f46a77` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a target

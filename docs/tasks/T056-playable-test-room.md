@@ -1,5 +1,7 @@
 # T056 — playable Sora test room
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-08. Gates P15/P16/P18/P19/P21 (test-room scope only). Starts from `main` at `510cbd6` (T055 merged). Read AGENTS.md, fidelity contract, milestones, unknowns, T053–T055 and the user-supplied rewrite guides before work. Goal: a native Windows Rust/Bevy room where the user controls Sora walking/running, jumping/landing and attacking with his own animations from the selected Steam install. KH2FM only; no Sora save exists (user, 2026-10-08).
 
 ## Prerequisites / source

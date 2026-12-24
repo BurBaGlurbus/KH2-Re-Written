@@ -1,11 +1,13 @@
 # T1290: the captures of the areas next door, read ahead (#208)
 
-- Gate: #208 (reaction prompt held back), follows T1255.
-- Owner: issues pass 2026-12-14.
-- Prerequisites: T1214, T1255.
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02). Local `main` at `d57d4428`
-  plus this change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #208 (reaction prompt held back), follows T1255. |
+| **Owner** | issues pass 2026-12-14. |
+| **Prerequisites** | T1214, T1255. |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). Local `main` at `d57d4428` plus this change. |
 
 ## Why
 

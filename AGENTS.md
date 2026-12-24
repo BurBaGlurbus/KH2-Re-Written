@@ -79,6 +79,12 @@ Nontrivial work requires a record in `docs/tasks/` with all of these:
 - Checks, uncertainty and verdict
 - Next task
 
+Start a record with `# T123 — Title`, then this line, then a small table of the ID, gate, owner, prerequisites and build:
+
+```markdown
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+```
+
 Use PASS, FAIL, NOT RUN and BLOCKED honestly. Unknown or skipped checks do not pass a gate.
 
 ## Progress ledger

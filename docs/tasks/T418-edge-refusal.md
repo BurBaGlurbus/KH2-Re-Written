@@ -1,5 +1,7 @@
 # T418 — Edge refusal: the floor-projected probe and type 0xf
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "yes keep going"). Issue #155 (grounded edge refusal). Gate: development of enemy movement in the test room; no final gate is inferred.
 Prerequisites: T264, T289. Build identity: branch `issue-155-edges` from local `main` at `b9fee60` plus this change, rebased onto `main`, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

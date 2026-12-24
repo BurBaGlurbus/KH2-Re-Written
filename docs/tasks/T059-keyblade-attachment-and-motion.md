@@ -1,5 +1,7 @@
 # T059 — Keyblade attachment bone and weapon motion
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T058 (`0f26873`). User goal: the Keyblade position should match the original.
 
 ## Prerequisites / source

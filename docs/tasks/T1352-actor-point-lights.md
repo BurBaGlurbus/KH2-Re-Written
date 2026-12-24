@@ -1,10 +1,13 @@
 # T1352: Characters take the map's point lights (#214)
 
-- Gate: #214; actor lighting (T768).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: `visual::actor_light` (the light table under the feet).
-- Build/source identity: local main after 142a80a2; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #214; actor lighting (T768). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | `visual::actor_light` (the light table under the feet). |
+| **Build/source identity** | local main after 142a80a2; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

@@ -1,5 +1,7 @@
 # T1174 — The Light Cycle track's streaming points: tr02's type-9 objects come and go with Sora (#169, #156)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the Light Cycle race (#169); no gate moves. Prerequisites: the area's
 spawn sets and zones (T638), the race (T840, T880). Build identity: local `main` at `8ea353ae` plus this change, Rust

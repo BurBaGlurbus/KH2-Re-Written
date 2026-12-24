@@ -1,5 +1,7 @@
 # T632 — Event actors in map collision (SeqBgcol 0x0C): snap to the floor, fall, land
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 event player; no final gate is inferred. Prerequisites: T500 (event opcodes), T601 (what #177 still had), T614
 (0x0C driving the shadow's height fade), the map solver port (`collision::solve`, collide-01). Build identity: a

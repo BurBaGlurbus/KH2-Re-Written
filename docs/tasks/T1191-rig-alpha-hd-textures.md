@@ -1,5 +1,7 @@
 # T1191 — Characters, weapons and summons draw their textures' cut-outs and the remaster pictures as the PC does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-06, requested by burba through the project's coordinator ("the games rigs like roxas hair or
 organzation 13s robes, rig realistic eyes and keyblades have square boxes on them ... all rigs should be rendered
 properly and using the hd version of textures at all times"). Gate: development of the test room, field and event

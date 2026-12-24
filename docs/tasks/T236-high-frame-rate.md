@@ -1,5 +1,7 @@
 # T236 — Frame rate setting, frame-rate independence and the performance pass
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat (steps 2–4 of the performance refactor
 after [T230](T230-performance-baseline.md): frame rate settings, frame-rate independence, then
 optimizations, "without changing gameplay behavior or visuals"; the HUD to stay pixel-identical; later "a

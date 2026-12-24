@@ -1,5 +1,7 @@
 # T1095 — Lingering Will's arrow starts at his bow, hits, and opens his deck (#190)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: combat (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T1063 (Lingering Will's deck
 traced to his arrow), T1060 (script effects on the tracked path). Build identity: local `main` at `de4b04d0` plus

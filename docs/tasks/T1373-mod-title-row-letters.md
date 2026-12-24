@@ -1,10 +1,14 @@
 # T1373 — The MULTIPLAYER title row's letters stand level
 
-- **ID:** T1373
-- **Gate:** none moved (title presentation of a rewrite-design row; no game rule changes)
-- **Owner:** Claude (project thread; the owner's report, 2026-12-17, with a screenshot of the lit row: "the word multiplayer looks weird")
-- **Prerequisites:** T1370 (a code mod's row on the title), T381 (sandbox title rows)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` at `19714952` with this change (and other threads' uncommitted work in the checkout at build time).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1373 |
+| **Gate** | none moved (title presentation of a rewrite-design row; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's report, 2026-12-17, with a screenshot of the lit row: "the word multiplayer looks weird") |
+| **Prerequisites** | T1370 (a code mod's row on the title), T381 (sandbox title rows) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` at `19714952` with this change (and other threads' uncommitted work in the checkout at build time). |
 
 Private evidence (outside the checkout): the private `mpmod\runs\mp-look1` (before) and `mpmod\runs\mp-look2` (after) title runs, with the KH2 Multiplayer mod from the private `mpmod\mods` folder, `KH2RW_SANDBOX=1`, presses `200:decide,320:down,350:down`.
 

@@ -1,5 +1,7 @@
 # T001 — P00 foundation, source inspection and engineering setup
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Date: 2026-10-03. Owner: Codex with user ownership of edition/devices/save/release decisions. Objective: start P00 and do all authorized independent foundation work until reference evidence or consequential product inputs are required.
 
 Prerequisites/authority: user's linked roadmap and explicit KH2FM-only/Steam-source clarification. Initial checkout `196af03` with README/license only. The final source code is the foundation Git commit containing this record. Candidate source is Steam app 2552430, manifest build 15194255, configured language english; exact content identity remains private. No gameplay-supported build is claimed.

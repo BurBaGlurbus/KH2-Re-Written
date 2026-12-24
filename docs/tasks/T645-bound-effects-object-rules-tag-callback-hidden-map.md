@@ -1,5 +1,7 @@
 # T645 — Spell effects follow the object they were started with (its motion, gone, hidden, stopped), the camera events' Tag callback with tag 0's fade, the map's effects hidden with their sounds muted
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #156 (the enemy script engine's
 remaining gaps). Gate: development of the enemy script engine, effects and camera events in the test room; no final
 gate is inferred. Prerequisites: T624 (motion effect list, actor elements' motion end, the black-tint stop, the

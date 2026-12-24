@@ -1,9 +1,13 @@
 # T1340: Gummi menus' pad mode 4: Triangle toggles EX, L1/R1 turn ship pages (#164)
 
-- Gate: #164 (follow-up list: "The EX toggle's physical button").
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1256-T1280 (mission and ship select).
-- Build/source identity: local main after 02e0d2af; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #164 (follow-up list: "The EX toggle's physical button"). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1256-T1280 (mission and ship select). |
+| **Build/source identity** | local main after 02e0d2af; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

@@ -1,14 +1,16 @@
 # T1531: A script's direct strike on Sora counts though the script drops it at once (#221)
 
-- ID: T1531
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fights that show it)
-- Build/source identity: local main at 6903fe29 plus T1527's test aid and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: DONE 2026-12-22
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/try3` step 240 (before),
-  `runs/try4` (after), the door's script in `scripts/fbb080.txt`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1531 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fights that show it) |
+| **Build/source identity** | local main at 6903fe29 plus T1527's test aid and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-22 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/try3` step 240 (before), `runs/try4` (after), the door's script in `scripts/fbb080.txt` |
 
 ## Fault
 

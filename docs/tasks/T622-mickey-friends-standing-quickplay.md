@@ -1,5 +1,7 @@
 # T622 — King Mickey: why Aladdin seems to lie down after the revive (his Quickplay, not a knock-out)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #187. Gate: development of the
 test room's Mickey turn; no final gate is inferred. Prerequisites: T201 (party acts), T602, T618. Build identity:
 detached worktree from local `main` `165c6c8a`, package 0.1.2. Source: the selected Steam KH2FM build (Steam build

@@ -1,10 +1,14 @@
 # T1202: F3 Story chain page (jump to any story step)
 
-- ID: T1202
-- Gate: P11 story progression (#189), stage 2 of the story port
-- Owner: Claude for burba
-- Prerequisites: T1201 (`area::story_chain`, the walk from New Game to the ending)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after dd270951
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1202 |
+| **Gate** | P11 story progression (#189), stage 2 of the story port |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1201 (`area::story_chain`, the walk from New Game to the ending) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after dd270951 |
 
 ## What changed
 

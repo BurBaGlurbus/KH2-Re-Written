@@ -1,5 +1,7 @@
 # T257 — The 3D scene froze under a live HUD after the window changed size
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("sometimes in game the game frame render will
 freeze but everything will still move around, jump and attack, and UI updates, but visually it's frozen. This
 happens randomly. Please fix it."). Gate: development of the test room's presentation; no gameplay rule changes and

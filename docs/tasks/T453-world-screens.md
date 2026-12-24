@@ -1,5 +1,7 @@
 # T453 — World screens: Land of Dragons, Space Paranoids, Ansem's Study, Port Royal
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba in the project thread (issue #176). Gate: development of the field in the test room; no final gate is inferred.
 Prerequisites: T360, T452. Build identity: local `main` after `7bb7940` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on
 read-only project copies (no MCP).
@@ -8,11 +10,9 @@ Private evidence (outside the checkout): `research\worldmenus176-20261107\worldm
 
 ## What the executable does
 
-FUN_1403aabe0 sends eleven signals to FUN_1402e4570, which picks a row of the menu-task table at 0x1405ba028 by the signal list at 0x1405ba140. The camp's own pause path hosts the row (FUN_1402e4800(10) →
-FUN_14031a810). Rows 3 (`mu_mi`, 0x4f), 4 (`tr_tm`, 0x57) and 5 (`hb_co`, 0x58) share one template: a list of 0x24-byte row records (groups, default cursor, label, three info lines, footer, the menu flags
-that show a row and those that grey it), a Yes/No confirm with No first, and NEW bits at save+0x49d8. Row 9 (`ca_na`, 0x76) is Port Royal's helm: four destinations picked with Left/Right, a picture each, done
-marks, a "not accessible" message, then Go/Quit. On Yes or Go the row's answer (0x2f..0x31, 0x3c..0x3f) is raised as an ordinary signal once the screen is gone (FUN_1402f5e50), and the area's event entry
-turns it into the jump. Cancel raises nothing. The layouts are `file/us/<name>`, the texts in the world's message bar.
+FUN_1403aabe0 sends eleven signals to FUN_1402e4570, which picks a row of the menu-task table at 0x1405ba028 by the signal list at 0x1405ba140. The camp's own pause path hosts the row (FUN_1402e4800(10) → FUN_14031a810). Rows 3 (`mu_mi`, 0x4f), 4 (`tr_tm`, 0x57) and 5 (`hb_co`, 0x58) share one template: a list of 0x24-byte row records (groups, default cursor, label, three info lines, footer, the menu flags that show a row and those that grey it), a Yes/No confirm with No first, and NEW bits at save+0x49d8.
+
+Row 9 (`ca_na`, 0x76) is Port Royal's helm: four destinations picked with Left/Right, a picture each, done marks, a "not accessible" message, then Go/Quit. On Yes or Go the row's answer (0x2f..0x31, 0x3c..0x3f) is raised as an ordinary signal once the screen is gone (FUN_1402f5e50), and the area's event entry turns it into the jump. Cancel raises nothing. The layouts are `file/us/<name>`, the texts in the world's message bar.
 
 ## Changes
 

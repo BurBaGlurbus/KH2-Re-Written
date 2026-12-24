@@ -1,5 +1,7 @@
 # T449 — GPU heat while standing still: where it goes, and 4× anti-aliasing at 200%
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba in the project thread (the fans spin up and the GPU reaches about 75 °C in the Dark Margin while doing nothing; "not everything needs to be on the gpu"). Gate: frame cost; no final gate is inferred.
 Prerequisites: T427 (GPU skinning), T420 (GPU HUD), T433 (one window). Build identity: branch `issue-142-ship` from local `main` at `4095e57` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

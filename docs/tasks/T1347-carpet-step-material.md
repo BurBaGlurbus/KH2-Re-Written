@@ -1,9 +1,13 @@
 # T1347: Magic carpet steps and dust take material 0x12 (#218)
 
-- Gate: #218; Agrabah's carpet (#170).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: footstep-01 research (private), T490 carpet room.
-- Build/source identity: local main after 3be5ac0d; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #218; Agrabah's carpet (#170). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | footstep-01 research (private), T490 carpet room. |
+| **Build/source identity** | local main after 3be5ac0d; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

@@ -1,12 +1,14 @@
 # T1508: A mission's hold on the battle state ends with the mission and with the area (#221)
 
-- ID: T1508
-- Gate: P11 story progression (#221, item 2: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497 (the drive takes talks and gates by play), T1507
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); the exe read
-  with plain headless Ghidra (private, outside the checkout); KH2RW from local main at fe3b49c6
-  plus this change (test build `binW`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1508 |
+| **Gate** | P11 story progression (#221, item 2: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497 (the drive takes talks and gates by play), T1507 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); the exe read with plain headless Ghidra (private, outside the checkout); KH2RW from local main at fe3b49c6 plus this change (test build `binW`) |
 
 ## Fault
 

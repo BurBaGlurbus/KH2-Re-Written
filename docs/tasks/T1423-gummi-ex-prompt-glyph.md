@@ -1,10 +1,13 @@
 # T1423: Gummi mission select's EX prompt glyph (#164)
 
-- Gate: #164 (T1340's open item: "the EX prompt's button glyph"), #142.
-- Owner: Gummi finish thread, 2026-12-19.
-- Prerequisites: T1340 (pad mode 4, Triangle toggles EX), T1256-T1280 (mission select).
-- Build/source identity: worktree branch `gummi-finish` (after 115250dc); installed Steam KH2FM PC exe, selected
-  source validated at each run; the install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #164 (T1340's open item: "the EX prompt's button glyph"), #142. |
+| **Owner** | Gummi finish thread, 2026-12-19. |
+| **Prerequisites** | T1340 (pad mode 4, Triangle toggles EX), T1256-T1280 (mission select). |
+| **Build/source identity** | worktree branch `gummi-finish` (after 115250dc); installed Steam KH2FM PC exe, selected source validated at each run; the install was only read. |
 
 Private evidence (outside the checkout):
 - plain-Ghidra decompiles on this thread's project copy (`research\gummi-finish-20261219\out\ex1` .. `ex4`):

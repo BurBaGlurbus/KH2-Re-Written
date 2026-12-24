@@ -1,5 +1,7 @@
 # T106 — Twilight Town enemy inventory and Rust script decoding
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner: Codex. Date: 2026-10-11. Gates: P07/P10/P12 research supporting P19/P21/P27; no gameplay gate advancement.
 
 ## Request and prerequisites

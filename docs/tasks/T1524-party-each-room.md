@@ -1,11 +1,14 @@
 # T1524: Each room loads its own place's party members (#221)
 
-- ID: T1524
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T328 (each world's party), T433 (one window for every part)
-- Build/source identity: KH2RW from local main at e6aec24e plus T1521 to T1523 and this change
-  (and other threads' uncommitted work in the same checkout); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1524 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T328 (each world's party), T433 (one window for every part) |
+| **Build/source identity** | KH2RW from local main at e6aec24e plus T1521 to T1523 and this change (and other threads' uncommitted work in the same checkout); no exe reading in this task |
 
 ## Fault
 

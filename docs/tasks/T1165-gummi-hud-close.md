@@ -1,5 +1,7 @@
 # T1165 — The Gummi flight's HUD closes at the goal (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the Gummi flight HUD only; no gate moves. Prerequisites: T903 (the flight HUD), T1131 (MENU_RANK), T901 (the
 goal sequence). Build identity: local `main` at `a6903c1d` plus this change, Rust 1.99.0 Windows MSVC, a release build

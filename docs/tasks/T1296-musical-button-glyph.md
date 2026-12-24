@@ -1,9 +1,13 @@
 # T1296: the musical prompts' buttons (#192)
 
-- Gate: #192 (Atlantica)
-- Owner: issues pass 2026-12-14
-- Prerequisites: T1295
-- Build/source identity: local main after 560d6bbd; KH2FM Steam PC exe, selected source validated at every run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #192 (Atlantica) |
+| **Owner** | issues pass 2026-12-14 |
+| **Prerequisites** | T1295 |
+| **Build/source identity** | local main after 560d6bbd; KH2FM Steam PC exe, selected source validated at every run |
 
 ## Why
 

@@ -1,4 +1,18 @@
-# Publishing a release
+<h1 align="center">Publishing a release</h1>
+
+<p align="center">
+  <b>The steps for a new version, and what the launcher needs to offer it to players.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="../fidelity-contract.md">Fidelity contract</a> ·
+  <a href="../research/source-and-release-policy.md">Source policy</a> ·
+  <a href="../research/supported-builds.md">Supported builds</a> ·
+  <a href="provenance.md">Provenance</a> ·
+  <b>Publishing</b>
+</p>
 
 The launcher offers players a new version when a GitHub release has all four of these:
 

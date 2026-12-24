@@ -1,5 +1,7 @@
 # T1192 — Characters hide the back side of their one-sided triangles, as the PC does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-06, requested by burba through the project's coordinator ("the cloaks on characters still have
 those weird graphical issues I need you to fix them"), after T1191. Gate: development of the test room, field and
 event drawing; no gate moves. Prerequisites: T1191 (actor alpha passes). Build identity: local `main` at `9cc6210a` plus

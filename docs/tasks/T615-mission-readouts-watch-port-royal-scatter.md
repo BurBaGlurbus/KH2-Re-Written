@@ -1,5 +1,7 @@
 # T615 — Mission readouts in the HUD slot table (the timer and the stopwatch), and Port Royal's scattered medals
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's issue pass. Issue #53 (its mission-widget and
 Port Royal medal items). Gate: HUD and missions in the test room; no final gate is inferred. Prerequisites: T428
 (mission gauges), T553 / T554 (counts and the timer), T321 (Port Royal medals), T417 (the carried counters), T593 /

@@ -1,5 +1,7 @@
 # T1163 — A chest window's close raises signal 0x24, and the Items command's lock (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the story chain's Day 3 dream only; no gate moves. Prerequisites: T1162 (the area's world scripts), the chest
 windows (T334-T339). Build identity: local `main` at `65d07486` plus this change, Rust 1.99.0 Windows MSVC, a release

@@ -1,12 +1,14 @@
 # T1278: Twilight Town's Day 2–3 jobs run in the game (research record)
 
-- ID: T1278
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1258, T1269, T1271
-- Build/source identity: KH2FM Steam PC, the validated install (source
-  manifest 02); KH2RW built from local main at 3f225c8f, plus a test-only
-  change that was reverted before any commit
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1278 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1258, T1269, T1271 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at 3f225c8f, plus a test-only change that was reverted before any commit |
 
 ## Question
 

@@ -1,11 +1,13 @@
 # T1359: `obj_reaction_callback` (#210)
 
-- Gate: #210; script services (T1351, T1355-T1358).
-- Owner: issues pass 2026-12-16, round 2.
-- Prerequisites: script triggers (`enemy::object::Object::fire`), target records (`traps::target`), the made-object
-  tick (`ScriptBrain::tick_made`).
-- Build/source identity: local main after T1358; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; script services (T1351, T1355-T1358). |
+| **Owner** | issues pass 2026-12-16, round 2. |
+| **Prerequisites** | script triggers (`enemy::object::Object::fire`), target records (`traps::target`), the made-object tick (`ScriptBrain::tick_made`). |
+| **Build/source identity** | local main after T1358; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

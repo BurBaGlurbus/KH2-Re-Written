@@ -1,5 +1,7 @@
 # T1251: A Cutscene Frame Rate row on the Graphics page
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1251
 - Gate: the event player's presentation and the settings file; no gate moves
 - Owner: Claude for burba, 2026-12-10 ("do the cutscnee framerate option lowk", after T1250's report offered it)

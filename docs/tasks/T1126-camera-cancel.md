@@ -1,5 +1,7 @@
 # T1126 — `camera_cancel` ends a fighter's script camera (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and the field camera in the test room only; no gate moves. Prerequisites: T1112 (fighters'
 object cameras, `boss::fighter_camera`), T1114/T1124 (the field camera takes a last view and its lens). Build

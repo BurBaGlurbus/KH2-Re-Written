@@ -1,10 +1,13 @@
 # T1341: the world map hands over once; save files are written whole
 
-- Gate: owner report 2026-12-15 (landing on Disney Castle stops with
-  "handoff.sav: a save is 69568 bytes, this one 0").
-- Owner: Steam save import thread, 2026-12-15.
-- Prerequisites: T433 (one window host), T727 (landing decoded ahead).
-- Build/source identity: local main after 237d99e8; installed Steam KH2FM PC files.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner report 2026-12-15 (landing on Disney Castle stops with "handoff.sav: a save is 69568 bytes, this one 0"). |
+| **Owner** | Steam save import thread, 2026-12-15. |
+| **Prerequisites** | T433 (one window host), T727 (landing decoded ahead). |
+| **Build/source identity** | local main after 237d99e8; installed Steam KH2FM PC files. |
 
 ## Cause
 

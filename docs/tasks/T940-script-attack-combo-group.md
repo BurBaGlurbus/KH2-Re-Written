@@ -1,10 +1,14 @@
 # T940 — A script attack's own combo group reaches the hit record (#61)
 
-- **ID:** T940
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (enemy scripts thread, 2026-11-26)
-- **Prerequisites:** T190 (script attacks hit Sora), T853 (the gap list)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T940 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (enemy scripts thread, 2026-11-26) |
+| **Prerequisites** | T190 (script attacks hit Sora), T853 (the gap list) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751 |
 
 Private evidence: plain headless Ghidra decompiles in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t940\a.c\` (FUN_1403cf830, FUN_1404371b0, FUN_1403cf490).
 

@@ -1,5 +1,7 @@
 # T223 — A leaving object is removed when its alpha reaches 0
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep making this until
 there's nothing left to do", then "keep going"), from the Sephiroth open item "B_EX360 objects
 never removed". Gate: enemy AI (P19/P20 work; nothing here is inferred as a gate pass).

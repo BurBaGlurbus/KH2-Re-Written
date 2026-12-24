@@ -1,10 +1,14 @@
 # T873 — Party: the warp state ends with the guard frames; scripts' turns and motion starts on a member's stand-in reach the member (#61)
 
-- **ID:** T873
-- **Gate:** G-PARTY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 34)
-- **Prerequisites:** T869, T870
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T873 |
+| **Gate** | G-PARTY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 34) |
+| **Prerequisites** | T869, T870 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126d` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r34h`, `r34i` (kn::Friend's vtable: PTR at 0x14071d7c0 → 0x1405b3880; +0x58 FUN_1401b0120, +0xb8 FUN_1401b0280);

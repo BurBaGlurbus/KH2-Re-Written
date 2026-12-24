@@ -7,6 +7,8 @@ Reads only authored files of this repository (docs/modding, modding/sdk,
 modding/template, modding/examples); writes the one file.
 """
 
+import html
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -105,6 +107,20 @@ SOURCES = [
 ]
 
 
+def plain(text: str) -> str:
+    """Drops what only helps on GitHub: the centred title, the row of links and
+    the folded contents list. The title becomes an ordinary heading again."""
+    text = re.sub(r'<p align="center">.*?</p>\n+', "", text, flags=re.S)
+    text = re.sub(
+        r"<details>\n<summary><b>On this page</b></summary>.*?</details>\n+", "", text, flags=re.S
+    )
+    return re.sub(
+        r'<h1 align="center">(.*?)</h1>',
+        lambda m: "# " + html.unescape(re.sub(r"</?code>", "`", m[1])),
+        text,
+    )
+
+
 def demote(text: str) -> str:
     """Pushes a page's headings one level down, under its section."""
     out = []
@@ -122,7 +138,7 @@ def main() -> None:
     parts = [HEADER]
     for title, path in PAGES:
         body = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-        parts.append(f"---\n\n# {title}\n\n<!-- {path.relative_to(ROOT).as_posix()} -->\n\n{demote(body)}\n")
+        parts.append(f"---\n\n# {title}\n\n<!-- {path.relative_to(ROOT).as_posix()} -->\n\n{demote(plain(body))}\n")
     parts.append("---\n\n# Source files\n")
     for title, path, lang in SOURCES:
         body = path.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip("\n")

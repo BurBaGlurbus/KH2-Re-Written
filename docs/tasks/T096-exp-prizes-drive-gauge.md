@@ -1,5 +1,7 @@
 # T096 — EXP, level-ups, prizes and the Drive gauge
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gates P18/P21 (test-room scope). Starts from T095. User request: rewrite the ability and combo system 1:1; this is stage 3b and the first part of stage 6.
 
 ## Prerequisites / source

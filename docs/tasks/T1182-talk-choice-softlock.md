@@ -1,5 +1,7 @@
 # T1182 — A field talk's choice takes the player's Up, Down and Decide
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("the game gets softlocked when talking
 to an NPC that gives dialogue options"). Gate: development of the test room's field talk only; no gate moves.
 Prerequisites: T1159 (the talk window's choice rows), T1180 (the window codes). Build identity: local `main` at

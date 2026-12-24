@@ -1,10 +1,14 @@
 # T921 — The area's enemy list frees gone actors; an unplaced spawn is not left "made" (#171)
 
-- **ID:** T921
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (thread for #171 / #169, 2026-11-26)
-- **Prerequisites:** T920
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T921 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (thread for #171 / #169, 2026-11-26) |
+| **Prerequisites** | T920 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751` |
 
 ## Findings
 

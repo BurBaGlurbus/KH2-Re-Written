@@ -1,10 +1,13 @@
 # T1351: Which missing script services the game calls; the prize ratio and the shown reaction command (#210)
 
-- Gate: #210; enemy and mission script services (T262, T700).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: `enemy::trap_table` (828 slots), `enemy::traps`.
-- Build/source identity: local main after a2ce85a2; installed Steam KH2FM PC exe and its packages, selected source
-  validated by the census run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; enemy and mission script services (T262, T700). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | `enemy::trap_table` (828 slots), `enemy::traps`. |
+| **Build/source identity** | local main after a2ce85a2; installed Steam KH2FM PC exe and its packages, selected source validated by the census run. |
 
 ## What was found
 

@@ -1,5 +1,7 @@
 # T448 — Traces: Sidecar's Megalaser, B_EX400's Merge, B_EX420's deck
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("then trace
 Sidecar, B_EX400, B_EX420"); follows T447. Gate: combat and HUD (P19/P20 work); no gameplay gate
 moves; no code change. Build: local `main` at `e80bf68`, built in a private clone, release.

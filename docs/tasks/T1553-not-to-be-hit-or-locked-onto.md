@@ -1,12 +1,16 @@
 # T1553: an object its script keeps from being hit or locked onto
 
-- ID: T1553
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1551
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f
-- State: built; the fight that shows it is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boatE` (before), `runs/boatF` (after), step 389; routines in `dec8`; every use of the flag word in `use120.txt`; listings of all scripts
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1553 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1551 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f |
+| **State** | built; the fight that shows it is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boatE` (before), `runs/boatF` (after), step 389; routines in `dec8`; every use of the flag word in `use120.txt`; listings of all scripts |
 
 ## What was wrong
 

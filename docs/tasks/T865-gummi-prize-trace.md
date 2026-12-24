@@ -1,10 +1,14 @@
 # T865 — Gummi flight: the prize objects traced (made, flown, collected); not built (#142)
 
-- **ID:** T865
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 31)
-- **Prerequisites:** T860
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126a` (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T865 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 31) |
+| **Prerequisites** | T860 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126a` (no code change) |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`: `r31b` (FUN_14020d560, FUN_14020d760, FUN_14020e260), `r31c` (FUN_14020e630, FUN_14020eb70, FUN_1401ffc60, FUN_140209940), `r31d.txt` (the constants).
 

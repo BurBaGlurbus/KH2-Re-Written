@@ -1,14 +1,16 @@
 # T1542: A shout is heard after its shouter has gone (#221)
 
-- ID: T1542
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1541 (the Hydra's necks fight as themselves)
-- Build/source identity: local main at e852b1bb plus T1536 to T1541 and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra16` step 291 (before),
-  `runs/hydra17` and later (after); the routines in `dec6`; the listings of the Hydra's and its necks' scripts
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1542 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1541 (the Hydra's necks fight as themselves) |
+| **Build/source identity** | local main at e852b1bb plus T1536 to T1541 and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra16` step 291 (before), `runs/hydra17` and later (after); the routines in `dec6`; the listings of the Hydra's and its necks' scripts |
 
 ## Fault
 

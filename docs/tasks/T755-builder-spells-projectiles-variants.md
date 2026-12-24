@@ -1,5 +1,7 @@
 # T755 — Move builder round 2: spells in the test room, following effects, projectiles, variants, game moves, sounds, camera, real-input checks, design pass
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. Ask (owner, through the coordinator): the ability, attack and magic builder in the style
 of another game's skill builder (3D space, preset effects dragged to points, hitboxes, sounds, a video-editor
 timeline) with the design-engineering rules for motion; close nine gaps left by T754 in order, each committed in a

@@ -1,5 +1,7 @@
 # T310 — The launcher's parts public for Kingdom Hearts: Connected
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Gate: none of the roadmap's; single player must not change. Prerequisite: T309. Source: none read; this changes visibility only.
 
 Kingdom Hearts: Connected now takes this repository's crates as a pinned library instead of holding copies (its record KHC-003). Its launcher had copies of the parts below, so they are public here and it uses them.

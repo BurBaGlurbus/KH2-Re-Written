@@ -1,5 +1,7 @@
 # T229 — Effects shaded and blended in the PC's gamma space
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat after T228 ("it's alright but I need you to fix
 the thunder, it still shows big white sheets, and fix overall particles, they are still square sheets").
 Gate: development of the test room, world map and cutscene effect presenters; no final gameplay acceptance is

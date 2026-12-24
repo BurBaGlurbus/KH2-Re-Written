@@ -1,10 +1,14 @@
 # T805 — A mission's start banner leaves when it has played (#174, #175)
 
-- **ID:** T805
-- **Gate:** G-HUD, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T556 (the mission start banner)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T805 |
+| **Gate** | G-HUD, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T556 (the mission start banner) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): the sa::COUNTDOWN vtable dump in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\vtc\`. Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\letter*`.
 

@@ -1,5 +1,7 @@
 # T709 — Prize orbs fly into whoever collects them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator from burba's report: orbs and HP orbs do not float toward Sora
 as in the original; they vanish when he walks up to them. Gate: P19 playable room (enemy prizes); no gate moves.
 Prerequisites: T150/T161 (prize sprites, heal effect, sounds), T552 (Struggle orbs), T574 (party pickup). Build

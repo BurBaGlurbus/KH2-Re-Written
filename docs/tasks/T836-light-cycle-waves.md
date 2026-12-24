@@ -1,10 +1,14 @@
 # T836 — Light Cycle: a test aid that lets the autoplay reach the riders; the later waves (#169)
 
-- **ID:** T836
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 16)
-- **Prerequisites:** T831, T834
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125k`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T836 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 16) |
+| **Prerequisites** | T831, T834 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125k` |
 
 Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\tr-j` (brake reach 600), `tr-k` (20,000), `tr-l` (3,000, Cross every 4 ticks).
 

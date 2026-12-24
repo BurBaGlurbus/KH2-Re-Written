@@ -1,5 +1,7 @@
 # T560 — Antiform's moves, combos and Square action against the executable
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project chat ("antiform doesn't move like the original nor does it
 do any of its combos, and physics and hits, its square button action doesn't move like the original use ghidra to
 make it 1:1"). Gate: development of the test room's combat; no final gate is inferred. Prerequisites: T108 (Drive

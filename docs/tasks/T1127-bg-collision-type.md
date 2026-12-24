@@ -1,5 +1,7 @@
 # T1127 — `obj_set_bg_collision_type` sets the object's map collision class (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gate moves. Prerequisites: the enemy map body
 (`enemy::env::MapBody`, its class), T850 (field gimmicks in the room). Build identity: local `main` at `ef0af8c1`

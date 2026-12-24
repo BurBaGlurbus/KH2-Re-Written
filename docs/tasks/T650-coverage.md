@@ -1,5 +1,7 @@
 # T650 — Coverage: every source file reviewed for speed and readability
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Part of [T650](T650-readability-refactor.md). Four read-only reviews (2026-11-12) covered every `.rs` file of the
 default build: `source/game` + `source/data`, `source/visual` (with `effect`) + `source/audio` + `source/movie`,
 `source/main/src/test_room*`, and the rest of `source/main` + `validation` + the Cargo files. The Skate 3 extras

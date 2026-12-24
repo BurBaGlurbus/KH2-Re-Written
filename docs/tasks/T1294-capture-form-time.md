@@ -1,9 +1,13 @@
 # T1294: the capture form's time (#61)
 
-- Gate: #61 (enemy scripts: Luxord B_EX150, the Gambler M_EX950)
-- Owner: issues pass 2026-12-14
-- Prerequisites: T1291 (the capture form, dice and card)
-- Build/source identity: local main after 6385ab58; KH2FM Steam PC exe, selected source validated at every run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #61 (enemy scripts: Luxord B_EX150, the Gambler M_EX950) |
+| **Owner** | issues pass 2026-12-14 |
+| **Prerequisites** | T1291 (the capture form, dice and card) |
+| **Build/source identity** | local main after 6385ab58; KH2FM Steam PC exe, selected source validated at every run |
 
 ## Why
 

@@ -1,5 +1,7 @@
 # T580 — Event look-at (opcode 0x36): the head turns in cutscenes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread ("work through more issues on the github"),
 briefed by the coordinator. Issue #177. Gate: development of the event player; no final gate is inferred.
 Prerequisites: T500 (event opcodes decoded). Build identity: local `main` after `39294601`, package 0.1.2; checked in

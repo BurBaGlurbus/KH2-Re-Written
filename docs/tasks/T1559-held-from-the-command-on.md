@@ -1,12 +1,16 @@
 # T1559: a reaction command that takes hold of Sora keeps him
 
-- ID: T1559
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1532, T1558
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 35c79d96
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list9b` (step 506, before), `runs/list11` (after); the script listing in `lst`; routines in `dec5`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1559 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1532, T1558 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 35c79d96 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list9b` (step 506, before), `runs/list11` (after); the script listing in `lst`; routines in `dec5` |
 
 ## What was wrong
 

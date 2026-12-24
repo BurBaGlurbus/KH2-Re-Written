@@ -1,11 +1,14 @@
 # T1522: Test aid: checkpoints of a story run, and going on from one (#221)
 
-- ID: T1522
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1497, T1515, T1521
-- Build/source identity: KH2RW from local main at e6aec24e plus T1521 and this change; no exe
-  reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1522 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1497, T1515, T1521 |
+| **Build/source identity** | KH2RW from local main at e6aec24e plus T1521 and this change; no exe reading in this task |
 
 ## What it is
 

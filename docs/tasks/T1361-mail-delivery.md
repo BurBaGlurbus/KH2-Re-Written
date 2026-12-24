@@ -1,11 +1,13 @@
 # T1361: Mail Delivery runs on the native skateboard (#189)
 
-- Gate: #189 story progression, Day 2 jobs (T1278's first resume item).
-- Owner: issues pass 2026-12-16, round 2.
-- Prerequisites: T1278, T1359 (`obj_reaction_callback`), the native skateboard (`skateboard_room`,
-  `player::skateboard`).
-- Build/source identity: local main after T1359 (fd86dc2e); installed Steam KH2FM PC exe, selected source
-  validated at each run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #189 story progression, Day 2 jobs (T1278's first resume item). |
+| **Owner** | issues pass 2026-12-16, round 2. |
+| **Prerequisites** | T1278, T1359 (`obj_reaction_callback`), the native skateboard (`skateboard_room`, `player::skateboard`). |
+| **Build/source identity** | local main after T1359 (fd86dc2e); installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

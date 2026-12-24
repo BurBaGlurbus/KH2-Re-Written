@@ -1,5 +1,7 @@
 # T140 — Sora's game over
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub
 issue #19, game-over flow). Gate: development of the test room only; no final
 gameplay acceptance is inferred. Prerequisites: T094 (Sora's hit reactions and

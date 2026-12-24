@@ -1,10 +1,14 @@
 # T819 — Mode 6's follow gate shuts while Sora's control is off (#53)
 
-- **ID:** T819
-- **Gate:** G-CAMERA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 7)
-- **Prerequisites:** T670, T809 (the follow gate's other terms)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T819 |
+| **Gate** | G-CAMERA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 7) |
+| **Prerequisites** | T670, T809 (the follow gate's other terms) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125b` |
 
 Private evidence (outside the checkout): FUN_1403bfa40 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\g53\`; FUN_1403b5dc0 in `r7h\`; the references to DAT_142a171e8 in `r7i.txt`; FUN_1403bf2c0, FUN_1403bf2e0 and their callers in `r7j.txt` and `r7k\`.
 

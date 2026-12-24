@@ -1,10 +1,14 @@
 # T1300 — Shift+R reloads the mods; confirm skips the title's opening
 
-- **ID:** T1300
-- **Gate:** none (rewrite design: the original has no mods, and its title skips only the intro); no gate advanced
-- **Owner:** Claude (owner's request in the project thread, 2026-12-14)
-- **Prerequisites:** T729 (mods folder and Mods screen), T1064 (code mods), T1071 (mod formats)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1300 |
+| **Gate** | none (rewrite design: the original has no mods, and its title skips only the intro); no gate advanced |
+| **Owner** | Claude (owner's request in the project thread, 2026-12-14) |
+| **Prerequisites** | T729 (mods folder and Mods screen), T1064 (code mods), T1071 (mod formats) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite on local `main` |
 
 No private evidence: the change is rewrite design. The tests use synthetic digests and press bits.
 

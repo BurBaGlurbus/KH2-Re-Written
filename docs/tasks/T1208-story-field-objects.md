@@ -1,10 +1,14 @@
 # T1208: story mode runs the field's job objects, examine points and signal-raising people; new rooms keep their objects
 
-- ID: T1208
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1202 (story chain page), T1204, T1207
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after f27b8942
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1208 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1202 (story chain page), T1204, T1207 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after f27b8942 |
 
 ## Problem
 

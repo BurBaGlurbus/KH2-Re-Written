@@ -1,10 +1,14 @@
 # T1002 — Crowd rooms toured with the depth write (#186)
 
-- **ID:** T1002
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (enemies thread, 2026-11-26)
-- **Prerequisites:** T1000
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at local main `fa956b79` (T1000) against the round-36 build
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1002 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (enemies thread, 2026-11-26) |
+| **Prerequisites** | T1000 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at local main `fa956b79` (T1000) against the round-36 build |
 
 ## Steps
 

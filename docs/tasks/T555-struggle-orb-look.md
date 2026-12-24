@@ -1,5 +1,7 @@
 # T555 — The Struggle's orbs are drawn and heard
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project thread ("keep working through issues", #174). Gate: development of the field in the test room; no final gate is inferred.
 Prerequisites: T552 (Struggle orbs). Build identity: branch `issues-timer` from local `main` at `4ba9dd65` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

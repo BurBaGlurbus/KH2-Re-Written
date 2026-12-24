@@ -1,5 +1,7 @@
 # T1196 — F3 debug menu rebuilt after the developers' own menu, with the dbg/ names, Unused and Tuning pages
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-06, requested by burba through the project's coordinator (the OpenKH report prompt document,
 items 1 to 4). Gate: development aid in the test room; no gate moves and no game rule changes at their defaults.
 Prerequisites: the debug menu as T183/T330/T716 left it, the package reader (`data::path_lookup`). Build identity: local

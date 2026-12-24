@@ -1,10 +1,14 @@
 # T1212: where the walk's 13 self-set story flags come from
 
-- ID: T1212
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1201, T1209, T1211
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 7d1c9ed3
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1212 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1201, T1209, T1211 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 7d1c9ed3 |
 
 ## Question
 

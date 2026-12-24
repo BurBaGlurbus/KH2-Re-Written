@@ -1,11 +1,14 @@
 # T1571 — A party goes further: by programs, over a VPN, and safe on getting up
 
-- ID: T1571
-- Gate: none of the roadmap's (the KH2 Multiplayer mod's party, MP-017)
-- Owner: Claude for burba (multiplayer thread)
-- Prerequisites: T1570
-- Build/source identity: KH2RW from local main at 755afe2f plus T1570 and this change; the mod's
-  MP-017; no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1571 |
+| **Gate** | none of the roadmap's (the KH2 Multiplayer mod's party, MP-017) |
+| **Owner** | Claude for burba (multiplayer thread) |
+| **Prerequisites** | T1570 |
+| **Build/source identity** | KH2RW from local main at 755afe2f plus T1570 and this change; the mod's MP-017; no exe reading in this task |
 
 ## What it is
 

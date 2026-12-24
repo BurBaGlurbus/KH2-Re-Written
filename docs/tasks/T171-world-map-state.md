@@ -1,5 +1,7 @@
 # T171 — World map: world unlock state and progress tables
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-16. Issue #84 (part of #81).
 Gate: none passed; PROGRESS toward the world map work (P-level presentation
 gates are not touched). Prerequisites: fidelity contract, milestones, unknowns,

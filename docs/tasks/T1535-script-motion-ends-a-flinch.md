@@ -1,15 +1,16 @@
 # T1535: A motion a script starts is not cut to idle by the flinch before it (#221)
 
-- ID: T1535
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it)
-- Build/source identity: local main at 08f97abc plus this change; the supported Steam KH2 Final Mix
-  exe for the reading
-- State: DONE 2026-12-23
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra2` (before), `runs/hydra3`
-  to `runs/hydra6` (after), listed by `acts.py`; the routines in `dec5`; the Hydra's motion triggers
-  in `hydra-trig.txt`, its shapes in `hydra-col.txt`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1535 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it) |
+| **Build/source identity** | local main at 08f97abc plus this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-23 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra2` (before), `runs/hydra3` to `runs/hydra6` (after), listed by `acts.py`; the routines in `dec5`; the Hydra's motion triggers in `hydra-trig.txt`, its shapes in `hydra-col.txt` |
 
 ## Fault
 

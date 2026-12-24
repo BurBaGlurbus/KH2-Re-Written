@@ -1,5 +1,7 @@
 # T1253: A used Triangle prompt is let go once Sora can act again (#208)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1253
 - Gate: the reaction command slot's behaviour; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass; the owner reported the prompt hanging until a jump or an attack)

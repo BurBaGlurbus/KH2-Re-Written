@@ -1,10 +1,14 @@
 # T1301 — Debug menu: the Enemies window with a model preview, and spawn options
 
-- **ID:** T1301
-- **Gate:** none (a development aid, not part of the original game; no gameplay gate moves)
-- **Owner:** Claude (project thread, owner's ask 2026-12-14)
-- **Prerequisites:** T1283 (the debug menu as a window), T1285 (themes, views, Enemies ignore Sora), T1286 (windows of its own), T1197 (enemy names), T432 (`enemy_prepare`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07); rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1301 |
+| **Gate** | none (a development aid, not part of the original game; no gameplay gate moves) |
+| **Owner** | Claude (project thread, owner's ask 2026-12-14) |
+| **Prerequisites** | T1283 (the debug menu as a window), T1285 (themes, views, Enemies ignore Sora), T1286 (windows of its own), T1197 (enemy names), T432 (`enemy_prepare`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07); rewrite on local `main` |
 
 Private evidence (outside the checkout): the runs `run-t1301b` (bind pose) and `run-t1301c` (posed), each with its two captures, run log and console output, in the pass's run folder `debug-menu-20261214`.
 

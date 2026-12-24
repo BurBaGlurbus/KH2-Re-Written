@@ -1,5 +1,7 @@
 # T573 — The Drive gauge from empty, Limit Form's limit costs, Strike Raid's Keyblade, and a Drive tour
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread (Drive forms 1:1), briefed by the coordinator.
 Gate: development of the test room's Drive forms; no final gate is inferred. Prerequisites: T108, T113, T210, T259,
 T260, T261, T296, T560. Build identity: local `main` at `f58a4f5b` plus this change, package 0.1.2, release launcher
@@ -85,17 +87,9 @@ the decompiles and disassembly named below; `logs\`). Runs, logs and captures: `
 
 ## The Drive tour
 
-`room … <config> --enemy-combat-tour <dir>` with `KH2RW_AREA_ENEMIES=1` and `KH2RW_TOUR_DRIVE=<forms>`
-(`test_room::drive_tour`). Sora fights with the area run's Attack presses. When the asked form's Drive row is
-selectable by the room's own rule (`DriveRt::menu`, FUN_140401d60) and Sora can take a command, the tour moves the
-deck's cursor to Drive, opens the forms list and decides on the form, every 8 ticks a press, as a pad would; after
-the change it brings the cursor back to Attack and fights for 900 ticks (Limit Form: each limit from the Magic slot's
-Limit list, their follow-ups by the autoplay's Triangle; a later Limit Form in the list goes on from the next
-limit), then decides on the deck's Revert row. Antiform is asked for as a Valor request with Light & Darkness once
-the battle state is on, and cannot revert in battle. `KH2RW_TOUR_DRIVE_FILL=1` refills the first form's gauge too
-[tour setup, logged as `drive_tour_refill`]; later forms always start from a refill. Before each limit Sora is set
-to half HP [tour setup] so the drain shows. The old unattended schedule (refill and Limit Form at tick 7480) stays
-out of these runs.
+`room … <config> --enemy-combat-tour <dir>` with `KH2RW_AREA_ENEMIES=1` and `KH2RW_TOUR_DRIVE=<forms>` (`test_room::drive_tour`). Sora fights with the area run's Attack presses. When the asked form's Drive row is selectable by the room's own rule (`DriveRt::menu`, FUN_140401d60) and Sora can take a command, the tour moves the deck's cursor to Drive, opens the forms list and decides on the form, every 8 ticks a press, as a pad would; after the change it brings the cursor back to Attack and fights for 900 ticks (Limit Form: each limit from the Magic slot's Limit list, their follow-ups by the autoplay's Triangle; a later Limit Form in the list goes on from the next limit), then decides on the deck's Revert row.
+
+Antiform is asked for as a Valor request with Light & Darkness once the battle state is on, and cannot revert in battle. `KH2RW_TOUR_DRIVE_FILL=1` refills the first form's gauge too [tour setup, logged as `drive_tour_refill`]; later forms always start from a refill. Before each limit Sora is set to half HP [tour setup] so the drain shows. The old unattended schedule (refill and Limit Form at tick 7480) stays out of these runs.
 
 ### The gauge from empty (no refill)
 

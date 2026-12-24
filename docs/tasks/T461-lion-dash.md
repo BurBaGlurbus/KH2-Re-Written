@@ -1,5 +1,7 @@
 # T461 — Pride Lands: lion Sora's dash and dash jump
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project thread (GitHub issue #167). Gate: lion movement; no final gate is inferred.
 Prerequisites: T460 (player classes), T330/T332 (world bodies). Build identity: local `main` at `6d3175e` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

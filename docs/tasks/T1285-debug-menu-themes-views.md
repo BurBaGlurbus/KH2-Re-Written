@@ -1,15 +1,13 @@
 # T1285: debug menu round 2: themes, colour motion, views, noclip, E3 names
 
-- Gate: owner request 2026-12-13 (round 2 of T1283: do what was left out,
-  use the E3 debug-menu research, editable colours and themes with light
-  and dark mode, colour animations and smoother use; keep the window where
-  it was left, keep its size, guests by their names, more starting pins).
-  A development aid, not part of the original game; no gameplay gate moves.
-- Owner: debug menu thread, 2026-12-13.
-- Prerequisites: T1283 (the window), T420 HUD canvas, `data::debug_names`
-  (the install's `dbg/` files).
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at the run (source manifest 02, arena config 07).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request 2026-12-13 (round 2 of T1283: do what was left out, use the E3 debug-menu research, editable colours and themes with light and dark mode, colour animations and smoother use; keep the window where it was left, keep its size, guests by their names, more starting pins). A development aid, not part of the original game; no gameplay gate moves. |
+| **Owner** | debug menu thread, 2026-12-13. |
+| **Prerequisites** | T1283 (the window), T420 HUD canvas, `data::debug_names` (the install's `dbg/` files). |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07). |
 
 ## What changed
 

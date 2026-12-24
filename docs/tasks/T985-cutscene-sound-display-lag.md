@@ -1,10 +1,14 @@
 # T985 — Cutscenes: scene sounds and voices wait out the picture's lag at low frame rates (#182)
 
-- **ID:** T985
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T984
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-sync` off local main 0dea111b
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T985 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T984 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-sync` off local main 0dea111b |
 
 burba (2026-11-27, after T984): some cutscene sounds are still a little out of step, perhaps with the frame rate.
 

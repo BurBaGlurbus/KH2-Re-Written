@@ -1,5 +1,7 @@
 # T269 — An area's own enemies on its map, with their spawn serials
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("continue", after the proposal to run enemies
 in a real area). Gate: development of enemy AI in the test room; no final gate is inferred. Prerequisites: T262–T266,
 the area crate (spawn sets, points and zones), the Sephiroth host (T206/T219, an area loaded with a battle program).

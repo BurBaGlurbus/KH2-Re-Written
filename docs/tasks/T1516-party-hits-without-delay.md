@@ -1,13 +1,14 @@
 # T1516: Party mode: each player's own game judges his blows and the enemies' blows on him
 
-- ID: T1516
-- Gate: code mods, party mode (after T1381 shared enemies, T1450 lock-on)
-- Owner: Claude, on the owner's report of 2026-12-21 ("attacking and reciving damage is really
-  delayed ... it should work exactly the same as if it was singleplayer")
-- Prerequisites: T1381, T1450, T1455 (a duel's blows are already judged this way)
-- Build/source identity: KH2RW from local main at 5d1fead9 plus this change; mod KH2 Multiplayer 0.13
-  (its record MP-012); no exe reading in this task. The original has one player, so all of this is
-  rewrite design.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1516 |
+| **Gate** | code mods, party mode (after T1381 shared enemies, T1450 lock-on) |
+| **Owner** | Claude, on the owner's report of 2026-12-21 ("attacking and reciving damage is really delayed ... it should work exactly the same as if it was singleplayer") |
+| **Prerequisites** | T1381, T1450, T1455 (a duel's blows are already judged this way) |
+| **Build/source identity** | KH2RW from local main at 5d1fead9 plus this change; mod KH2 Multiplayer 0.13 (its record MP-012); no exe reading in this task. The original has one player, so all of this is rewrite design. |
 
 ## Cause
 

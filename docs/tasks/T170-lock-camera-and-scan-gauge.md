@@ -1,5 +1,7 @@
 # T170 — Lock-on camera (mode 2) and the Scan target gauge
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "Lock-on camera and Scan 1:1"), 2026-10-16. Gates P18/P21
 presentation work (development test room); no final gameplay gate inferred.
 Prerequisites: fidelity contract, milestones, unknowns, T060 (follow camera),
@@ -73,20 +75,9 @@ source stayed read-only; no vendor save, update or publication is involved.
 
 ## Checks, uncertainty, verdict and next task
 
-PASS `cargo fmt --all --check`, warnings-denied locked workspace/all-targets
-Clippy, locked workspace tests (all passing, including 12 follow-camera, 5
-enemy-gauge, 4 reticle and 1 Scan-tracker unit tests), locked workspace build
-and the 180-frame smoke (existing default controller-mapping warning).
-PASS the three-actor combat tour with the installed source (private
-`kh2-lockon-out/run-04*`): verdict pass, 12 damaging contacts to enemies and 2 to
-Sora, Scan hidden then equipped, manual lock held and released. Captures were
-visually inspected: the Scan gauge appears at the top right from the `gaug`
-sprites, its bar shrinks with the target's HP, the blue (manual, primary pool)
-and yellow (auto) reticles sit on the locked actor, and the camera pulls in from
-420 to the lock radius 380 while locked. A separate offline render of the real
-`gaug` sheet (650/1000 HP, then a hit to 420) shows the row tiles, the full
-200 bar, the red trail and the fading emptied-row tile as the decompile
-predicts.
+PASS `cargo fmt --all --check`, warnings-denied locked workspace/all-targets Clippy, locked workspace tests (all passing, including 12 follow-camera, 5 enemy-gauge, 4 reticle and 1 Scan-tracker unit tests), locked workspace build and the 180-frame smoke (existing default controller-mapping warning). PASS the three-actor combat tour with the installed source (private `kh2-lockon-out/run-04*`): verdict pass, 12 damaging contacts to enemies and 2 to Sora, Scan hidden then equipped, manual lock held and released.
+
+Captures were visually inspected: the Scan gauge appears at the top right from the `gaug` sprites, its bar shrinks with the target's HP, the blue (manual, primary pool) and yellow (auto) reticles sit on the locked actor, and the camera pulls in from 420 to the lock radius 380 while locked. A separate offline render of the real `gaug` sheet (650/1000 HP, then a hit to 420) shows the row tiles, the full 200 bar, the red trail and the fading emptied-row tile as the decompile predicts.
 
 Closed in the follow-up pass: the camera anchor is now the kind-7 record whose
 group equals the held TARGET record's group (else the TARGET record), and the

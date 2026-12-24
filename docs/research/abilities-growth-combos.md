@@ -1,4 +1,19 @@
-# KH2FM abilities, growth and combo modifiers
+<h1 align="center">KH2FM abilities, growth and combo modifiers</h1>
+
+<p align="center">
+  <b>How abilities, growth and combo modifiers work in the original, from its code and tables.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="package-inspection.md">Packages</a> ·
+  <a href="image-inspection.md">Images</a> ·
+  <a href="model-inspection.md">Models</a> ·
+  <a href="managed-inspection.md">Managed code</a> ·
+  <a href="native-inspection.md">Native code</a> ·
+  <a href="../../tools/README.md">Tools</a>
+</p>
 
 T120 records a fresh inspection of the selected Steam executable and seven installed tables. These findings describe static code and data. Installed gameplay comparison remains NOT RUN; a complete 1:1 recreation is not established. Original bytes, pseudocode, hashes and file offsets are retained privately under `%LOCALAPPDATA%/KH2FinalRewrite/research/abilities-20261013/`.
 

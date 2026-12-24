@@ -1,5 +1,7 @@
 # T434 — Keyblade hit effects follow the original's hit routine
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba in the project thread ("make all the keyblade hit effects 1:1 using ghidra"). Gate: combat effects in the test room; no final gate is inferred.
 Prerequisites: T150, T228, T296, T403, T411, T413. Build identity: local `main` at `a0f3f55` plus this change, built in a private clone (the shared checkout held other threads' unfinished edits). Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

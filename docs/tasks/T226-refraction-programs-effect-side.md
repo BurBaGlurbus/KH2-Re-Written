@@ -1,5 +1,7 @@
 # T226 — Refraction programs 145 / 160: the effect VM side (renderer not built)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-24, requested by burba in the project chat ("finish all summons, limits, and
 party stuff until its 1:1"; "keep going"); stopped at the user's "wrap up what they're doing and put
 them as issues and pull requests". Follows T225 (Drive form effects).

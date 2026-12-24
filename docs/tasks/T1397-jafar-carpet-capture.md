@@ -1,11 +1,13 @@
 # T1397: Jafar's Roll Up and Spin Burst hold Sora on the carpet (#190)
 
-- Gate: #190 (boss reaction commands traced but never taken in a fight).
-- Owner: #190 thread 2026-12-19, through the project's coordinator.
-- Prerequisites: T1396; the carpet ride (`carpet_room`, `minigame::agrabah::carpet`); the boss capture path
-  (`boss.rs`, `obj_motion_capture` 1:29).
-- Build/source identity: local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages,
-  selected source validated at each run. The install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (boss reaction commands traced but never taken in a fight). |
+| **Owner** | #190 thread 2026-12-19, through the project's coordinator. |
+| **Prerequisites** | T1396; the carpet ride (`carpet_room`, `minigame::agrabah::carpet`); the boss capture path (`boss.rs`, `obj_motion_capture` 1:29). |
+| **Build/source identity** | local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages, selected source validated at each run. The install was only read. |
 
 ## Question
 

@@ -1,5 +1,7 @@
 # T708 — Every window shape and resolution: ultrawide view, 16:9 layout, bars on tall windows
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator from burba's report: on a new 1440p monitor the game does not
 scale correctly in full screen; fix it at every resolution. burba then asked for ultrawide support. Gate:
 presentation only (P19 playable room); no gameplay gate moves. Prerequisites: T433 (one window host), T707 (the HUD

@@ -1,5 +1,7 @@
 # T1110 — What an object's stealth does when the game draws it (#163, #61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and the renderer; no gate moves. Prerequisites: T853 (stealth's part mask). Build identity:
 local `main` at `427c3c93`; no code change. Source: the selected Steam KH2FM build (15194255), read only through a

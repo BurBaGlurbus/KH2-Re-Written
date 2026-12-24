@@ -1,5 +1,7 @@
 # T446 — The Samurai's Duel Stance: where it comes from, tour aids to reach it
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("Samurai Duel
 Stance"); follows T445. Gate: combat and HUD (P19/P20 work); no gameplay gate moves.
 Prerequisites: T211, T439–T441. Build: local `main` at `26985c9` plus this change, built in a

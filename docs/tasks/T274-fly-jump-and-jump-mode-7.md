@@ -1,5 +1,7 @@
 # T274 — The fly-jump arm, frame events at a motion's start, and Dusk's jump (physics mode 7)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T133 / T190 (the engine's motion events and
 jump modes), T269 (an area's enemies on its map). Build identity: local `main` after `39d9e6e`, package 0.1.2, release

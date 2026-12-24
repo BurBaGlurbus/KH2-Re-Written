@@ -1,12 +1,16 @@
 # T1556: what has no body for the map does not fall
 
-- ID: T1556
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1233, T1555
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list7` (step 376, before), `runs/platA` and `runs/platB` (after); routines in `dec6` and `dec8`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1556 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1233, T1555 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list7` (step 376, before), `runs/platA` and `runs/platB` (after); routines in `dec6` and `dec8` |
 
 ## What was wrong
 

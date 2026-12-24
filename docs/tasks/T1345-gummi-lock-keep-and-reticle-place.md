@@ -1,9 +1,13 @@
 # T1345: Gummi lock-on keeps its target while firing; the reticle's place and release (#142, #209)
 
-- Gate: #142 (Gummi Ship game mode); the lock-on items of #209.
-- Owner: issues pass 2026-12-16.
-- Prerequisites: T1337 (missile guns and the lock-on), T1338 (reticle).
-- Build/source identity: local main after 4ea591e8; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode); the lock-on items of #209. |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | T1337 (missile guns and the lock-on), T1338 (reticle). |
+| **Build/source identity** | local main after 4ea591e8; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

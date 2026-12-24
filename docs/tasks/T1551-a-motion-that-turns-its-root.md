@@ -1,12 +1,16 @@
 # T1551: a motion that turns its root turns the object
 
-- ID: T1551
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1548, T1549
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f
-- State: built; the fight that shows it is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boatC` (before), `runs/boatE` (after), step 389; routines in `dec8`; the census of root turns in `turns.tsv`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1551 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1548, T1549 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f |
+| **State** | built; the fight that shows it is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boatC` (before), `runs/boatE` (after), step 389; routines in `dec8`; the census of root turns in `turns.tsv` |
 
 ## What was wrong
 

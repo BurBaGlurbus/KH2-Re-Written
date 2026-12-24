@@ -1,11 +1,14 @@
 # T1425: Cargo Climb pays once: a motion change drops what was queued (#189)
 
-- ID: T1425
-- Gate: P11 story progression (#189), Day 2 jobs (T1391's open item)
-- Owner: Claude for burba (story thread, worktree story-189b)
-- Prerequisites: T1391
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW built
-  from local main at 17462a8b plus this change, worktree `story-189b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1425 |
+| **Gate** | P11 story progression (#189), Day 2 jobs (T1391's open item) |
+| **Owner** | Claude for burba (story thread, worktree story-189b) |
+| **Prerequisites** | T1391 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at 17462a8b plus this change, worktree `story-189b` |
 
 ## Problem
 

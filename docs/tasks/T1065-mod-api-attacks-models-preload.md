@@ -1,5 +1,7 @@
 # T1065 — Code mod API: attack volumes, game models, a preload panel
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba for the Skate 3 riding mod: "the
 skateboard model should be using the kh2 skateboard model. tricking against enimes
 should do damage to them ... it should def add a new menu to preload skate 3 first".

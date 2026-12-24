@@ -1,5 +1,7 @@
 # T324 — The world map and the field share the save; world points have their row
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work on issues on the github"). Issue #143, with #79.
 Gate: development of the world map and the test room; no final gate is inferred. Prerequisites: T323, T212, T214. Build identity:
 local `main` after `2817929` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the

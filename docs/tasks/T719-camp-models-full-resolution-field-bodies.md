@@ -1,5 +1,7 @@
 # T719 — Camp models at the picture's resolution, on the field's bodies
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, requested by burba in the project chat: the camp's character models
 look low resolution and do not follow Drive forms, party members or new party members. Gate:
 development of the test room only; no final gameplay acceptance is inferred. Prerequisites:

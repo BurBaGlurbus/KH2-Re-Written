@@ -1,10 +1,14 @@
 # T852 — Readers of the camera shake and the sound-slot override: whole-code search (#61, #163)
 
-- **ID:** T852
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 25)
-- **Prerequisites:** T841 (6:0 camera shake and range 0x33 traced; readers not found)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125u` (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T852 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 25) |
+| **Prerequisites** | T841 (6:0 camera shake and range 0x33 traced; readers not found) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125u` (no code change) |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - instruction-text searches over 0x140001000–0x140580000: `r25g.txt` ("140abc6"), `r25i.txt` ("140abc5"), `r25m.txt`, `r25n.txt`, `r25p.txt` ("*4 + 0xbe8]", "+ 0xbe8]", "+ 0xfe]");

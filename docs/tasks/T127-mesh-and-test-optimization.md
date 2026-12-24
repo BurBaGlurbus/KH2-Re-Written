@@ -1,5 +1,7 @@
 # T127 — Reuse animated mesh storage and omit empty CLI harnesses
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-15. Gates P04 build workflow / P14 presentation engineering
 only; no final game acceptance. Prerequisites: fidelity contract, milestones,
 unknowns, T126 and the user's request for further optimization. Build identity:

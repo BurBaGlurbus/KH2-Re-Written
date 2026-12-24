@@ -1,5 +1,7 @@
 # T130 — Group app folders under source and rename the validator
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-15, requested by burba in the project thread. Gate P04
 repository organization only. Prerequisites: fidelity contract, milestones,
 unknowns, T128 and T129. Build identity: starts from `main` at `fab0e3b`

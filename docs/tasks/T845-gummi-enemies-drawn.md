@@ -1,10 +1,14 @@
 # T845 — Gummi flight: the scripted enemies drawn with their models (#142)
 
-- **ID:** T845
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 21)
-- **Prerequisites:** T832..T844 (the scripts, paths, facing)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125p`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T845 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 21) |
+| **Prerequisites** | T832..T844 (the scripts, paths, facing) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125p` |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\g23\` (captures `gummi-00..05.png`; private), `g23.out` / `g23.err`.
 

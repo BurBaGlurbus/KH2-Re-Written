@@ -1,5 +1,7 @@
 # T1171 — A spawn set's player entity becomes Sora's body: the carpet in the Jafar fight (#194)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the field carpet (#194); no gate moves. Prerequisites: the carpet
 ride (T1092, T1093), the area's spawn sets (T638). Build identity: local `main` at `c705c376` plus this change, Rust

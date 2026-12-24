@@ -1,5 +1,7 @@
 # T180 — Combat feel: the Keyblade meeting the map, Quick Run's streak, and what the air combo does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat (match combat
 physics, feel, effects and sounds to the installed executable). Gate: development
 of the test room only; no final gameplay acceptance is inferred. Prerequisites:

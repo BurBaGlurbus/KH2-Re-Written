@@ -1,5 +1,7 @@
 # T1200 — The Light Cycle track's walls hold the cycle (#169)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("work on issues"). Gate: the Light
 Cycle race (#169); no gate moves. Prerequisites: T1174 (the track's streaming points make F_TR100). Build identity:
 local `main` at `1461aa2c` plus this change, Rust 1.99.0 Windows MSVC, a release build (other threads' uncommitted

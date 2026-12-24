@@ -1,15 +1,16 @@
 # T1534: An enemy made by a script keeps the marks its maker gave it (#221)
 
-- ID: T1534
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1533 (the fight ends when its time is out)
-- Build/source identity: local main at f8f42e2a plus this change; the supported Steam KH2 Final Mix
-  exe for the reading
-- State: DONE 2026-12-23
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/main2` step 282 (before),
-  `runs/demyx2` (after), counted by `dem.py`; the routine in `dec4`; the form's motion triggers in
-  `dancer-trig.txt`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1534 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1533 (the fight ends when its time is out) |
+| **Build/source identity** | local main at f8f42e2a plus this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-23 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/main2` step 282 (before), `runs/demyx2` (after), counted by `dem.py`; the routine in `dec4`; the form's motion triggers in `dancer-trig.txt` |
 
 ## Fault
 

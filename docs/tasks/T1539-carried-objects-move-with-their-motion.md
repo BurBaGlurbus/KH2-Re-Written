@@ -1,14 +1,16 @@
 # T1539: What a fighter carries moves with its own motion (#221)
 
-- ID: T1539
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1536, T1537, T1538
-- Build/source identity: local main at e852b1bb plus T1536 to T1538 and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra12` (before), `runs/hydra14` and later (after)
-  (after); the routines in `dec6`; the Hydra's own script
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1539 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1536, T1537, T1538 |
+| **Build/source identity** | local main at e852b1bb plus T1536 to T1538 and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra12` (before), `runs/hydra14` and later (after) (after); the routines in `dec6`; the Hydra's own script |
 
 ## Fault
 

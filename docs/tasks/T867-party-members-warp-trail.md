@@ -1,10 +1,14 @@
 # T867 — Party: every member answers `friend_get`; the warp trail, out-of-reach warps and the scripts' warp-point calls (#61)
 
-- **ID:** T867
-- **Gate:** G-PARTY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 32)
-- **Prerequisites:** T864 (`friend_get` for the first member)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T867 |
+| **Gate** | G-PARTY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 32) |
+| **Prerequisites** | T864 (`friend_get` for the first member) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126b` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r32q` (FUN_1401b1b10, FUN_1401b4f00, FUN_1401b48d0, FUN_1401b7750, FUN_1401b3ea0, FUN_1401b8070);

@@ -1,14 +1,16 @@
 # T1541: A boss made by a script fights as itself (#221)
 
-- ID: T1541
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1536 to T1539 (the fight up to there)
-- Build/source identity: local main at e852b1bb plus T1536 to T1539 and this change; the supported
-  Steam KH2 Final Mix exe and its scripts for the reading
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra14` and `runs/hydra15`
-  step 291 (before), `runs/hydra16` and later (after); the listings of the Hydra's and its necks' scripts; `parts.py`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1541 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1536 to T1539 (the fight up to there) |
+| **Build/source identity** | local main at e852b1bb plus T1536 to T1539 and this change; the supported Steam KH2 Final Mix exe and its scripts for the reading |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra14` and `runs/hydra15` step 291 (before), `runs/hydra16` and later (after); the listings of the Hydra's and its necks' scripts; `parts.py` |
 
 ## Fault
 

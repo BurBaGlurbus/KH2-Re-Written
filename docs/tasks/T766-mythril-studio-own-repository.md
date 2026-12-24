@@ -1,5 +1,7 @@
 # T766 — Mythril Studio moves to its own repository; the mod system comes to main
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-22. Ask (owner, in the project thread): "make mythril studio its own github repo instead of
 being attached to the rewrite. and i want you to strip anything that doesnt need to be in the repo for it"; then, on
 the choice of where the game's mod support lives, "do whats recomended" (merge it into local main). Gate: none

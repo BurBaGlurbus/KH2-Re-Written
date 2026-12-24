@@ -1,5 +1,7 @@
 # T638 — Commands from the ledge hang, the mission starting after the area's spawns (Port Royal's medal counts), a Scan tour aid
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #53 (the hang's other commands,
 a Scan run on a secondary HP pool, the CA01_MS204 medal counts, T615's small leftovers). Gate: development of the
 test room's movement, missions and HUD; no final gate is inferred. Prerequisites: T594 (the ledge hang), T615

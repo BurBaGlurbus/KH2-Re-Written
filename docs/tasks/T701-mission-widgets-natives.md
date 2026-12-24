@@ -1,14 +1,12 @@
 # T701 — Missions: the widgets' natives (warnings and their sounds, widgets down and up, timer restart, combo counter, count digits, information, return)
 
-Owner Claude, 2026-11-14, briefed by the coordinator (decomp-guided brief T701). Issues #61 (the mission HUD
-stub), #163, #175. Gate: development of missions and the mission HUD in the test room; no final gate is inferred.
-Prerequisites: T318 (mission scripts in the VM), T322 (mission complete/exit/failed), T428 (mission gauges),
-T550–T554 (counts, combo counter, timer, stopwatch), T615/T638 (readouts, the mission after the spawns).
-Build identity: local `main` (written on `26d78e2b`, checked on `f0c8e6d0`); the shared folder also held other
-threads' uncommitted work (T700, T702–T704), so only this task's paths and hunks are committed. Source: the selected Steam KH2FM build (Steam build
-15194255); the install was only read. Plain Ghidra 12.1.4 headless on a private read-only copy of the analysed
-project, no MCP. The private PS2 decomp (zcroker/kh2) was used only to find the routines by their mangled
-`YS::MISSION` names; nothing from it is in the repository and none of its addresses or offsets were used.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-14, briefed by the coordinator (decomp-guided brief T701). Issues #61 (the mission HUD stub), #163, #175. Gate: development of missions and the mission HUD in the test room; no final gate is inferred. Prerequisites: T318 (mission scripts in the VM), T322 (mission complete/exit/failed), T428 (mission gauges), T550–T554 (counts, combo counter, timer, stopwatch), T615/T638 (readouts, the mission after the spawns).
+
+Build identity: local `main` (written on `26d78e2b`, checked on `f0c8e6d0`); the shared folder also held other threads' uncommitted work (T700, T702–T704), so only this task's paths and hunks are committed. Source: the selected Steam KH2FM build (Steam build 15194255); the install was only read. Plain Ghidra 12.1.4 headless on a private read-only copy of the analysed project, no MCP.
+
+The private PS2 decomp (zcroker/kh2) was used only to find the routines by their mangled `YS::MISSION` names; nothing from it is in the repository and none of its addresses or offsets were used.
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\decomp-guided-20261114\t701\`
 (runner `gh.cmd`, scripts `scripts\`, decompiles `d\d1`..`d\d5`, vtables `d\vt\index.txt`, references

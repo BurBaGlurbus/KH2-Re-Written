@@ -1,13 +1,16 @@
 # T1549: what hangs on a bone is placed and turned by that bone
 
-- ID: T1549
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1539, T1548
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built; the fight that shows it is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat9` (before), `runs/boatE`
-  (after, with T1551), step 389; routines in `dec8`, `dec6` and `dec4`; the boat's model and the crane's motions
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1549 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1539, T1548 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73 |
+| **State** | built; the fight that shows it is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boat9` (before), `runs/boatE` (after, with T1551), step 389; routines in `dec8`, `dec6` and `dec4`; the boat's model and the crane's motions |
 
 ## What was wrong
 

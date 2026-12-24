@@ -1,5 +1,7 @@
 # T595 — The ending's questions in the game's window art, the BATTLE REPORT's own entry animation
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #180. Gate: development of the
 ending screen; no final gate is inferred. Prerequisites: T500 (story, movies, Theater, ending; its four passes on
 #180). Build identity: detached worktree from local `main` `19d99988`, package 0.1.2. Source: the selected Steam

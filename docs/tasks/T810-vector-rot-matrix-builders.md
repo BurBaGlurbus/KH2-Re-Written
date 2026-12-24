@@ -1,9 +1,13 @@
 # T810 — `vector_rot` and `vector_rotx` checked against their matrix builders (#61)
 
-- **ID:** T810
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 2)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T810 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 2) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\rot`, `rot2`, `rot3` (FUN_1403b75f0, FUN_1403b7560, FUN_1401aac80, FUN_1403b6fb0, FUN_1401411b0, FUN_1401a90c0, FUN_140142080, FUN_14013f900, FUN_1401a94c0).
 

@@ -1,10 +1,14 @@
 # T1378 — Other players on the party gauges
 
-- **ID:** T1378
-- **Gate:** none moved (presentation for mods; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16: the other players' HP and MP replace Donald's and Goofy's, polished)
-- **Prerequisites:** T1374
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `eb2f508e` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1378 |
+| **Gate** | none moved (presentation for mods; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16: the other players' HP and MP replace Donald's and Goofy's, polished) |
+| **Prerequisites** | T1374 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `eb2f508e` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game fights `g2`, `g3` (`run-field.sh`, `COMBAT=1`), host and guest captures 05 to 09.
 

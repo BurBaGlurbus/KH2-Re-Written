@@ -1,10 +1,14 @@
 # T1209: New Game sets START_1, so every world's first area programs are written
 
-- ID: T1209
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1201 (story chain from data), T1205 (New Game image), T1207 (title New Game), T1208
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 8445e7cb
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1209 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1201 (story chain from data), T1205 (New Game image), T1207 (title New Game), T1208 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 8445e7cb |
 
 ## Problem
 

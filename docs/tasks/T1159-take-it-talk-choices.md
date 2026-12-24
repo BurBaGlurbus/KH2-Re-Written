@@ -1,5 +1,7 @@
 # T1159 — Day 3's "Take It" talks and the talk window's choices (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the story chain's field talks only; no gate moves. Prerequisites: T1040/T1041 (the story chain), T1150 (a taken
 command raises signal 0x1f). Build identity: local `main` at `c0440e50` plus this change, Rust 1.99.0 Windows MSVC, a

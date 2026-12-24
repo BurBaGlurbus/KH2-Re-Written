@@ -1,5 +1,7 @@
 # T737 — Creator Kit: the `kh2create` command and the guide for people and AI
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. Second part of burba's creator tool ("user friendly and easy to use and easy to attach an
 Ai too so they can code it easy"). Gate: none advanced; rewrite design. Prerequisites: T736. Build identity: branch
 `wt/creator-tool` at `5c98abe9`, package 0.1.2, Rust 1.99.0, development profile. Source: the owner's Steam KH2FM,

@@ -1,10 +1,14 @@
 # T1214: Beast's Castle BB08_GIMMICK plays through: the sleeping servant is made, Push lets Sora go, and a tour aid pushes her
 
-- ID: T1214
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 73622140
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1214 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 73622140 |
 
 ## Problem
 

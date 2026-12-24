@@ -1,5 +1,7 @@
 # T221 — The party's battle styles: leash, keep tests, picks and Party Attack's spacing
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("finish all summons, limits, and
 party stuff until its 1:1"; "keep going"); follows T220, which lets Customize set the style.
 Gate: development of the test room only; no final gameplay acceptance is inferred.

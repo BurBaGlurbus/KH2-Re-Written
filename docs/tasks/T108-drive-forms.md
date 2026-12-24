@@ -1,5 +1,7 @@
 # T108 — Drive Forms: the form gauge, the Antiform roll, form levels, the form actors and the growth abilities
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gates P18/P21 (test-room scope). Starts from `main` at d0e9ee2, merged with `main` at 13ac0c9 (T107, Donald and Goofy). User request: Drive forms 1:1 (form actors, motions, movesets, leveling, growth abilities, Limit Form, Antiform, the party absorb).
 
 ## Prerequisites / source

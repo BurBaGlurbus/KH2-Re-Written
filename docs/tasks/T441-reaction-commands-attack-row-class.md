@@ -1,5 +1,7 @@
 # T441 — Reaction commands: an enemy's Attack-row command, the player's class, area-change captures seen
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("start making all
 reaction commands on enemies first then bosses 1:1 using ghidra"; "keep going"); follows T440.
 Gate: combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T436–T440. Build:

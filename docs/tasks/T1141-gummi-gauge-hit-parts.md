@@ -1,5 +1,7 @@
 # T1141 — Gummi flight: the HP gauge's hit groups (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the Gummi flight HUD only; no gate moves. Prerequisites: T900 (the flight HUD's gauge). Build identity: local
 `main` at `dd5427f5` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a target folder outside

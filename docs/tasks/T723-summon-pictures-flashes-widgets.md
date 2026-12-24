@@ -1,5 +1,7 @@
 # T723 — Summons: the items T722 left open (pictures, flashes, camera reset, widgets, the limit's end)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15, burba in the project thread: "continue" (after T722's report of what was left).
 Gate: none advanced. Prerequisites: T722. Build identity: branch `wt/summons-2` in a private clone, from local
 `main` at `04dfce27`. Source: the selected Steam KH2FM build, validated by each run; the install was only read.

@@ -1,5 +1,7 @@
 # T1197 — The Gummi flight's launch plays a party voice line (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("work on issues"). Gate: the Gummi
 flight (#142); no gate moves. Prerequisites: T1173 (the opening). Build identity: local `main` at `a8077319` plus this
 change, Rust 1.99.0 Windows MSVC, a release build (other threads' uncommitted edits were in the working tree; this

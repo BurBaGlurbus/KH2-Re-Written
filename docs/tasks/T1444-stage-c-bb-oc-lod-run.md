@@ -1,12 +1,14 @@
 # T1444: Stage C run record: Gummi routes, Beast's Castle, Olympus Coliseum, Land of Dragons (#189)
 
-- ID: T1444
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189e)
-- Prerequisites: T1433 (Stage C part 1, stopped at the Gummi route after Hollow Bastion 1), T1431,
-  T1434
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d759de6d plus T1435-T1443 (test build `binG`), worktree `story-189e`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1444 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189e) |
+| **Prerequisites** | T1433 (Stage C part 1, stopped at the Gummi route after Hollow Bastion 1), T1431, T1434 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d759de6d plus T1435-T1443 (test build `binG`), worktree `story-189e` |
 
 ## Question
 

@@ -1,5 +1,7 @@
 # T1256: The Gummi menu's ship select, and the chosen ship flown (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1256
 - Gate: the Gummi menu's screens; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass; coordinator's brief: ship select after #208)

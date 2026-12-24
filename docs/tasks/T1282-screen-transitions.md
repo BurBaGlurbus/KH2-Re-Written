@@ -1,12 +1,14 @@
 # T1282: Screen transitions as the game picks them
 
-- ID: T1282
-- Gate: P11 field presentation (area changes)
-- Owner: Claude for burba
-- Prerequisites: exit-01 (the 'mapj' iris and the jump modes), T1279
-  (cutscene first, one window)
-- Build/source identity: KH2FM Steam PC, the validated install (source
-  manifest 02); KH2RW from local main at f6cd96a6 plus this change
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1282 |
+| **Gate** | P11 field presentation (area changes) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | exit-01 (the 'mapj' iris and the jump modes), T1279 (cutscene first, one window) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at f6cd96a6 plus this change |
 
 ## burba's reports
 

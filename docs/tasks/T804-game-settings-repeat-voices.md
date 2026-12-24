@@ -1,10 +1,14 @@
 # T804 — Game Settings: held-key repeat, the Voices row and linear volumes (#188, #182)
 
-- **ID:** T804
-- **Gate:** G-MENU (Game Settings overlay), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T611, T630, T647 (the overlay and its pages)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T804 |
+| **Gate** | G-MENU (Game Settings overlay), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T611, T630, T647 (the overlay and its pages) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t188\t188-spec.md` with its decompiles (plain headless Ghidra, read-only project copy).
 

@@ -1,5 +1,7 @@
 # T1136 — 100 Acre Wood: Pooh turns with Sora's hand (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the 100 Acre Wood minigames' presentation in the test room only; no gate moves. Prerequisites: T490 (the
 games in the room), T1108 (the gopher's carried object). Build identity: local `main` at `5ad23445` plus this

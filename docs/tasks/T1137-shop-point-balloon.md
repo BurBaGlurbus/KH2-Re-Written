@@ -1,5 +1,7 @@
 # T1137 — Item shop: the field Moogle shop draws its own model, the Moogle under its balloon (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the item shop's field presentation in the test room only; no gate moves. Prerequisites: T360 (the item shop
 and its field points). Build identity: local `main` at `2cc8cae1` plus this change, Rust 1.99.0 Windows MSVC, a

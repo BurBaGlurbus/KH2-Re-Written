@@ -1,5 +1,7 @@
 # T758 — Ability Builder, part 2: every effect of the game sorted by look, Sora's animations named
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-21. Ask (owner's answers to the builder's questions): "effects should be all effects from the
 extracted kh2 game files and organized"; animations and effects sorted with as few "Other" as possible. Gate: none
 advanced; rewrite design (a sorting aid, not a game rule). Prerequisites: T757. Build identity: branch

@@ -1,5 +1,7 @@
 # T760 — Ability Builder: Presets tab (ready-made moves and pieces) and small quality-of-life things
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-21. Ask (owner, in the project thread): "continue on refining the studio with more qol
 features and making some preset stuff people can use when making abilities". Gate: none advanced; rewrite design.
 Prerequisites: T759. Build identity: branch `wip/creation-flow` from `1de7a835`, package 0.1.2, Rust 1.99.0.

@@ -1,4 +1,55 @@
-# Host API v1 reference
+<h1 align="center">Host API v1 reference</h1>
+
+<p align="center">
+  <b>Every function a code mod can call, its arguments, units and limits.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <b>API reference</b> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Conventions](#conventions)
+- [What the mod exports](#what-the-mod-exports)
+- [Return values](#return-values)
+- [Permission groups](#permission-groups)
+- [Core (no permission)](#core-no-permission)
+- [Input (`input`)](#input-input)
+- [Player (`player`)](#player-player)
+- [Control (`control`)](#control-control)
+- [Camera (`camera`)](#camera-camera)
+- [HUD (`hud`)](#hud-hud)
+- [Sound (`sound`)](#sound-sound)
+- [World (`world`)](#world-world)
+- [Enemies (`enemies`)](#enemies-enemies)
+- [The mod's own files (`assets/`, no permission) — 1.13](#the-mods-own-files-assets-no-permission--113)
+- [Needs (`needs`)](#needs-needs)
+- [Cache (`cache`)](#cache-cache)
+- [Attack (`attack`) — 1.1](#attack-attack--11)
+- [Models (`models`) — 1.1](#models-models--11)
+- [Settings (`settings`) — 1.1](#settings-settings--11)
+- [Spawn (`spawn`) — 1.3](#spawn-spawn--13)
+- [Party (`party`) — 1.4](#party-party--14)
+- [Net (`net`) — 1.6](#net-net--16)
+- [Session (`session`) — 1.6](#session-session--16)
+- [Players (`players`) — 1.7](#players-players--17)
+- [Save (`save`) — 1.3](#save-save--13)
+- [Room (`room`) — 1.18](#room-room--118)
+- [Several mods at once](#several-mods-at-once)
+- [Limits](#limits)
+- [Not in v1](#not-in-v1)
+
+</details>
 
 Every function a code mod can call, as the game offers it in WebAssembly module `kh2`,
 with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
@@ -201,22 +252,13 @@ What the game is showing: 1 the launcher, 2 the title screen, 3 the world map, 4
 rooms), 6 the ending, 7 the Gummi Ship, 8 a minigame in a room (the field's functions
 still answer), 9 loading, 0 not known. SDK: `Screen::now()`, `.in_field()`.
 
-A mod whose `mod.json` says `"api": "1.3"` or later is ticked on every screen, 60 times a
-second, not only in the field (a mod made for an older API is ticked in the field only, as
-it was made for). Off
-the field (screens other than 4 and 8) the tick count is the mod's own count of those
-ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy
-functions answer nothing (`0`, `-2` or empty). Input, the mouse, `screen`, settings, the
-cache, needs and logging work everywhere. On the **title screen and the world map** the
-mod's HUD (`hud_triangles`, `hud_text`, its textures) is drawn over the screen's own, as
-in the field, and its own sound plays (`sound_play` of its clips, `stream_push`) at the
-settings' volumes; the HUD is hidden while the Game Settings overlay or a load is up.
-Elsewhere off the field (the launcher, cutscenes, the ending, the Gummi Ship) nothing of
-the mod is drawn or played. Field-only everywhere off the field: the game's own sounds
-(`sound_game`, `sound_game_id`, `sound_voice`), models and meshes, attacks, the camera,
-Sora, hidden HUD parts, the
-held mouse, `save` and `spawn`. Textures, clips and meshes a mod makes anywhere are kept
-and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
+A mod whose `mod.json` says `"api": "1.3"` or later is ticked on every screen, 60 times a second, not only in the field (a mod made for an older API is ticked in the field only, as it was made for). Off the field (screens other than 4 and 8) the tick count is the mod's own count of those ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy functions answer nothing (`0`, `-2` or empty).
+
+Input, the mouse, `screen`, settings, the cache, needs and logging work everywhere. On the **title screen and the world map** the mod's HUD (`hud_triangles`, `hud_text`, its textures) is drawn over the screen's own, as in the field, and its own sound plays (`sound_play` of its clips, `stream_push`) at the settings' volumes; the HUD is hidden while the Game Settings overlay or a load is up.
+
+Elsewhere off the field (the launcher, cutscenes, the ending, the Gummi Ship) nothing of the mod is drawn or played. Field-only everywhere off the field: the game's own sounds (`sound_game`, `sound_game_id`, `sound_voice`), models and meshes, attacks, the camera, Sora, hidden HUD parts, the held mouse, `save` and `spawn`.
+
+Textures, clips and meshes a mod makes anywhere are kept and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
 
 ### `item_name(id, out, cap) -> i32`, `item_find(name_ptr, len) -> i32`, `item_kind(id) -> i32` — 1.3
 The game's item names, from the player's own install (its English text, read once when
@@ -309,28 +351,13 @@ version may add numbers: treat one you do not know as 8. SDK: `Event::SaveMade {
 `Event::TalkStarted { talk, world, area }`, `Event::Menu { now, before }` with
 `events::Menu`.
 
-Kinds 26 to 28 and a kind-31 refusal go to one mod, the one whose window, line, prompt or
-ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kinds 29 and
-30 are told on the title, as the load or New Game is chosen (before the first room
-starts), and kind 31 as the room is left and in the first tick of the room that follows:
-a mod hears them in whichever of its ticks comes next, on any screen. Kind 32 (1.16)
-goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. Kinds 33 to
-44 (1.17) go to every mod, but for a kind-44 "not found". Kinds 35, 36, 37, 39, 40, 41,
-42 and 44 are worked out by comparing one field tick with the last, so they also tell
-what a mod or the debug menu changed (a `munny_set` is a kind 36, `player_exp_add` a kind
-35, `ability_slot_set` a kind 42), and a save loaded in between is not a change: its
-numbers are where the events start from. SDK (1.17): `Event::EnemyAppeared { enemy, at }`,
-`PrizeTaken { kind, by }`, `ExpGained { gained, total }`, `MunnyChanged { change, now }`,
-`PartyDown { character, down }`, `GameOver { retry }`, `Door { world, area, entrance }`,
-`Summon { began, command }`, `Limit { began, command }`, `AbilityLearned { ability }`,
-`ItemObtained { item, from }` with `events::Obtained::{Chest, Prize, Story, Shop, Other}`,
-`Mission { state, id, code }` with `events::MissionEvent::{Started, Cleared, Failed,
-NotFound}`. Kind 45 (1.18) goes to every mod, whichever shut the exit: SDK
-`Event::ExitShut { world, area }`. SDK (1.15):
-`Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
-`InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
-`Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
-`events::GameScene { world, area }` (`.event()` gives the name).
+Kinds 26 to 28 and a kind-31 refusal go to one mod, the one whose window, line, prompt or ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kinds 29 and 30 are told on the title, as the load or New Game is chosen (before the first room starts), and kind 31 as the room is left and in the first tick of the room that follows: a mod hears them in whichever of its ticks comes next, on any screen.
+
+Kind 32 (1.16) goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. Kinds 33 to 44 (1.17) go to every mod, but for a kind-44 "not found". Kinds 35, 36, 37, 39, 40, 41, 42 and 44 are worked out by comparing one field tick with the last, so they also tell what a mod or the debug menu changed (a `munny_set` is a kind 36, `player_exp_add` a kind 35, `ability_slot_set` a kind 42), and a save loaded in between is not a change: its numbers are where the events start from.
+
+SDK (1.17): `Event::EnemyAppeared { enemy, at }`, `PrizeTaken { kind, by }`, `ExpGained { gained, total }`, `MunnyChanged { change, now }`, `PartyDown { character, down }`, `GameOver { retry }`, `Door { world, area, entrance }`, `Summon { began, command }`, `Limit { began, command }`, `AbilityLearned { ability }`, `ItemObtained { item, from }` with `events::Obtained::{Chest, Prize, Story, Shop, Other}`, `Mission { state, id, code }` with `events::MissionEvent::{Started, Cleared, Failed, NotFound}`. Kind 45 (1.18) goes to every mod, whichever shut the exit: SDK `Event::ExitShut { world, area }`.
+
+SDK (1.15): `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`, `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`, `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and `events::GameScene { world, area }` (`.event()` gives the name).
 
 Kinds 15 to 18 are worked out by comparing one field tick with the last, so two changes
 inside one tick are one event (or none, when they cancel), and kind 25 the same way.
@@ -449,17 +476,13 @@ A named action on a key (0 = none) and/or a pad button (−1 = none); returns it
 is for the player; its first 40 characters are kept.
 SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 
-From 1.20 the player can change every binding. The game puts each one on a page named
-**Controls** among the mod's settings pages in the camp menu (the Abilities screen's
-list, where a mod's own pages are), as two rows: the action's name (about 14 characters
-of it fit on the row) and, under it, a row named "or". Each row holds one input, a key, a mouse button or a pad button, and
-starts as what `bind` was given (the key first, the button second; a binding given one
-of them has an empty second row). The player picks a row and presses the new input, as
-for a `"key"` option (Escape leaves the row as it was; a row cannot be emptied). What they chose is kept in the mod's settings file under the
-action's name, so it stays when the mod adds or reorders its actions, and it is what
-`binding_down` and `binding_pressed` read from then on. A page holds 16 actions; more go
-on "Controls 2", and so on. A mod needs neither the `settings` permission nor a line in
-`mod.json` for it. On a game older than 1.20 the binding is the key and button given.
+From 1.20 the player can change every binding. The game puts each one on a page named **Controls** among the mod's settings pages in the camp menu (the Abilities screen's list, where a mod's own pages are), as two rows: the action's name (about 14 characters of it fit on the row) and, under it, a row named "or".
+
+Each row holds one input, a key, a mouse button or a pad button, and starts as what `bind` was given (the key first, the button second; a binding given one of them has an empty second row). The player picks a row and presses the new input, as for a `"key"` option (Escape leaves the row as it was; a row cannot be emptied).
+
+What they chose is kept in the mod's settings file under the action's name, so it stays when the mod adds or reorders its actions, and it is what `binding_down` and `binding_pressed` read from then on. A page holds 16 actions; more go on "Controls 2", and so on.
+
+A mod needs neither the `settings` permission nor a line in `mod.json` for it. On a game older than 1.20 the binding is the key and button given.
 
 ### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
@@ -548,20 +571,13 @@ Gives the title screen back after the mod's title row (below) was chosen. Takes 
 after this tick; for 150 ms after it the title does not read a held confirm or back
 again. SDK: `kh2mod::title::release()`.
 
-**The title row.** A mod whose `mod.json` has `"title_entry": "LABEL"` (with the `input`
-permission) gets a row of its own on the game's title screen, right after LOAD: the
-label is drawn with the title's own row letters and moves with the title's cursor,
-sounds and confirm like the other rows. (It is the title the launcher starts, which the
-game's code calls the sandbox title; a program started by hand without `--sandbox` has no
-mod row.) Only the first mod in the Mods screen's order that is on and has a
-`title_entry` gets one; a label the title's letters cannot spell (they are A to Y
-without F and J, and spaces; lower case reads as capitals; at most 14 characters) is
-left out with a line in the log. If the mod has a `"needs"` file the game cannot find,
-choosing the row first opens the system's file picker for it (see Needs). Choosing it plays the
-title's confirm sound and sends the mod event 12; from then on the title ignores its own
-input (the cursor, confirm, back, Esc and the Game Settings overlay) until the mod calls
-`title_release`, or stops. The mod draws its own screen with the HUD functions meanwhile
-(the title screen draws a mod's HUD, see `screen`).
+**The title row.** A mod whose `mod.json` has `"title_entry": "LABEL"` (with the `input` permission) gets a row of its own on the game's title screen, right after LOAD: the label is drawn with the title's own row letters and moves with the title's cursor, sounds and confirm like the other rows.
+
+(It is the title the launcher starts, which the game's code calls the sandbox title; a program started by hand without `--sandbox` has no mod row.) Only the first mod in the Mods screen's order that is on and has a `title_entry` gets one; a label the title's letters cannot spell (they are A to Y without F and J, and spaces; lower case reads as capitals; at most 14 characters) is left out with a line in the log.
+
+If the mod has a `"needs"` file the game cannot find, choosing the row first opens the system's file picker for it (see Needs). Choosing it plays the title's confirm sound and sends the mod event 12; from then on the title ignores its own input (the cursor, confirm, back, Esc and the Game Settings overlay) until the mod calls `title_release`, or stops.
+
+The mod draws its own screen with the HUD functions meanwhile (the title screen draws a mod's HUD, see `screen`).
 
 ### `mouse_delta(out) -> i32` — 1.1
 Writes how far the mouse moved since the last tick, in window pixels (x right, y down;
@@ -752,15 +768,9 @@ SDK: `prompt::set(key, label, centre, radius) -> Result<(), Error>`,
 
 ### Sora's commands from code — 1.16
 
-A mod can have Sora take the game's own commands: an attack, a spell, an item, a Drive
-form, a summon, a party limit, the reaction command on offer. Each is an **ask for this
-tick**. The field takes it where the player's own press would be taken, and the game's
-own checks then decide: a spell needs its MP and a moment Sora can cast in, an item its
-slot and the ground, a Drive its gauge and the party, and a Drive form that greys Magic
-or Items refuses those from a mod too. **A return of 0 means the ask was taken, not that
-Sora did it.** What he did comes as the game's own events (19 a spell cast, 20 an item
-used, 16 the Drive form, 22 a reaction command used) and in `player_action`; an ask the
-game leaves is gone, so ask again on a later tick, as a player presses again.
+A mod can have Sora take the game's own commands: an attack, a spell, an item, a Drive form, a summon, a party limit, the reaction command on offer. Each is an **ask for this tick**. The field takes it where the player's own press would be taken, and the game's own checks then decide: a spell needs its MP and a moment Sora can cast in, an item its slot and the ground, a Drive its gauge and the party, and a Drive form that greys Magic or Items refuses those from a mod too.
+
+**A return of 0 means the ask was taken, not that Sora did it.** What he did comes as the game's own events (19 a spell cast, 20 an item used, 16 the Drive form, 22 a reaction command used) and in `player_action`; an ask the game leaves is gone, so ask again on a later tick, as a player presses again.
 
 All of them return `-2` while Sora takes no command: a menu, a load, a talk or an event
 holds the field, he is down, or the room is another player's. `control_lock` and a block
@@ -1381,16 +1391,9 @@ plays them by number, from the banks the field has loaded.
 
 ### Music — 1.14
 
-A mod has one music voice of its own, apart from its 32 sound voices. It plays on the
-game's music volume (the Music setting) and goes round a clip's loop points. It can be
-started on any screen, but it does not carry over between the field and the screens
-outside it (the title screen, the world map), which have their own sound output: start it
-again after `screen()` changes between them. It ends when the mod is turned off, reloaded
-or trapped, and when the mods stop.
-The game keeps a whole clip decoded in memory, as it does its own music (it does not read
-music from the disk as it plays), so a long track counts against the mod's 32 MiB of
-samples: a 3 minute stereo track at 44,100 Hz is about 30 MiB. Use mono or 22,050 Hz for
-long music.
+A mod has one music voice of its own, apart from its 32 sound voices. It plays on the game's music volume (the Music setting) and goes round a clip's loop points. It can be started on any screen, but it does not carry over between the field and the screens outside it (the title screen, the world map), which have their own sound output: start it again after `screen()` changes between them.
+
+It ends when the mod is turned off, reloaded or trapped, and when the mods stop. The game keeps a whole clip decoded in memory, as it does its own music (it does not read music from the disk as it plays), so a long track counts against the mod's 32 MiB of samples: a 3 minute stereo track at 44,100 Hz is about 30 MiB. Use mono or 22,050 Hz for long music.
 
 ### `music_play(sound, gain: f32, fade) -> i32` — 1.14
 Plays clip `sound` (from `sound_create`, `sound_load` or `sound_asset`; give it loop points
@@ -2506,25 +2509,13 @@ SDK: `party::stats(index) -> Option<MemberStats>`, `party::set_hp(character, hp)
 
 ## Net (`net`) — 1.6
 
-UDP packets to and from other games on the player's own network: IPv4 only, no TCP, no
-names (no DNS). Only addresses of a local network are reached or heard: the private ranges
-(10/8, 172.16/12, 192.168/16), link-local (169.254/16), loopback (127/8), 255.255.255.255
-and a private network's own broadcast, taken to be `x.y.z.255` (the broadcast of a /24; on
-a network with another mask, send to 255.255.255.255). A packet to anywhere else is refused
-(`-1`) before it is sent, and packets from elsewhere are dropped: a mod cannot reach a
-server on the internet. Every IPv6 address is refused too. The Mods screen says a mod with
-this permission uses the network, and Windows may ask the player to let the game through
-its firewall the first time.
+UDP packets to and from other games on the player's own network: IPv4 only, no TCP, no names (no DNS). Only addresses of a local network are reached or heard: the private ranges (10/8, 172.16/12, 192.168/16), link-local (169.254/16), loopback (127/8), 255.255.255.255 and a private network's own broadcast, taken to be `x.y.z.255` (the broadcast of a /24; on a network with another mask, send to 255.255.255.255).
 
-From 1.21 the players may be on one **VPN** instead. A VPN that gives private addresses is a
-network as any other. Three give their PCs addresses that are not private ones: Hamachi
-(25.0.0.0/8), Radmin VPN (26.0.0.0/8) and Tailscale (100.64.0.0/10). The first two are other
-people's addresses on the internet, the third the carriers' own, so such an address is
-reached and heard only while this PC is on that VPN itself: a packet to it would leave from
-this PC's own address of the same range, and what goes to the internet would not. A mod
-needs nothing for it; older mods get it too. On any other PC those ranges are refused as
-before. The way is looked up in the system's own table and kept for five seconds; at most
-four new addresses are looked up in a tick (past that, `-1`: send again on the next).
+A packet to anywhere else is refused (`-1`) before it is sent, and packets from elsewhere are dropped: a mod cannot reach a server on the internet. Every IPv6 address is refused too. The Mods screen says a mod with this permission uses the network, and Windows may ask the player to let the game through its firewall the first time.
+
+From 1.21 the players may be on one **VPN** instead. A VPN that gives private addresses is a network as any other. Three give their PCs addresses that are not private ones: Hamachi (25.0.0.0/8), Radmin VPN (26.0.0.0/8) and Tailscale (100.64.0.0/10). The first two are other people's addresses on the internet, the third the carriers' own, so such an address is reached and heard only while this PC is on that VPN itself: a packet to it would leave from this PC's own address of the same range, and what goes to the internet would not.
+
+A mod needs nothing for it; older mods get it too. On any other PC those ranges are refused as before. The way is looked up in the system's own table and kept for five seconds; at most four new addresses are looked up in a tick (past that, `-1`: send again on the next).
 
 An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 
@@ -2613,17 +2604,11 @@ SDK: `cutscene::play(world, area, "206") -> Result<u32, Error>`,
 
 ## Players (`players`) — 1.7
 
-Other players' Soras in the room and their Gummi ships on the world map, from what their
-games send. The game gives this Sora's state as bytes; the mod sends them to the other
-games (with `net`, say), whose mods hand them to `other_show`. Each game then shows that
-player as another Sora of the room: his own motions, Keyblade and Drive forms, his body
-in the way of this Sora's, one to six ticks behind his game (as evenly as the network
-brings the states) and gliding between them. Each game moves only its own Sora: what another one does is only shown. Outside a duel he is no
-lock-on target (the lock-on passes him by); while a duel is on, the Soras it is against can
-be locked on. Slots are 1 to 3 (0 is this game's own Sora). The bytes are the game's
-own and change shape between game versions: send them as they are, to the same version.
-The slots, the seat, the shown enemies and the duel are one state for all mods: see
-[Several mods at once](#several-mods-at-once).
+Other players' Soras in the room and their Gummi ships on the world map, from what their games send. The game gives this Sora's state as bytes; the mod sends them to the other games (with `net`, say), whose mods hand them to `other_show`. Each game then shows that player as another Sora of the room: his own motions, Keyblade and Drive forms, his body in the way of this Sora's, one to six ticks behind his game (as evenly as the network brings the states) and gliding between them.
+
+Each game moves only its own Sora: what another one does is only shown. Outside a duel he is no lock-on target (the lock-on passes him by); while a duel is on, the Soras it is against can be locked on. Slots are 1 to 3 (0 is this game's own Sora). The bytes are the game's own and change shape between game versions: send them as they are, to the same version.
+
+The slots, the seat, the shown enemies and the duel are one state for all mods: see [Several mods at once](#several-mods-at-once).
 
 | Function | Does |
 | --- | --- |
@@ -2651,16 +2636,9 @@ fit one: a packet over about 1,400 bytes is cut in pieces on its way and lost wi
 them. `enemies_show` takes any number of whole parts of one tick, in as many calls as there
 are packets; what a lost part held is filled in from the ticks around it.
 
-With other players' Soras in the room, the game whose enemies the others show sends each
-of its enemies after the nearest standing Sora, its own or another player's, and looks for
-a nearer one now and then (as KH Connected's Divided Hearts sends each half's enemies after
-its own Sora; the original has one): one at least 300 nearer than the Sora it is after, and
-a boss not in the four seconds after it chose him or the two after its attack reached him.
-A Sora who is down is got up by another player's Cure in its reach, or his item for the
-whole party. An attack hits every Sora it touches, whichever the
-enemy is after; the attacks go out in `enemies_state` and each player's game tests them on
-its own Sora. Hits on the enemies count from every Sora. A fallen enemy's EXP and prizes are
-each player's own: every game rolls and drops them for its Sora by his abilities.
+With other players' Soras in the room, the game whose enemies the others show sends each of its enemies after the nearest standing Sora, its own or another player's, and looks for a nearer one now and then (as KH Connected's Divided Hearts sends each half's enemies after its own Sora; the original has one): one at least 300 nearer than the Sora it is after, and a boss not in the four seconds after it chose him or the two after its attack reached him. A Sora who is down is got up by another player's Cure in its reach, or his item for the whole party.
+
+An attack hits every Sora it touches, whichever the enemy is after; the attacks go out in `enemies_state` and each player's game tests them on its own Sora. Hits on the enemies count from every Sora. A fallen enemy's EXP and prizes are each player's own: every game rolls and drops them for its Sora by his abilities.
 
 When the mod that last changed them stops (a trap, turned off, a reload of the mods), or
 no running mod with the `players` permission is left, every other Sora and ship goes, the
@@ -2676,21 +2654,11 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 
 ### Duels — 1.9
 
-This game's Sora can fight the other players' Soras the mod names (as KH Connected's
-duels do). Each game judges its own Sora's blows (his Keyblade's and body's attack
-windows, his spells, and since 1.11 every other attack of his side that strikes the room's
-enemies: a created move's, a code mod's `attack_sphere`, his party's, a summon's and a limit's
-volumes, Strike Raid's thrown Keyblade among them) against the others' bodies as it shows them, with their guards,
-their Reflect, the record that lets one attack hit a Sora only so often, and their
-flinches: a flinch (a light hit's hurt motion) has no invulnerable frames, a knock-down,
-its getting up and a dodge keep theirs. A Sora takes one blow a tick. A Magnet makes him
-flinch and pulls him toward it. What lands goes out as bytes for the struck player's game,
-which takes it on its own Sora by his own defence, abilities and HP, with the duel's rule
-on top: attacks × `damage`, hits on Magic × `magic` instead, and no hit more than
-`hit_cap` % of his max HP. The struck game plays the hit's sound and spark and his
-reaction; a knock-out is not a game over. While a duel is on the room does not pause, no
-door leads out, the Drive gauge works as in battle, the others' Soras can be locked on and
-the debug menu's Invincible is turned off.
+This game's Sora can fight the other players' Soras the mod names (as KH Connected's duels do). Each game judges its own Sora's blows (his Keyblade's and body's attack windows, his spells, and since 1.11 every other attack of his side that strikes the room's enemies: a created move's, a code mod's `attack_sphere`, his party's, a summon's and a limit's volumes, Strike Raid's thrown Keyblade among them) against the others' bodies as it shows them, with their guards, their Reflect, the record that lets one attack hit a Sora only so often, and their flinches: a flinch (a light hit's hurt motion) has no invulnerable frames, a knock-down, its getting up and a dodge keep theirs.
+
+A Sora takes one blow a tick. A Magnet makes him flinch and pulls him toward it. What lands goes out as bytes for the struck player's game, which takes it on its own Sora by his own defence, abilities and HP, with the duel's rule on top: attacks × `damage`, hits on Magic × `magic` instead, and no hit more than `hit_cap` % of his max HP.
+
+The struck game plays the hit's sound and spark and his reaction; a knock-out is not a game over. While a duel is on the room does not pause, no door leads out, the Drive gauge works as in battle, the others' Soras can be locked on and the debug menu's Invincible is turned off.
 
 | Function | Does |
 | --- | --- |
@@ -2791,16 +2759,11 @@ Option<Synthesis>` (`level`, `exp`, `known`, `made`), `save::synthesis_stock(ite
 `save::shop_remove(shop, item)`, `save::shop_reset(shop, item)`, `save::add_exp(n)`,
 `save::set_form_level(form, level)`, `save::set_summon_level(level)`.
 
-From 1.17 a Drive form's level and the summons' level can be raised, through the game's
-own EXP and level-up code, so that a level comes with everything the game gives with it.
-They cannot be lowered: taking a level back would mean taking back the abilities and the
-growth it gave, and the game has no step for that. A party member's level is not set at
-all: in the rewrite a member's level is a number in the save's record that the field does
-not yet turn into stats or abilities (members fight on their first row), so a call that
-"set" it would change nothing the player could see. The party members' numbers are in
-Party (`party_stats`). Jiminy's Journal has no entries of its own to set: each page is
-worked out from the story flags, the menu flags, the chests, the puzzle pieces and the
-records, and those are what a mod changes.
+From 1.17 a Drive form's level and the summons' level can be raised, through the game's own EXP and level-up code, so that a level comes with everything the game gives with it. They cannot be lowered: taking a level back would mean taking back the abilities and the growth it gave, and the game has no step for that.
+
+A party member's level is not set at all: in the rewrite a member's level is a number in the save's record that the field does not yet turn into stats or abilities (members fight on their first row), so a call that "set" it would change nothing the player could see. The party members' numbers are in Party (`party_stats`).
+
+Jiminy's Journal has no entries of its own to set: each page is worked out from the story flags, the menu flags, the chests, the puzzle pieces and the records, and those are what a mod changes.
 
 ---
 

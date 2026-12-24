@@ -1,5 +1,7 @@
 # T129 — Simple folders and names for contributors
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-15. Gate P04 repository organization only. Prerequisites:
 fidelity contract, milestones, unknowns, T128, existing architecture and the user's
 request for descriptive names and main folders such as game, visual, effect and

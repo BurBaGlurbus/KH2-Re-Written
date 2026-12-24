@@ -1,10 +1,14 @@
 # T1372 — Code mods on the LAN: packets, travel, the title's Continue, the debug-menu lock and posed models (host API 1.6)
 
-- **ID:** T1372
-- **Gate:** none moved (mod hooks; no game rule changes)
-- **Owner:** Claude (project thread; the owner's ask, 2026-12-16: an online mode where up to 4 people join a party, go into the sandbox and play together, the host decides where they go, names over the players, their HP and MP in place of Donald's and Goofy's, the host gives out the debug menu, LAN only for now, Start drops everyone on the world map; for the KH2 Multiplayer code mod, its record `MP-004` in that mod's repository)
-- **Prerequisites:** T1064 (code mods), T1076 (every-screen ticks), T1370 (host API 1.5, the title row), T1187 (host API 1.4, the party group)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `abc83dd3` with that checkout's uncommitted work. This change sits on T1187's host API 1.4 (the same files: `spec.rs`, `api.rs`, the SDK); by the owner's order (2026-12-16, "commit all to main") it was committed with all of the checkout's uncommitted work.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1372 |
+| **Gate** | none moved (mod hooks; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's ask, 2026-12-16: an online mode where up to 4 people join a party, go into the sandbox and play together, the host decides where they go, names over the players, their HP and MP in place of Donald's and Goofy's, the host gives out the debug menu, LAN only for now, Start drops everyone on the world map; for the KH2 Multiplayer code mod, its record `MP-004` in that mod's repository) |
+| **Prerequisites** | T1064 (code mods), T1076 (every-screen ticks), T1370 (host API 1.5, the title row), T1187 (host API 1.4, the party group) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `abc83dd3` with that checkout's uncommitted work. This change sits on T1187's host API 1.4 (the same files: `spec.rs`, `api.rs`, the SDK); by the owner's order (2026-12-16, "commit all to main") it was committed with all of the checkout's uncommitted work. |
 
 Private evidence (private storage outside the checkout): two-game runs `party1`, `party2` (logs and captures), the test mods folders `party-host`, `party-guest` and the script `run-party.sh` that starts both games.
 

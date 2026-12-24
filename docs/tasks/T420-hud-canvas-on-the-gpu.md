@@ -1,5 +1,7 @@
 # T420 — The field HUD canvas is drawn on the GPU
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, asked for by the coordinator for burba's 1.0 "really light" goal: move the HUD gauge's drawing to the GPU, keep it looking and behaving as it does. Gate: development performance; no final gate is inferred. Prerequisites: T384 (the profile that found the cost), T230/T236 (the tiled software canvas). Build identity: branch `t420-hud-gpu` from local `main` at `14c3848`; release `perf-diag` builds with Skate 3 of `14c3848` (before) and of this change (after). Source: the selected Steam KH2FM build, validated each run; the install was only read.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-hud-out\` (`cmp1\` the picture comparison, `compare.py`, `topng.py`, both builds) and `%USERPROFILE%\kh2-lowcost-out\hud-*` (the timing runs).

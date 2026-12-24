@@ -1,5 +1,7 @@
 # T480 — Puzzle pieces in the field (#185)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator (issue #185). Gate: field
 objects and the Journal (P20/P24 work); no gameplay gate moves. Build: local `main` at `58415b5a` plus
 this change, built in a private export of HEAD (the shared folder held other sessions' unfinished

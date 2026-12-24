@@ -1,5 +1,7 @@
 # T1178 — No cutscene motion holds a face range trigger (#202)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: none (a census); no gate moves. Prerequisites: T987, T992, T993.
 Build identity: local `main` at `e32219f4` plus this change, Rust 1.99.0 Windows MSVC. Source: the selected Steam

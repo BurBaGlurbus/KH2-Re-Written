@@ -1,5 +1,7 @@
 # T570 — Issue pass: camera modes 5 and 8, ribbon space 2, synthesis made in a run, rebound key caps
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread ("work through more issues on the github"),
 briefed by the coordinator. Issues: #53, #65, #165, #188. Gate: development of the test room; no final gate is
 inferred. Prerequisites: T510 (camera rows), T511 / T356 (effect programs), T452 (synthesis), T521 (Game Settings

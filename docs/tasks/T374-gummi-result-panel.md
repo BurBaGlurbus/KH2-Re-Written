@@ -1,5 +1,7 @@
 # T374 — The Gummi result panel (banner and both columns)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread; the coordinator asked for the result screen as its own verified commit. Issue #142. Gate: development of the Gummi result panel in the world map program; no final gate is inferred.
 Prerequisites: T363, T371, T373. Build identity: local `main` after T373 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

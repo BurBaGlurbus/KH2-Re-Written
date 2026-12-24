@@ -1,9 +1,13 @@
 # T1350: Cutscene balloons take the world's colour and the talk window's font (#213)
 
-- Gate: #213; event balloons (T500, T1180).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: T1180 (the field talk window on program 5, the `event_font_rgba` image).
-- Build/source identity: local main after 2c733cc7; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #213; event balloons (T500, T1180). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | T1180 (the field talk window on program 5, the `event_font_rgba` image). |
+| **Build/source identity** | local main after 2c733cc7; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

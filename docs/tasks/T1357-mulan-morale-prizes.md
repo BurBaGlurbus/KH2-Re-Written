@@ -1,11 +1,13 @@
 # T1357: `obj_scatter_prize_mu`, the Land of Dragons morale prizes (#210)
 
-- Gate: #210; mission script services (T1351, T1355, T1356).
-- Owner: issues pass 2026-12-16, round 2.
-- Prerequisites: the pool prizes (`test_room::struggle_orbs`: Space Paranoids, Mushroom XIII, Phil's training), the
-  mission OBJ_DAMAGE hand-off (`ScriptBrain::mission_damage`).
-- Build/source identity: local main after T1356; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; mission script services (T1351, T1355, T1356). |
+| **Owner** | issues pass 2026-12-16, round 2. |
+| **Prerequisites** | the pool prizes (`test_room::struggle_orbs`: Space Paranoids, Mushroom XIII, Phil's training), the mission OBJ_DAMAGE hand-off (`ScriptBrain::mission_damage`). |
+| **Build/source identity** | local main after T1356; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

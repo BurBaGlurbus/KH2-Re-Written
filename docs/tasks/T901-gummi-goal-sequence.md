@@ -1,10 +1,14 @@
 # T901 — Gummi flight: the goal sequence (keyhole, goal sound, ship home and guarded, fade-out) before the result (#142)
 
-- **ID:** T901
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (Gummi thread, 2026-11-26)
-- **Prerequisites:** T900
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T901 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (Gummi thread, 2026-11-26) |
+| **Prerequisites** | T900 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900` |
 
 Private evidence (outside the checkout):
 - `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-20261102\gummi142\res\` (earlier decompiles: FUN_1402104b0, the GOAL_EVENT update FUN_140210730, the follow FUN_140210d30, the fade FUN_14020f580) and `fly1\ship\` (FUN_1401ff830, FUN_1401ffc00, the ship hit FUN_1401ff340, the ship update FUN_1401fd1e0);

@@ -1,10 +1,14 @@
 # T863 — `camera_warp`: the follow camera takes its goals at once; friend and collision-type calls traced (#61)
 
-- **ID:** T863
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 30)
-- **Prerequisites:** T861
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125z`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T863 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 30) |
+| **Prerequisites** | T861 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125z` |
 
 Private evidence (outside the checkout):
 - in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:

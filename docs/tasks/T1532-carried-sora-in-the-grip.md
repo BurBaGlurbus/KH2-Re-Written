@@ -1,15 +1,16 @@
 # T1532: What carries Sora holds him in its grip and lets him go from there (#221)
 
-- ID: T1532
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fights that show it), T1531 (the living door)
-- Build/source identity: local main at 86e22c3c plus this change; the supported Steam KH2 Final Mix
-  exe for the reading
-- State: DONE 2026-12-22
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/try7`, `runs/try8` step 241
-  (before), `runs/try11` (after), Dark Thorn's script in `scripts/B_BB110.txt`, the routines in
-  `dec3`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1532 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fights that show it), T1531 (the living door) |
+| **Build/source identity** | local main at 86e22c3c plus this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-22 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/try7`, `runs/try8` step 241 (before), `runs/try11` (after), Dark Thorn's script in `scripts/B_BB110.txt`, the routines in `dec3` |
 
 ## Faults
 

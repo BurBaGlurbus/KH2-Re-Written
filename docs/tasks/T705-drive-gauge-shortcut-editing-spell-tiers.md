@@ -1,5 +1,7 @@
 # T705 — Owner bugs: the Drive gauge at 0, Customize shortcuts that would not take, spell tiers in the debug menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator from burba's three reports. Gate: playable room and camp (P19
 work); no gameplay gate moves. Prerequisites: T108/T113 (Drive forms), T314 (the L1 shortcut menu), T136 (spells),
 T323–T329 (saves and the world map hand-over), T381 (the sandbox), T704 (Drive entry points). Build identity: local

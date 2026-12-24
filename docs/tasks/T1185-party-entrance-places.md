@@ -1,5 +1,7 @@
 # T1185 — Party members start each area at the entrance's friend places, next to Sora
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("party members spawn far away from
 Sora when he enters a room, and sometimes vanish from the party entirely"). Gate: development of the test room's party
 (no gate moves). Prerequisites: T201 (the party controller), T702 (the field's party change), the area loader

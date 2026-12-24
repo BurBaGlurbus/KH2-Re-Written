@@ -1,5 +1,7 @@
 # T1143 — Beast's Castle: Mushroom XIII's orbs (`prize_appear_xaldin`) drop and fill the score (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the enemy script engine's services and the field prizes in the test room only; no gate moves. Prerequisites:
 T1142 (the prize pools). Build identity: local `main` at `6822aa73` plus this change, Rust 1.99.0 Windows MSVC, a

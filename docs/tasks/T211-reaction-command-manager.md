@@ -1,5 +1,7 @@
 # T211 — The reaction command: one search, its slot, marker and press
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("start making all reaction
 command systems 1:1 with ghidra"). Gate: combat and HUD (P19/P20 work; nothing here is inferred
 as a gate pass). Prerequisites: T062 (command menu), T070 (field talk), T113 (Limit Form), T202 to
@@ -41,16 +43,9 @@ one reaction slot (mgr+0xb40). Each tick FUN_140408520 builds an empty candidate
    of Sora). Each picks the one already shown, else one at random (`DAT_140783ca0` × 0x10dcd,
    scaled as FUN_1404077f0 does), at priority 0 with Sora as target.
 
-A candidate replaces the best on a higher priority, or a lower score at the same priority
-(FUN_140408080), unless the model may not use it (FUN_1403b6a10), an event slot is busy for
-commands 0x1e / 0x25c (FUN_1403ad500), or its object is inactive (FUN_1403ba4c0; not for 0x1c8).
-The score (FUN_1404088f0) is the horizontal distance, × 0.5 for the locked-on target of the
-leader, × 0.8 for the target already shown, with bit 30 for a failed facing gate or a no-control
-command; FUN_140408bd0 adds bit 30 past the record's distance range. The mode (FUN_140401d60) is
-the dispatcher case's (0 / 0x67 / 0x68 → 5; Drive, summons and limits by their own rules), then 5
-for a no-control command without control, a battle-only command (+0xe bit 0) outside battle, any
-command without flag bit 5 once the battle is won, the form's bit of the mask of the record the +2
-chain ends on (FUN_1403b6cb0), or a locked command group (mgr+0xbe4, FUN_1403f29c0).
+A candidate replaces the best on a higher priority, or a lower score at the same priority (FUN_140408080), unless the model may not use it (FUN_1403b6a10), an event slot is busy for commands 0x1e / 0x25c (FUN_1403ad500), or its object is inactive (FUN_1403ba4c0; not for 0x1c8). The score (FUN_1404088f0) is the horizontal distance, × 0.5 for the locked-on target of the leader, × 0.8 for the target already shown, with bit 30 for a failed facing gate or a no-control command; FUN_140408bd0 adds bit 30 past the record's distance range.
+
+The mode (FUN_140401d60) is the dispatcher case's (0 / 0x67 / 0x68 → 5; Drive, summons and limits by their own rules), then 5 for a no-control command without control, a battle-only command (+0xe bit 0) outside battle, any command without flag bit 5 once the battle is won, the form's bit of the mask of the record the +2 chain ends on (FUN_1403b6cb0), or a locked command group (mgr+0xbe4, FUN_1403f29c0).
 
 The slot (FUN_140408520) keeps the winner; a new command or target releases the marker; a mark
 (+0x24) other than 0 (mode 8 has none) creates a dk::LockOn on `fiel` group 0x1405cca14[mark]

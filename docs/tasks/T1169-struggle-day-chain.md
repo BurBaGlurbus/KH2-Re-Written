@@ -1,5 +1,7 @@
 # T1169 — The story chain from Day 4's Usual Spot through the Struggle to Day 5's wonders (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues").
 Gate: the story chain (#189); no gate moves. Prerequisites: T1166 (the chain to tt05). Build identity: local `main` at
 `6c3b29dd`, Rust 1.99.0 Windows MSVC, a release build with temporary prints that are not in any commit (another

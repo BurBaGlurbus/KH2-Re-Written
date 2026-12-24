@@ -1,5 +1,7 @@
 # T235 — Effect pages keep each draw's address mode (Thunder's white boxes in play)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat after T228 and T229 were merged on local main ("I
 want you to redo the fix you did for vfx because thunder and other various effects still have the white box effect").
 Gate: development of the test room, world map and cutscene effect presenters; no final gameplay acceptance is

@@ -1,5 +1,7 @@
 # T368 — The skip chain after Skip Scene
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issue #25 (part). Gate: development of the story in the test room; no final gate is inferred.
 Prerequisites: T271, T344, T367. Build identity: local `main` after T367 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

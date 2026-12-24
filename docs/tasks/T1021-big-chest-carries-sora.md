@@ -1,5 +1,7 @@
 # T1021 — The big chest carries Sora through its opening
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-26, issue #164 ("Chests and the box window: the open items in T334-T339"; T345's open item "Sora is not attached at bone 0x4002"). Gate: development of the field in the test room; no final gate is inferred.
 Prerequisites: T338, T345. Build identity: worktree `wt/issue164` off local `main` 5a0a5b3d plus T1020. Source: the selected Steam KH2FM build, validated each run; the install was only read. The game was not run.
 

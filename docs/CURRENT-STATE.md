@@ -1,8 +1,27 @@
-# Current state of the project
+<h1 align="center">Current state of the project</h1>
+
+<p align="center">
+  <b>What each part of the game does and what is unfinished.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <b>Current state</b> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
+
+> [!NOTE]
+> This page is a summary from 2026-10-10 and 2026-10-11 with some later additions. Work since then is in the [task records](tasks/README.md), so a feature listed here as unfinished may be built by now.
 
 Written 2026-10-10 and updated 2026-10-11, after every work branch was merged into `main`. It says what each workstream has built and what is unfinished. The per-task detail, evidence and checks stay in [`docs/tasks/`](tasks/README.md); this page only summarises them.
 
 Everything below runs from the user's own selected Steam install (KH2 Final Mix, build 15194255), which stays read-only and is re-validated at every launch. No game data is in Git. Nothing has been compared pixel for pixel against captures of the original game, and no workstream claims a 1:1 pass yet: every record listed here is PROGRESS or PARTIAL.
+
+**Jump to:** [Title and launcher](#title-sequence-and-launcher) · [Test room and menus](#test-room-pause-menu-and-jiminys-journal) · [Movement](#gravity-and-movement-feel) · [Combat and magic](#combos-magic-items-exp-and-the-drive-gauge) · [Twilight Town](#twilight-town-t097) · [Cutscene](#axel-and-roxas-cutscene-t099) · [Party](#donald-and-goofy-in-the-party--partial-t136-t186) · [Drive forms](#drive-forms--not-started) · [World map](#world-map-t171t179-t212-t214) · [Open decisions](#open-decisions)
 
 ## Where the work lives
 
@@ -14,26 +33,29 @@ Task records that clashed between branches were renumbered during the merge: Twi
 
 ### Title sequence and launcher
 
-Built:
+**Built**
+
 - The boot sequence plays on every launch: opening fade, Disney, Square Enix, copyright, then the intro and the title screen with its music (T086). The studio splash was removed.
 - The owner's edits: a shorter copyright hold and the "Final Re:WRITE" banner (T087).
 - `KH2RW Launcher.exe` with no arguments opens a plain launcher: find or browse to the game folder, quick-check or full-scan it, refuse any other build, then pick a test (Title Screen, Test Room, Twilight Town, the cutscene, and model/image viewers) (T089). New Game on the title continues straight into the test room.
 
-Unfinished:
+**Unfinished**
+
 - The owner has not signed off on the banner's look; its font is the nearest system face, not the original's.
 - The controller and storage dialogs before the title are not built.
 - No comparison against a capture of the installed game.
 
 ### Test room, pause menu and Jiminy's Journal
 
-Built:
+**Built**
+
 - The test room with Sora, the Keyblade, the follow camera, HUD gauges and command menu, a Shadow that fights back, Guard, hit effects, sounds, music and field talk with Axel as a test NPC (T056–T076).
 - The pause (camp) menu: Items, Abilities, Customize, Party, Status, Config, Equip, and the Journal's top pages (Notes, Select World, Collection, Roxas's notes) (T073–T088).
-
 - Item pictures on the Items, Use and Equip screens (T098).
 - Journal Characters, Links and Album pages with faces and photos; Character Files, Heartless and Nobodies lists and detail pages; Treasures and Maps grids; Ansem Reports list and reader; first-time tutorial notices; keyboard key-cap prompts (T093).
 
-Unfinished:
+**Unfinished**
+
 - Journal: the Pieces and Puzzles pages; the 3D model pages of Character Files; the "Slain" counts; scroll-bar thumbs. The Story, Missions, Minigames, Limits and Synthesis Notes pages are built (T164) but show only test values in the room.
 - Equip: form sub-weapons and the weapon-change list; status totals are not recomputed after equipping.
 - Customize and Party: party members' settings, locked members and world guests.
@@ -50,13 +72,15 @@ Later passes:
 - Landing during an aerial attack cuts it into the landing motion, as the original does.
 - One collision call per tick through the shared world collision.
 
-Unfinished:
+**Unfinished**
+
 - No interactive playtest sign-off from the owner on the latest pass.
 - `docs/research/movement-feel-1to1-plan.md` is on `main` and contains decompiled addresses and constants. The owner has not decided whether it should stay in the repository.
 
 ### Combos, magic, items, EXP and the Drive gauge
 
-Built (all in the test room, against the one Shadow):
+**Built** (all in the test room, against the one Shadow)
+
 - Attacks are chosen the original's way, with combo counters, combo abilities and auto-targeting (T090).
 - Damage follows the original's hit records, level rows and ability rules (T091).
 - Magic: the Magic menu, MP and MP Charge, and Fire, Blizzard, Thunder, Cure, Magnet and Reflect (T092).
@@ -65,7 +89,8 @@ Built (all in the test room, against the one Shadow):
 - Kills give EXP and prizes, level-ups change stats, and hits fill the Drive gauge (T096).
 - The jump is variable: letting go of Jump cuts the rise short. Square starts Upper Slash, Finishing Leap and Horizontal Slash mid-combo, and Retaliating Slash out of a blow (T105).
 
-Unfinished:
+**Unfinished**
+
 - Spells show the effects of their own effect files since T136 (the old stand-in shapes appear only with F1); no voices play. Cure asks which party member to heal; Donald casts Fire, Blizzard, Thunder and Cure on his own (Magic stat, MP and MP Charge, his own effects) and Goofy his Tornado and Turbo; Magic Lock-On picks a target for a cast made without one.
 - Prize sprites, the heal effect and item treasure boxes are drawn and picked up (T161); their physics, the box flight and pickup message are not.
 - Level-up panels, the level-up effect and bonus-level HP/MP/Drive growth are built (T160); the EXP popup and encounter bonus ids are not.
@@ -74,17 +99,18 @@ Unfinished:
 
 ### Twilight Town (T097)
 
-Built:
+**Built**
+
 - All 42 Twilight Town areas load by name, with exits, the iris transition and loading of the next area at its entrance; a launcher entry "Twilight Town".
 - Sora collides with the map.
 - Map drawing: draw groups, texture regions, alpha test, map objects with their motions (the train), scrolling sky, fog and clear colour.
 - The place-name banner, exit destination names, and per-area music.
 - Townspeople load, walk their paths, react to Sora, and talk through the field talk window.
 - Every area is unlocked; there are no story blocks.
-
 - NPCs turn their heads toward Sora, and map textures animate.
 
-Unfinished:
+**Unfinished**
+
 - Townspeople fade in and out and push with Sora (T163); the other NPC programs (sitting and others) are not ported.
 - Map effects (sun, lens flare, dust), area enemies and battles, and story events.
 - Glow post-effect, per-object level of detail and fade distances, alpha-pass ordering, subtractive blends, texture frame swaps.
@@ -93,13 +119,15 @@ Unfinished:
 
 ### Axel and Roxas cutscene (T099)
 
-Built:
+**Built**
+
 - The scene before the Axel fight plays from the original event data: cameras, actors and motions, subtitles, voices, sound effects and music, and a pause menu with Continue and Skip Scene. Launcher entry "Cutscene: Roxas and Axel".
 - Effects from the event's effect file, including Axel's summon effects.
 - Both Keyblades are held in Roxas's hands; Axel faces the right way.
 - No letterbox bars, at the owner's request.
 
-Unfinished (verdict PARTIAL):
+**Unfinished** (verdict PARTIAL)
+
 - Some effect modes and layer ordering, HD effect textures.
 - The motion-blur pass, mouth/eye texture animation and mesh-group visibility were added but not checked frame by frame.
 - The pause menu uses a plain list, not the original's art; no cursor sounds.
@@ -107,7 +135,9 @@ Unfinished (verdict PARTIAL):
 
 ### Donald and Goofy in the party — PARTIAL (T136, T186)
 
-Donald and Goofy follow Sora and fight in the test room (ground attacks, Donald's four spells, Goofy's Tornado and Turbo, the Cure target menu). The enemy's claws now hit them: flinch and blow reactions, Goofy's shield, KO with the revive timer, a revive by Cure, and a hit during a cast ends or pauses it as in the executable (T186). They also have battle voices, air attacks (Donald records 2 and 3, Goofy 6 and 7), potions and ethers from Sora's item slots, field HUD gauges (HP and MP half rings around their own faces), and Goofy's Bash, which runs the `blade` act of his own object script on the object-script engine. Not built: Limits (Whirli-Goof, Knocksmash, Trinity), the Goofy gauge's slide when Donald is absent, the party's item-use settings.
+Donald and Goofy follow Sora and fight in the test room (ground attacks, Donald's four spells, Goofy's Tornado and Turbo, the Cure target menu). The enemy's claws now hit them: flinch and blow reactions, Goofy's shield, KO with the revive timer, a revive by Cure, and a hit during a cast ends or pauses it as in the executable (T186).
+
+They also have battle voices, air attacks (Donald records 2 and 3, Goofy 6 and 7), potions and ethers from Sora's item slots, field HUD gauges (HP and MP half rings around their own faces), and Goofy's Bash, which runs the `blade` act of his own object script on the object-script engine. Not built: Limits (Whirli-Goof, Knocksmash, Trinity), the Goofy gauge's slide when Donald is absent, the party's item-use settings.
 
 ### Drive forms — not started
 
@@ -115,14 +145,14 @@ The Drive gauge fills, but no form can be entered. Form commands, the Anti/Final
 
 ### World map (T171–T179, T212, T214)
 
-Built (`kh2fm wm`, the launcher's World map test):
+**Built** (`kh2fm wm`, the launcher's World map test)
+
 - The map, symbols, Gummi routes and their looks from the story state; the cursor's flight,
   follow camera, landing and route menus, the info panels and the World Menu; the arrival
   events with their scenes, sounds and effects; the landing jump into the field.
 - From T212: R1 lock-on with the world map's lock camera and reticle, the cursor's deck (Dash,
   or Warp while locked), the motion blend, the total play time panel, the knock-back off the
   map's barriers, and the black fades around arriving and landing.
-
 - From T214: START's camp menu and the journal (also from the landing grid's Triangle), and
   each world's play time on the info panel.
 - From T328: the launcher's test starts with every world open (`--all-worlds`, the state the
@@ -130,7 +160,8 @@ Built (`kh2fm wm`, the launcher's World map test):
   their fields. Timeless River, 100 Acre Wood and Space Paranoids are entered by their doors
   inside Disney Castle and Hollow Bastion. A field room's party comes from `memt`.
 
-Unfinished:
+**Unfinished**
+
 - The Gummi game mode after a route is chosen.
 - The computers' menus in Ansem's Study and Space Paranoids (their first row is taken at once).
 - No comparison with the installed game: no save on this PC reaches the world map.

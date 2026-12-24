@@ -1,9 +1,13 @@
 # T1321: Zexion's looping sound, its fade and the muted ambient bed
 
-- Gate: enemies and bosses 1:1 (enemy script services the rewrite dropped).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T700 (enemy script services), T1299 (Zexion's book).
-- Build/source identity: local main after 4e0aa777; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (enemy script services the rewrite dropped). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T700 (enemy script services), T1299 (Zexion's book). |
+| **Build/source identity** | local main after 4e0aa777; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

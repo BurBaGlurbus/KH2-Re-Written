@@ -1,5 +1,7 @@
 # T066 — Shadow AI, claw attacks and damage to Sora
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T065 (`194749d`). User request: keep rewriting the entire combat system.
 
 ## Prerequisites / source

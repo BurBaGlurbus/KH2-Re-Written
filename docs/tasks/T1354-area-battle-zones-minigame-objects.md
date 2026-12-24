@@ -1,10 +1,13 @@
 # T1354: Area kind-6 zones and MINIGAME spawn objects (#217)
 
-- Gate: #217; area spawn points (T700).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: `area::Area::activate`, the zone hits, `test_room/field_npcs` (townsperson pop-in).
-- Build/source identity: local main after 6814dcbf; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #217; area spawn points (T700). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | `area::Area::activate`, the zone hits, `test_room/field_npcs` (townsperson pop-in). |
+| **Build/source identity** | local main after 6814dcbf; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

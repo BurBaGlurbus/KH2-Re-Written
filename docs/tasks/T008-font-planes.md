@@ -1,5 +1,7 @@
 # T008 — bounded font planes and independent pixel comparison
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-07. P07/P12 decoding progress and P25 font leads. Prerequisites: code `5b2a763`, complete private candidate manifest/selection from T007, unchanged OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`. User requested prerequisite checks before pursuing further; T009 establishes source/host/tool fit. Full language and gameplay gates remain incomplete.
 
 Source/build: fresh 13-file full scan matches the prior private content identity; probes retain the existing quarantine, canonical source binding, HED hashes and package handle/path metadata checks. Originals remain read-only/in memory. Only derived inspection BMPs are exported, outside source and Git.

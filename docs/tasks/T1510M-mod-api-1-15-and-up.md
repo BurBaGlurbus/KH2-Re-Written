@@ -1,10 +1,14 @@
 # T1510M — Host API 1.15 and up: what else a code mod can ask of the game
 
-- **ID:** T1510M (the work's commits and the changelog's first lines say T1510: another task on `main` took that number the same day, `T1510-drive-walks-round-talks.md`, so this record took the letter when the two met)
-- **Gate:** none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner asked "what other things can be put into the api" and answered the list with "okay do all that", 2026-12-21; the six stages and their rules are the brief the project's assistant wrote from that list)
-- **Prerequisites:** T1493 (host API 1.14 and the API Tour mod), T1492, T1064, T1076
-- **Build/source identity:** a worktree of the main checkout's local `main` from `369a0211`, debug build of `KH2RW.exe`. Every game run validated the selected Steam source against `source-manifest-02.json` at its start (the room program refuses to run otherwise). Runs were unattended (`room … --autoplay`), with `KH2RW_MODS_DIR` and `KH2RW_SAVE_DIR` pointed at scratch folders outside the checkout, so the owner's mods, choices and saves were not touched.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1510M (the work's commits and the changelog's first lines say T1510: another task on `main` took that number the same day, `T1510-drive-walks-round-talks.md`, so this record took the letter when the two met) |
+| **Gate** | none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner asked "what other things can be put into the api" and answered the list with "okay do all that", 2026-12-21; the six stages and their rules are the brief the project's assistant wrote from that list) |
+| **Prerequisites** | T1493 (host API 1.14 and the API Tour mod), T1492, T1064, T1076 |
+| **Build/source identity** | a worktree of the main checkout's local `main` from `369a0211`, debug build of `KH2RW.exe`. Every game run validated the selected Steam source against `source-manifest-02.json` at its start (the room program refuses to run otherwise). Runs were unattended (`room … --autoplay`), with `KH2RW_MODS_DIR` and `KH2RW_SAVE_DIR` pointed at scratch folders outside the checkout, so the owner's mods, choices and saves were not touched. |
 
 The work is in stages, each merged and reported on its own. This record gains a section a stage.
 

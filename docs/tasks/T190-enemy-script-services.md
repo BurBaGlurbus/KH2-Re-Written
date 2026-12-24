@@ -1,5 +1,7 @@
 # T190 — Enemy script services: searches, physics modes, attack callbacks, routes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17 and 2026-10-18, requested by burba in the project thread (GitHub
 issue #61, which merges #60 and #64). Gate: enemy AI (not passed). Prerequisites: T133, T125.
 Build identity: branch `claude/project-thread-dgxtsf` cut from `main` at `554d3bf`,

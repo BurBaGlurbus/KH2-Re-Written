@@ -1,5 +1,7 @@
 # T359 — Tinker Bell's revive of Sora
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issue #67 (part). Gate: development of summons and the game over in the test room; no final gate is
 inferred. Prerequisites: T140, T207, T336. Build identity: local `main` after T358 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

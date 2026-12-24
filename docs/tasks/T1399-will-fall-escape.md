@@ -1,10 +1,13 @@
 # T1399: Lingering Will's Fall (722) and Escape (723) checked against the exe (#190)
 
-- Gate: #190 (boss reaction commands traced but never taken in a fight).
-- Owner: #190 thread 2026-12-19, through the project's coordinator.
-- Prerequisites: T1095 (his arrow opens his deck), T1398.
-- Build/source identity: local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages,
-  selected source validated at each run. The install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (boss reaction commands traced but never taken in a fight). |
+| **Owner** | #190 thread 2026-12-19, through the project's coordinator. |
+| **Prerequisites** | T1095 (his arrow opens his deck), T1398. |
+| **Build/source identity** | local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages, selected source validated at each run. The install was only read. |
 
 ## Question
 

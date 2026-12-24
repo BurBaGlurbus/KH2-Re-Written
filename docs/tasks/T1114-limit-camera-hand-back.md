@@ -1,5 +1,7 @@
 # T1114 — The field camera comes back from a limit's last view (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the party limits in the test room; no gate moves. Prerequisites: T721 (limit cameras), T1106
 (Sora moved off the walls). Build identity: local `main` at `3fd16a02` plus this change, Rust 1.99.0 Windows MSVC, a

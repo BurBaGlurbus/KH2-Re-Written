@@ -1,10 +1,14 @@
 # T920 — Final ride: blown gauge enemies strike the dragon with Sora's attack (#171)
 
-- **ID:** T920
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (thread for #171 / #169, 2026-11-26)
-- **Prerequisites:** T884, T886
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T920 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (thread for #171 / #169, 2026-11-26) |
+| **Prerequisites** | T884, T886 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `ride-phase2` off local main `919db751` |
 
 ## Findings (plain Ghidra 12.1.4, headless, read-only project; the enemy scripts' listings)
 

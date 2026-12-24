@@ -1,5 +1,7 @@
 # T328 — Every world open on the map; the doors between worlds; each world's party
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("add all worlds to world map and working going into those worlds,
 use ghidra to make it 1:1"). Gate: development of the world map and the field; no final gate is inferred. Prerequisites: T171-T179,
 T212, T214, T323, T324, T325. Build identity: local `main` after `180a3af` plus this change, package 0.1.2, release launcher with

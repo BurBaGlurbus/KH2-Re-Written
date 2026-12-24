@@ -1,12 +1,14 @@
 # T1525: The unbroken story run, first step to the second ending (#221)
 
-- ID: T1525
-- Gate: P11 story progression (#221: one unbroken run to the walk's last step)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1513, T1515, T1521 to T1524
-- Build/source identity: the Steam build the session validates; the launcher built from local
-  main at 6edbf545, with other threads' uncommitted work in the checkout (cutscenes, actor
-  shadows, code mods, Creator Kit, imported models, effects, room spawns, summons)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1525 |
+| **Gate** | P11 story progression (#221: one unbroken run to the walk's last step) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1513, T1515, T1521 to T1524 |
+| **Build/source identity** | the Steam build the session validates; the launcher built from local main at 6edbf545, with other threads' uncommitted work in the checkout (cutscenes, actor shadows, code mods, Creator Kit, imported models, effects, room spawns, summons) |
 
 ## Steps
 

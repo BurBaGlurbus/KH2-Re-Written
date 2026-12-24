@@ -1,5 +1,7 @@
 # T728 — Android: All files access asked for in a popup; the APK is KH2RW-Android.apk
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15. burba asked in the project thread: "make it so it asks you for permission as a prompt",
 then "change the apk name to just KH2RW-Android"; the coordinator briefed the details. Gate: none advanced; no game
 rule changes. Prerequisites: T726 (shared storage and the GAME FILES screen). Build identity: local `main` at

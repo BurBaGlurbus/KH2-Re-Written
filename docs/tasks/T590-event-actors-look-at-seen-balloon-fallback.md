@@ -1,5 +1,7 @@
 # T590 — Event actors drawn again, a turned head seen on screen, the balloon text fallback
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #177. Gate: development of the
 event player; no final gate is inferred. Prerequisites: T500 (event opcodes), T580 (look-at). Build identity: a
 detached worktree of local `main` at `6147db12`, package 0.1.2, with only this change on top. Source: the selected

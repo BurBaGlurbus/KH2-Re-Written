@@ -1,5 +1,7 @@
 # T594 — The ledge hang (YS::ACTION_HANG), so camera mode 6 runs
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #53. Gate: development of the
 test room's movement and camera; no final gate is inferred. Prerequisites: T593 (camera mode 6), T105 (the jump
 update FUN_1403cb680), T217/T219 (the map solver), T207 (obj+0x124 bit 14). Build identity: detached worktree from
@@ -15,15 +17,9 @@ map copies `maps\`, runs `hang-hb08`, `hang-hb08b` with their `.jsonl`, `.out`, 
 
 ## Is the hang reachable?
 
-Yes. The gate before FUN_14040ea20 in the jump update FUN_1403cb680 is: a player-type object (obj+0x6c8 bit 2), an
-ANB range 0–2 active (obj+0x18c & 0x1c; FALL has one throughout), not (obj+0x6c8 bit 1 and obj+0x9b8 bit 2), and
-the arc's time past its rise + 6 (a plain fall: past 15). FUN_14040ea20 then needs the object's PRTY record
-(obj+0x148, stored by FUN_14040a480) with a nonzero word 5, and obj+0x124 bit 14 clear. Sora's record has words 4/5
-= 150/210, as do most player and form records. Only Chicken Little's limit (FUN_1401cb6c0) sets bit 14. The edge
-search takes only collision polygons with attribute bit 0x400 (FUN_1401745c0(W, 0x400, 0x400, 0, 0) in
-FUN_140184e30); 55 of the 278 installed maps have them (Agrabah, Beast's Castle, Port Royal, Disney Castle, The
-World That Never Was, Hollow Bastion, Olympus, Land of Dragons, Halloween Town, Space Paranoids, Twilight Town):
-narrow floor strips along platform edges.
+Yes. The gate before FUN_14040ea20 in the jump update FUN_1403cb680 is: a player-type object (obj+0x6c8 bit 2), an ANB range 0–2 active (obj+0x18c & 0x1c; FALL has one throughout), not (obj+0x6c8 bit 1 and obj+0x9b8 bit 2), and the arc's time past its rise + 6 (a plain fall: past 15). FUN_14040ea20 then needs the object's PRTY record (obj+0x148, stored by FUN_14040a480) with a nonzero word 5, and obj+0x124 bit 14 clear.
+
+Sora's record has words 4/5 = 150/210, as do most player and form records. Only Chicken Little's limit (FUN_1401cb6c0) sets bit 14. The edge search takes only collision polygons with attribute bit 0x400 (FUN_1401745c0(W, 0x400, 0x400, 0, 0) in FUN_140184e30); 55 of the 278 installed maps have them (Agrabah, Beast's Castle, Port Royal, Disney Castle, The World That Never Was, Hollow Bastion, Olympus, Land of Dragons, Halloween Town, Space Paranoids, Twilight Town): narrow floor strips along platform edges.
 
 ## What the executable does
 

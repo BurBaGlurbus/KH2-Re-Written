@@ -1,5 +1,7 @@
 # T592 — Sounds an object owns: weapon-bank sounds at the weapon, sounds that follow their object, per-request keys
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba through the project's coordinator (issue #182, the items T571 left
 open). Gate: development of the test room's sound; no final gate is inferred. Prerequisites: T472, T522, T571.
 Build identity: detached worktree at local `main` `d2f08288` plus this change, package 0.1.2. Source: the selected

@@ -1,5 +1,7 @@
 # T292 — The map sun's lens programs and its visibility test
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues and getting them
 out of the way"). Issue #62 (and #23 merged into it). Gate: development of map effects; no final gate is inferred.
 Prerequisites: T150 (effect VM), T216 (lens programs 188/189/191), T291 (the glow camera). Build identity: local `main` after

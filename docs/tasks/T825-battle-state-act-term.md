@@ -1,10 +1,14 @@
 # T825 — The battle state holds while a party member's act script runs (#163)
 
-- **ID:** T825
-- **Gate:** G-AUDIO/G-PARTY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 10)
-- **Prerequisites:** T816 (the limit term)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125e`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T825 |
+| **Gate** | G-AUDIO/G-PARTY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 10) |
+| **Prerequisites** | T816 (the limit term) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125e` |
 
 Private evidence (outside the checkout): FUN_1403c5bd0, FUN_1403c5440, FUN_1403c55f0, FUN_1403c5750, FUN_1403c4e90, FUN_1403c4f50 and FUN_1403c5030 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r10c\`; the references in `r10b.txt`, `r10d.txt`, `r10e.txt` and `r10g.txt`; FUN_1403c5170 and FUN_1403c5ec0 in `r10f\`.
 

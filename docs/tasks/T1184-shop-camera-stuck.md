@@ -1,5 +1,7 @@
 # T1184 — The room's camera moves again after a Moogle's shop closes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("using the Moogle and then exiting it
 leaves the camera fixed in one position permanently"). Gate: development of the test room's field camera and shop host
 only; no gate moves. Prerequisites: T360 (the item shop), T1137 (the shop point's own model). Build identity: local

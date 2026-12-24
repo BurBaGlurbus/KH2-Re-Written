@@ -1,5 +1,7 @@
 # T732 — OpenKH mods: `kh2msg`, `internal` sources and the `copy` fallback
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-18. burba asked in the project thread, after T731's list of what is not applied: "make
 everything compatible so it works as easy as 1 2 3". Read as: every method of an OpenKH mod should apply. This is
 the first part; the tables (`listpatch`, `synthpatch`), room data (`spawnpoint`, `areadatascript`), `bdscript` and

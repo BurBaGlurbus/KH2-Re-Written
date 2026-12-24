@@ -1,12 +1,16 @@
 # T1561: a script is told how its object came into the room
 
-- ID: T1561
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1527, T1560
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after T1560
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list14/g2/r0` (step 603); routines in `dec8`; the computer's script listing in `lst`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1561 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1527, T1560 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after T1560 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list14/g2/r0` (step 603); routines in `dec8`; the computer's script listing in `lst` |
 
 ## What was wrong
 

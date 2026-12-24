@@ -1,10 +1,14 @@
 # T1303 — The Triangle marker on its target's TARGET shape; the party fades out for a field talk
 
-- **ID:** T1303
-- **Gate:** none moved (reaction command and field talk presentation, already in the field; no gameplay rule changes)
-- **Owner:** Claude (project thread, owner's report 2026-12-15)
-- **Prerequisites:** T211 (reaction command slot and marker), T326 (townspeople talk), T1180 (talk window look)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02); rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1303 |
+| **Gate** | none moved (reaction command and field talk presentation, already in the field; no gameplay rule changes) |
+| **Owner** | Claude (project thread, owner's report 2026-12-15) |
+| **Prerequisites** | T211 (reaction command slot and marker), T326 (townspeople talk), T1180 (talk window look) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02); rewrite on local `main` |
 
 Private evidence (outside the checkout): the collision dumps of SAVE_POINT, WORLD_POINT, F_EX000, F_EX030, F_EX040 and N_TT010..040_RTN, the before/after captures and run logs, in the pass's folder `kh2-marker`.
 

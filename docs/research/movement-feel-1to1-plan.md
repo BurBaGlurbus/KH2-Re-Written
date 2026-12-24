@@ -1,4 +1,32 @@
-# Movement and combat feel: 1:1 plan
+<h1 align="center">Movement and combat feel: 1:1 plan</h1>
+
+<p align="center">
+  <b>Why the movement felt wrong, the original values, and the steps to match them.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="package-inspection.md">Packages</a> ·
+  <a href="image-inspection.md">Images</a> ·
+  <a href="model-inspection.md">Models</a> ·
+  <a href="managed-inspection.md">Managed code</a> ·
+  <a href="native-inspection.md">Native code</a> ·
+  <a href="../../tools/README.md">Tools</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Why it feels wrong](#why-it-feels-wrong)
+- [Conventions](#conventions)
+- [Where the tuning values come from](#where-the-tuning-values-come-from)
+- [Physics modes](#physics-modes)
+- [Value table](#value-table)
+- [Implementation steps](#implementation-steps)
+- [Implementation status](#implementation-status)
+
+</details>
 
 Research and plan only. No code changes come with this document.
 
@@ -182,7 +210,9 @@ Still open (step 7): the targeted hop and ground lunge, the desired-yaw writer, 
 
 ### Second pass (2026-10-10)
 
-The user reported the feel still differed. Tracing the position integrator FUN_1403b89a0 (called from the per-object update FUN_1403bfd30) found that a physics mode's velocity routine does not run every frame. It runs when the timer obj+0xba8 drops below 0, every `DAT_1405b18ec` = 2.0 frames (every frame only for move requests faster than `DAT_140623be4` = 100), with that 2-frame span as its time step. The result divided by 2 is stored at obj+0xb98 and applied each frame × frame time. Root motion (FUN_1403b7ca0), the knock-slide (FUN_1403d4570), slope slide (FUN_1403b81d0) and force fields (FUN_1403f9130) are added every frame. Collision (FUN_1403b9090) follows. FUN_1403b4da0 clears the timer on every mode change.
+The user reported the feel still differed. Tracing the position integrator FUN_1403b89a0 (called from the per-object update FUN_1403bfd30) found that a physics mode's velocity routine does not run every frame. It runs when the timer obj+0xba8 drops below 0, every `DAT_1405b18ec` = 2.0 frames (every frame only for move requests faster than `DAT_140623be4` = 100), with that 2-frame span as its time step.
+
+The result divided by 2 is stored at obj+0xb98 and applied each frame × frame time. Root motion (FUN_1403b7ca0), the knock-slide (FUN_1403d4570), slope slide (FUN_1403b81d0) and force fields (FUN_1403f9130) are added every frame. Collision (FUN_1403b9090) follows. FUN_1403b4da0 clears the timer on every mode change.
 
 `physics::Sampler` translates this. Ground movement, the jump curve (t advances 2 per run), air steering (0.9/0.95 once per 2 frames) and the Shadow's blow (gravity and brakes once per 2 frames) now run through it. Frame time is confirmed: FUN_140154740 sets `DAT_140717480` to the vsyncs elapsed × game speed (`DAT_140717424` = 1.0), so it is 1.0 per 60 Hz frame. FUN_140154600 doubles it only in 30 fps mode. Sora's locomotion, jump, fall, land and hurt clips carry no root motion (logged as `root_start`/`root_end`), so velocity alone moves him there.
 
@@ -222,4 +252,3 @@ Checks: PASS fmt, clippy, workspace tests (40 in `player`), build, smoke, and `a
 The user reported that Sora seemed to float for about a second after an air combo. The rewrite let an aerial swing that touched down play out on the ground; that was a test-room choice. In the exe, landing calls mode 1's land slot FUN_1403cb940, which plays the land motion stored at obj+0x11c. FUN_1403d78d0 sets that to 5 (LAND) for aerial attacks, so touching down cuts the swing short into LAND and its 12-frame lock [O]. The bit at obj+0x194 bit 4, which would skip the land motion, was not traced [U]. In `autoplay-s9`, the combo's finisher (pressed at 617) now lands at 653 and is idle at 679, where before it landed at 683 and idled at 709.
 
 Aerial hop reach [O]: FUN_1403d7520 sums the attacker's TARGET object-collision radius (kind 3, via FUN_1403b5650(obj, 3, -1) / FUN_1403c9c00) and the target's shape radius (FUN_1403be0f0). This was traced by the Twilight Town thread. The test room now reads both TARGET entries from the BAR type-23 tables: Sora plus the Shadow = 100, replacing the test-room 60. Whether the enemy-side shape is its TARGET entry is [I].
-

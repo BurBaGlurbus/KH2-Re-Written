@@ -1,5 +1,7 @@
 # T174 — World map: Gummi route reaction, route menu and route panel
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-16. Issue #88 (part of
 #81). Gate: none passed; PROGRESS toward the world map work. Prerequisites:
 T173 (landing menu presentation and rules). Branch

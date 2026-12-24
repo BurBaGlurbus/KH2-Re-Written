@@ -1,11 +1,14 @@
 # T1504: [Test aid] The story drive opens a world screen and chooses the row a step waits for (#221)
 
-- ID: T1504
-- Gate: P11 story progression (#221, item 3: fewer stand-ins)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497, T1502
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 to T1502 and this change (test build `binH`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1504 |
+| **Gate** | P11 story progression (#221, item 3: fewer stand-ins) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497, T1502 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 to T1502 and this change (test build `binH`) |
 
 ## Question
 

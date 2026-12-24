@@ -1,5 +1,7 @@
 # T121 - Evidence-based GitHub progress tracker
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-13. Gate P04 reporting; no final fidelity gate advances.
 User request: show percentage decompiled 1:1 and update the GitHub page repeatedly.
 Prerequisites: fidelity contract, milestones, unknowns, latest T120 and the

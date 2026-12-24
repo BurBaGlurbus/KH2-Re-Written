@@ -1,5 +1,7 @@
 # T340 — Map objects that are level containers
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("commit to local main and continue working on issues on guthub"). Issue
 #22 (the last item). Gate: development of the room's map objects; no final gate is inferred. Prerequisites: T294. Build identity: local `main`
 after `150c951` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain

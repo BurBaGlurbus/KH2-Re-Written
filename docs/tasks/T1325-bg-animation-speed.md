@@ -1,9 +1,13 @@
 # T1325: The Hostile Program stops and restarts the map's scrolls (`bg_set_animation_speed`)
 
-- Gate: enemies and bosses 1:1 (enemy script services the rewrite dropped).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1144 (UV scroll speed).
-- Build/source identity: local main after T1324; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (enemy script services the rewrite dropped). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1144 (UV scroll speed). |
+| **Build/source identity** | local main after T1324; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

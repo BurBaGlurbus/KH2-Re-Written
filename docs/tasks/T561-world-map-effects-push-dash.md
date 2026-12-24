@@ -1,5 +1,7 @@
 # T561 — World map: object effects on their bones and places, the ship's push against worlds, the dash's limit
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project chat ("fix all the world map effects some things aren't
 in the right places and some effects are there or broken, gummy ship is able to pass through worlds and has infinite
 dash"), handed over by the project's coordinator session. Gate: development of the world map program only; no final

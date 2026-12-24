@@ -1,5 +1,7 @@
 # T440 — Reaction commands: captures by rig and in Drive forms, Sora's motion to scripts, grabs, Zexion's menu art
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("start making all
 reaction commands on enemies first then bosses 1:1 using ghidra"; "keep going"); follows T436 and
 T439. Gate: combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T439, T330

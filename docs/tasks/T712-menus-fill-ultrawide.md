@@ -1,5 +1,7 @@
 # T712 — Menus fill an ultrawide window with their own art, mirrored
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba's correction to T711: no black bars; the menu should fill the sides nicely. Earlier
 correction (T710 → T711): no stretching. Gate: presentation only. Prerequisites: T708, T711. Build identity: local
 `main` after `fbab70a6`, package 0.1.2. Source: the selected Steam KH2FM build, validated by each run; the install

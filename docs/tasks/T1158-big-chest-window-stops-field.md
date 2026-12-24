@@ -1,5 +1,7 @@
 # T1158 — A big chest's window stops the field under it (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the field's chests in the test room only; no gate moves. Prerequisites: T345 (the big chest's window), T1021
 (the chest carries Sora). Build identity: local `main` at `a8376b9c` plus this change, Rust 1.99.0 Windows MSVC, a

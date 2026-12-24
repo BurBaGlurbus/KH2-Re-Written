@@ -1,5 +1,7 @@
 # T348 — The Character Files' model pages; the NEW labels' place settled
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work through issues and close them"). Issue #69. Gate: development of the Journal; no
 final gate is inferred. Prerequisites: T164, T297, T341, T346, T340. Build identity: local `main` after `3ebfcd2` plus this change, package 0.1.2. Source: the
 selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.

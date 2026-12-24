@@ -1,5 +1,7 @@
 # T628 — Party members stand on and ride object meshes in a run; a tour aid that drops a body on a mesh
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #155 (the rest of the per-object
 update: riding object meshes). Gate: development of object movement in the test room; no final gate is inferred.
 Prerequisites: T421 / T422 (object meshes), T597 (enemies and members ride). T641 (unmerged branch

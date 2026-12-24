@@ -1,5 +1,7 @@
 # T1148 — A Blustery Rescue: a prop Sora hits slides away, and a broken one goes once it stops (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the 100 Acre Wood minigames in the test room only; no gate moves. Prerequisites: T490, T1136. Build identity:
 local `main` at `a412b073` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a target folder

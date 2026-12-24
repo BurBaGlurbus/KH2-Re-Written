@@ -1,5 +1,7 @@
 # T558 — An area entry's event gifts (the Coliseum ceremony's prizes)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project thread ("continue working through", #175). Gate: development of the field's story entries in the test room; no final gate is inferred.
 Prerequisites: T550 (cup rounds), T334-T339 (chests and trsr rows), the story-event switch (T364-T368). Build identity: branch `issues-choice` from local `main` at `6f235a2f` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

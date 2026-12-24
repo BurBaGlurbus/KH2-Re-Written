@@ -1,5 +1,7 @@
 # T733 — OpenKH mods: `listpatch` for fifteen of the game's tables
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-18. Second part of burba's "make everything compatible so it works as easy as 1 2 3" (T732
 was the first). Gate: none advanced; no game rule changes: the tables are the installed game's, changed only by a
 mod the player turned on. Prerequisites: T732. Build identity: local `main` at `69da62a9`, package 0.1.2, Rust

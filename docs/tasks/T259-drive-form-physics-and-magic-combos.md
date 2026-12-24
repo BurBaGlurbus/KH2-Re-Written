@@ -1,5 +1,7 @@
 # T259 — Drive forms' physics and combos, and how magic joins the combo
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("fix all the drive forms physics, effects,
 combos, and feel exactly 1:1 with the original. also fix magic combo system as some magics dont contribute to the
 combo system"). Gate: development of the test room's combat; no final gate is inferred. Prerequisites: T108 and

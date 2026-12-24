@@ -1,5 +1,7 @@
 # T380 — Sora's guard arm, Explosion and Finishing Leap
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-03, requested by burba in the project thread: "fix the ik for sora for his guard, his other arm is twisted and both hands are on the keyblade, explosion attack does no damage, finishing leap does nothing and looks incorrect". Gate: test-room combat and motion evaluation; no final gate is inferred.
 Prerequisites: T090, T105, T372, T375, T377. Build identity: local `main` after T379 (1023819) plus this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Existing Ghidra decompiles were read; no new Ghidra run.
 

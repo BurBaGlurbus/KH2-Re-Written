@@ -1,5 +1,7 @@
 # T854 — A Shadow rides a moving lift in the Cavern of Remembrance; where F_TR100 is placed (#156, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - **ID:** T854
 - **Gate:** G-ENEMY, no gate advanced
 - **Owner:** Claude (issues pass 2026-11-25, round 26)

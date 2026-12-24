@@ -1,10 +1,14 @@
 # T1267: the Coliseum cups on the story walk
 
-- ID: T1267
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1266
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 6b5fc769
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1267 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1266 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 6b5fc769 |
 
 ## Ask
 

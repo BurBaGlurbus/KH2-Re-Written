@@ -1,5 +1,7 @@
 # T114 — The World That Never Was as its own world; world and room warp
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: development tooling for the field test (no gameplay rule changes). Starts from `main` at 3b7c738. User request (relayed): The World That Never Was showed up mixed into Twilight Town's warp list; make it its own world, and let the F3 debug menu jump to any world and choose the start room, remembered by the launcher. Steam build 15194255 through the session-validated source (`source-manifest-02`).
 
 ## Cause

@@ -1,13 +1,14 @@
 # T1075: code mod API catch-up (SDK version, docs, SDK/host guard)
 
-- **ID:** T1075
-- **Gate:** none (modding kit; no gameplay gate moves)
-- **Owner:** Claude, for burba (project thread, 2026-11-29: "finish off the modding api
-  and then ask me a bunch of questions if there is any holes")
-- **Prerequisites:** T1064 (code mods), T1071 (versions), T1073 (host API 1.1), T1074
-  (host API 1.2)
-- **Build / source identity:** local `main` at `5ae12a5c`, Rust toolchain pinned by the
-  repo, Windows MSVC. No game source read: the change is the SDK, docs and one unit test.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1075 |
+| **Gate** | none (modding kit; no gameplay gate moves) |
+| **Owner** | Claude, for burba (project thread, 2026-11-29: "finish off the modding api and then ask me a bunch of questions if there is any holes") |
+| **Prerequisites** | T1064 (code mods), T1071 (versions), T1073 (host API 1.1), T1074 (host API 1.2) |
+| **Build / source identity** | local `main` at `5ae12a5c`, Rust toolchain pinned by the repo, Windows MSVC. No game source read: the change is the SDK, docs and one unit test. |
 
 ## What was there
 

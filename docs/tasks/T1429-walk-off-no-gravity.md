@@ -1,11 +1,14 @@
 # T1429: No walking off a ledge in a no-gravity range; the Poster Duty leap over a ledge (#189)
 
-- ID: T1429
-- Gate: P11 story progression (#189), T1426's open item
-- Owner: Claude for burba (story thread, worktree story-189c)
-- Prerequisites: T1426
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 19c554c9 plus this change, worktree `story-189c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1429 |
+| **Gate** | P11 story progression (#189), T1426's open item |
+| **Owner** | Claude for burba (story thread, worktree story-189c) |
+| **Prerequisites** | T1426 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 19c554c9 plus this change, worktree `story-189c` |
 
 ## Question
 

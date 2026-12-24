@@ -1,5 +1,7 @@
 # T1241: The Gummi Ship's body built from its blocks, drawn in the flight (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1241
 - Gate: the Gummi flight's look; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass; coordinator's brief: the Gummi Garage, the ship built from blocks)

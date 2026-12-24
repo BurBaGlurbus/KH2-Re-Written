@@ -1,5 +1,7 @@
 # T1221 — The Gummi result's Treasure List box and the found marks (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1221
 - Gate: the Gummi result panel; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass: "keep working on github issues until they are all closed")

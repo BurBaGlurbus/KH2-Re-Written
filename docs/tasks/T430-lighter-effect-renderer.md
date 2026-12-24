@@ -1,5 +1,7 @@
 # T430 — A lighter effect renderer, with the same pictures
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba through the project coordinator: redo the effects and particle renderer so the game is lighter, keeping the 1:1 look already matched. Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T312, T313, T316, T384. Build: branch `fx/light-effects` from local `main` `14c3848` (measured there), rebased onto `81deca4` to land, package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#lighter-effect-renderer-t430). Private evidence stays outside the checkout (`%USERPROFILE%\kh2-fx-out`: builds, `runs\*` captures and logs, batch dumps; `%USERPROFILE%\kh2-lowcost-out\fx-*` samples).

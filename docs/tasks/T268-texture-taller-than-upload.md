@@ -1,5 +1,7 @@
 # T268 — A model texture taller than its upload (Port Royal's world map symbol)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("work on more issues and closing them").
 Issues #86 / #144 (world map symbols); T172 recorded `WM_SYMBOL_CA` as untextured. Gate: development of the
 model texture reader; no final gate is inferred. Prerequisites: T172. Build identity: local `main` after `1fa5051`,

@@ -1,5 +1,7 @@
 # T700 — Enemy script services: the decomp's trap tables against the PC's, walk paths for scripts, the target searcher's TARGET shapes and candidate test, B_EX180's eh23 fault
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator for burba (decomp-guided brief T700). Issues #61, #156, #163.
 Gate: development of the enemy script engine in the test room; no final gate is inferred. Prerequisites: T133
 (script engine), T299 / T305 / T306 (one object list, fighters), T317-T322 (boss fights, sweeps), T501 (natives

@@ -1,12 +1,16 @@
 # T1557: an enemy that leaves and comes back is counted once
 
-- ID: T1557
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1555, T1556
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/platA` (step 376, before), `runs/platB` (after); routines in `dec6` and `dec8`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1557 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1555, T1556 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/platA` (step 376, before), `runs/platB` (after); routines in `dec6` and `dec8` |
 
 ## What was wrong
 

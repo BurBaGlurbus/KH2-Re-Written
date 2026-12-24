@@ -1,5 +1,7 @@
 # T1195 — Stop requests take their flags from the battle file's stop table, with their timers
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator (two items from the OpenKH report:
 find what the 00battle.bin blocks "stop" and "0A" do on the PC exe, port what is missing, and add the PS2-decomp rule
 to AGENTS.md). Gate: development of enemy and script combat; no gate moves. Prerequisites: T700 (enemy script

@@ -1,5 +1,7 @@
 # T155: save files, file menu rules, world map trace
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - Gate: none passed; PROGRESS. Owner: Claude thread for the save and world map request. Prerequisite: installed build 15194255 (exe 1.0.0.2).
 - Evidence (private, outside Git): save-spec.md under the private research folder `save-20261016`; Ghidra routines 0x1400fef80, 0x140100810, 0x140101590, 0x140143ce0/0x140144350 (key schedule), 0x140325e20/0x140325d70 (checksum), 0x1402ed110/0x1402ecc00 (image), 0x1402ee350 (slot record), 0x1402e78e0/0x1402e5460 (menu screens), 0x1403a8b10 (save point command 0x37), 0x140154e20 (world map jump).
 - Steps: located the save container and its cipher in the exe; translated the container, image, checksum and slot summary into the `save` crate; wrote the menu rules from the screen handlers; drafted the screens; traced the world map entry and the `wm00` area contents.

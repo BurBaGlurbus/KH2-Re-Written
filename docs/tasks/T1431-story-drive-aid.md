@@ -1,11 +1,14 @@
 # T1431: The story drive aid: an unattended chained run plays on from New Game (#189)
 
-- ID: T1431
-- Gate: P11 story progression (#189), Stage C
-- Owner: Claude for burba (story thread, worktree story-189d)
-- Prerequisites: T1430, the job recipes of T1390-T1394, T1425 and T1426
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d289f824 plus this change, worktree `story-189d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1431 |
+| **Gate** | P11 story progression (#189), Stage C |
+| **Owner** | Claude for burba (story thread, worktree story-189d) |
+| **Prerequisites** | T1430, the job recipes of T1390-T1394, T1425 and T1426 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d289f824 plus this change, worktree `story-189d` |
 
 ## Question
 

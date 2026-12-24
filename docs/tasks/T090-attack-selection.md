@@ -1,5 +1,7 @@
 # T090 — Attack selection, combo counters, abilities and auto-target from the exe
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gates P18/P21 (test-room scope). Starts from the movement branch tip (`083da4a`). User request: rewrite the entire ability and combo system 1:1 (animations, damage, magic, items, Drive), traced with Ghidra. This record is stage 1, the ground and air combo chain.
 
 ## Prerequisites / source

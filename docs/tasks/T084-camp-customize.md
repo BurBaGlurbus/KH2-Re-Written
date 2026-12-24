@@ -1,5 +1,7 @@
 # T084 — Camp Customize screens (Sora)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T083.
 
 ## Source

@@ -1,5 +1,7 @@
 # T763 — Mythril Studio: menu bar, closeable sidebar and test room panel, WASD in the builder, frame rate, box choosing, sound while scrubbing
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-22. Ask (owner, in the project thread, with a picture of the sidebar): "make it so the 3d view
 is wasd controlled all the time, make the fps on the 3d view match ur hz and add that as a setting in the studio to
 change the fps, make it an option to have audio scrubing too. make it so i can hold down left click to select

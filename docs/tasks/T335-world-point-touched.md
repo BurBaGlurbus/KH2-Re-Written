@@ -1,5 +1,7 @@
 # T335 — A world point marks its area when the area loads
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issue #143 (one item). Gate:
 development of the field and world map; no final gate is inferred. Prerequisites: T324. Build identity: local `main` after `be25005` plus
 this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.

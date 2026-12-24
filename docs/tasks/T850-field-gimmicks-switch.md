@@ -1,10 +1,14 @@
 # T850 — Field gimmicks: a census and a test switch that spawns them (#156)
 
-- **ID:** T850
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 25)
-- **Prerequisites:** T206 (boss fights admit gimmick types 8 / 13 / 23), T700
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125u`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T850 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 25) |
+| **Prerequisites** | T206 (boss fights admit gimmick types 8 / 13 / 23), T700 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125u` |
 
 Runs (outside the checkout), in `%USERPROFILE%\kh2-issues-out\pass-20261125\`: `gim-census.txt`, `gim-tt06.*`, `gim-hb08.*`, `gim-hb08b.*`, `gim-hb08c\`, `gim-he00.*`, `gim-tr02.*`, `gim-he00-140.*`, `gim-he00-35.*` (captures), `gim-tr02-61.*`. The room files `gim-*.json` are in the main checkout's ignored `.local	est-room\`.
 

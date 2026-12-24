@@ -1,11 +1,14 @@
 # T1512: Test aid: the story drive walks room to room to a step's room (#221)
 
-- ID: T1512
-- Gate: P11 story progression (#221, item 2: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1511; the area scripts' reader used for the read-ahead (`area_objects`)
-- Build/source identity: KH2RW from local main at cfbadf9d plus T1511 and this change (test
-  build `binC2`, the run's `binD2`); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1512 |
+| **Gate** | P11 story progression (#221, item 2: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1511; the area scripts' reader used for the read-ahead (`area_objects`) |
+| **Build/source identity** | KH2RW from local main at cfbadf9d plus T1511 and this change (test build `binC2`, the run's `binD2`); no exe reading in this task |
 
 ## Fault
 

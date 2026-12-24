@@ -1,10 +1,14 @@
 # T962 — The crowd's frame cost in the rewrite (#186)
 
-- **ID:** T962
-- **Gate:** none advanced (frame cost measurement)
-- **Owner:** Claude (effects and crowds thread, 2026-11-27)
-- **Prerequisites:** T1000, T1002
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` (T960/T961 on local main `5a0a5b3d`), release build
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T962 |
+| **Gate** | none advanced (frame cost measurement) |
+| **Owner** | Claude (effects and crowds thread, 2026-11-27) |
+| **Prerequisites** | T1000, T1002 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` (T960/T961 on local main `5a0a5b3d`), release build |
 
 ## Question
 

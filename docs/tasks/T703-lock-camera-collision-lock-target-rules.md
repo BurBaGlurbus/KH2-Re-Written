@@ -1,5 +1,7 @@
 # T703 — Lock-on camera collision and the lock-on target rules (#53)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator (decomp-guided briefs, T703). Issue #53. Gate: battle (P19
 work); no gameplay gate moves. Prerequisites: T170 / T171 (the lock-on camera, Scan, reticle), T250 (several
 targets), T428 (Scan for every pool), T593 (zoom lock), T638 (the Lingering Will run). Build identity: local `main`

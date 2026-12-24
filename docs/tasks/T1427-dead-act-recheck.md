@@ -1,11 +1,14 @@
 # T1427: Re-check of the `dead`-act rule in two other rooms (#189)
 
-- ID: T1427
-- Gate: P11 story progression (#189), regression check for T1393
-- Owner: Claude for burba (story thread, worktree story-189b)
-- Prerequisites: T1393
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW built
-  from local main at 17462a8b plus T1425 and T1426, worktree `story-189b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1427 |
+| **Gate** | P11 story progression (#189), regression check for T1393 |
+| **Owner** | Claude for burba (story thread, worktree story-189b) |
+| **Prerequisites** | T1393 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at 17462a8b plus T1425 and T1426, worktree `story-189b` |
 
 ## Why
 

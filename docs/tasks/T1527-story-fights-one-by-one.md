@@ -1,12 +1,15 @@
 # T1527: The story's fights, one by one, won by playing (#221)
 
-- ID: T1527
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1522 (checkpoints), T1525 (the full run the list comes from), T1526, T1528
-- Build/source identity: test exes built from local main with this aid and other threads'
-  uncommitted work in the same checkout; the latest, `KH2RW-fcp`, has the fixes to T1565 and this test player.
-- State: stopped by the owner 2026-12-23 16:14 EST; see "Stopped here".
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1527 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1522 (checkpoints), T1525 (the full run the list comes from), T1526, T1528 |
+| **Build/source identity** | test exes built from local main with this aid and other threads' uncommitted work in the same checkout; the latest, `KH2RW-fcp`, has the fixes to T1565 and this test player. |
+| **State** | stopped by the owner 2026-12-23 16:14 EST; see "Stopped here". |
 
 ## Aim
 
@@ -16,25 +19,13 @@ nothing defeated for Sora, and he can die. For a fight not won: is it the game o
 
 ## How a fight is played
 
-`KH2RW_STORY_FIGHTS=<list>` with `KH2RW_STORY_DRIVE=1` (`test_room/story_fights.rs`). Sora runs at
-the fighter he is locked on to, strikes, jumps, guards, takes the reaction commands, heals, and
-goes into Valor Form in a long fight. Where the goal is the exit, or nothing is left standing, he
-walks to it. A fighter whose HP does not change under his blows is left alone for a while. Against
-one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and
-where a reaction command of its is on but he stands outside of it, he walks there, round its body.
-He casts Fire with three fighters close around him, or with one of Demyx's water forms beside him
-(fire ends one at once, by their script; there he keeps his MP for it, neither healing by Cure nor
-going into Valor Form, which has no magic), and at anyone near him while he has no Cure to keep the
-MP for. He lets each Wild Dance play to its end. Shut in Zexion's book he takes the command that
-leads out when a page has it, and turns the page when it has not. When something
-stands between him and the fighter he looks for the way round over the room's floor
-(`test_room/story_path.rs`). On the Light Cycle he takes every turn offered and rides beside the
-rider he is after; the cycle waits for one who has fallen behind (a test aid, no button of the game
-does that). He walks to a computer of the Dataspace wherever its Freeze shows from. With no fighter near he leads Minnie: on to the end of her walk while
-she is near, back to her when she is not, and he calls her. A fight
-he falls in is tried four times in all, with a different rhythm each time; where the mission failed
-on its clock or gauge he guards less from then on. The time limit is the
-list's own; an unattended room's usual end does not cut it short.
+`KH2RW_STORY_FIGHTS=<list>` with `KH2RW_STORY_DRIVE=1` (`test_room/story_fights.rs`). Sora runs at the fighter he is locked on to, strikes, jumps, guards, takes the reaction commands, heals, and goes into Valor Form in a long fight. Where the goal is the exit, or nothing is left standing, he walks to it. A fighter whose HP does not change under his blows is left alone for a while.
+
+Against one much larger than he is he goes for the nearest part that can be hurt (the Hydra's heads), and where a reaction command of its is on but he stands outside of it, he walks there, round its body. He casts Fire with three fighters close around him, or with one of Demyx's water forms beside him (fire ends one at once, by their script; there he keeps his MP for it, neither healing by Cure nor going into Valor Form, which has no magic), and at anyone near him while he has no Cure to keep the MP for.
+
+He lets each Wild Dance play to its end. Shut in Zexion's book he takes the command that leads out when a page has it, and turns the page when it has not. When something stands between him and the fighter he looks for the way round over the room's floor (`test_room/story_path.rs`). On the Light Cycle he takes every turn offered and rides beside the rider he is after; the cycle waits for one who has fallen behind (a test aid, no button of the game does that).
+
+He walks to a computer of the Dataspace wherever its Freeze shows from. With no fighter near he leads Minnie: on to the end of her walk while she is near, back to her when she is not, and he calls her. A fight he falls in is tried four times in all, with a different rhythm each time; where the mission failed on its clock or gauge he guards less from then on. The time limit is the list's own; an unattended room's usual end does not cut it short.
 
 The run script ends for good when the game's window is closed by hand.
 

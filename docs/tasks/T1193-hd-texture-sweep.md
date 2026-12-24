@@ -1,5 +1,7 @@
 # T1193 — Whole-game sweep for drawings that leave the remaster's pictures unused
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator (a full-game sweep for places where HD
 textures are not used, and switching those to HD). Gate: development of field, event, menu and effect drawing; no gate
 moves. Prerequisites: T237 (HD region crops), T1190 (map pictures and samplers), T1191 (model HD keys and passes),
@@ -20,15 +22,9 @@ Private evidence (outside the checkout):
 
 ## Method
 
-The name list (OpenKH `kh2idx.txt`, 111,681 names) was run against the installed packages: 8,365 installed files hold
-remaster pictures. Each file was read with the general reader and the map reader; each model (2,011 `obj/*.mdlx` with
-pictures) was bound environment by environment with the game's own binding (`bind_hd_or_original`), its texture
-animation (TEXA) chunks matched to their strips; each effect (1,735 files, every PAX of a `.pax` file or a BAR's type 18
-entries) had its DPD textures given their pages as the game does (`Pax::attach_hd`). Menus, the HUD, mission and item
-pictures, room-name pictures and the journal draw only from remaster pictures by construction (`visual::menu_screen`,
-`visual::hud` reject a file without them), so the reader census covers them. The world map, cutscene rooms and Gummi
-stages use the room reader T1190 fixed; cutscene and world map models and effects use the model and effect paths
-counted here.
+The name list (OpenKH `kh2idx.txt`, 111,681 names) was run against the installed packages: 8,365 installed files hold remaster pictures. Each file was read with the general reader and the map reader; each model (2,011 `obj/*.mdlx` with pictures) was bound environment by environment with the game's own binding (`bind_hd_or_original`), its texture animation (TEXA) chunks matched to their strips; each effect (1,735 files, every PAX of a `.pax` file or a BAR's type 18 entries) had its DPD textures given their pages as the game does (`Pax::attach_hd`).
+
+Menus, the HUD, mission and item pictures, room-name pictures and the journal draw only from remaster pictures by construction (`visual::menu_screen`, `visual::hud` reject a file without them), so the reader census covers them. The world map, cutscene rooms and Gummi stages use the room reader T1190 fixed; cutscene and world map models and effects use the model and effect paths counted here.
 
 ## Findings
 

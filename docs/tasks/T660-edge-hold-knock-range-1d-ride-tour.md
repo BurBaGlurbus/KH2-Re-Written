@@ -1,5 +1,7 @@
 # T660 — Sora refuses edges while knocked back or in range 0x1d; the edge hold seen in a run
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, round 3 of batch A of burba's parallel issue threads (burba: "keep working"). Issue #155
 (FUN_1403bab20's other terms, the rider edge hold in a run, an enemy on a moving mesh) and #53 (no change this round).
 Gate: development of object movement in the test room; no final gate is inferred. Prerequisites: T641 (Sora's ride and

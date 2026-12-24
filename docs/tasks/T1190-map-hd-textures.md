@@ -1,5 +1,7 @@
 # T1190 — Map remaster pictures load in every room, with their mip chains and the exe's anisotropic filter
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("textures in the rewrite are lower
 quality than the original PC version", with two screenshots of the Old Mansion's wall, rewrite and installed game).
 Gate: development of the test room only; no gate moves. Prerequisites: T237 (map HD region crops), T637 (texture side

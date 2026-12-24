@@ -1,10 +1,13 @@
 # T1422: Gummi leave window leftovers: the arrow's dropout and the text overlap (#164)
 
-- Gate: #164 (Gummi menu leftovers), #142.
-- Owner: Gummi finish thread, 2026-12-19.
-- Prerequisites: T1157 (the leave window), T1168 (the map's re-entry at entrance 13).
-- Build/source identity: worktree branch `gummi-finish` (after 0034785c); installed Steam KH2FM PC exe, selected
-  source validated at each run; the install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #164 (Gummi menu leftovers), #142. |
+| **Owner** | Gummi finish thread, 2026-12-19. |
+| **Prerequisites** | T1157 (the leave window), T1168 (the map's re-entry at entrance 13). |
+| **Build/source identity** | worktree branch `gummi-finish` (after 0034785c); installed Steam KH2FM PC exe, selected source validated at each run; the install was only read. |
 
 Private evidence (outside the checkout):
 - the runs `%USERPROFILE%\kh2-issues-out\gummi-finish\runs\lv4` .. `lv8` (`wm.sh`, the T1157 save `gummi-menu.sav`,

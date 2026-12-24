@@ -1,5 +1,7 @@
 # T1125 — A limit camera's push moves the room's own enemy too (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the party limits in the test room; no gate moves. Prerequisites: T1105 (a limit camera pushes
 the battle actors out of its radius). Build identity: local `main` at `f0568895` plus this change, Rust 1.99.0

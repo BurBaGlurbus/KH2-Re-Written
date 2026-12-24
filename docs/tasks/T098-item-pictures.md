@@ -1,5 +1,7 @@
 # T098 — Item pictures (keyblades, items, equipment)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gate P22. Starts from T088 (the Journal) and the open gaps of T079 / T085.
 
 ## Source

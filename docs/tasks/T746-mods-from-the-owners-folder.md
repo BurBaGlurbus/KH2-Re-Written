@@ -1,5 +1,7 @@
 # T746 — The owner's mods folder: four published mods, why three did nothing, fixed
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba, project thread 00:33Z: "so I put a few mods in the folder and the only one that
 worked was the menu art one", then (22:36Z the day before) "it needs to work across all mods universally".
 Branch `wt/openkh-mods`. Gate: none advanced; no game rule changes. Prerequisites: T745. Build identity:

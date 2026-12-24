@@ -1,5 +1,7 @@
 # T1093 — Agrabah's carpet pages (`al_ca.2ld`, signal 0x81) (#194)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: presentation in the test room only; no final gameplay acceptance is inferred. Prerequisites: T453 (the world
 screens and their signal routing), T490 (the carpet spec's first look at `al_ca`). Build identity: local `main` at

@@ -1,10 +1,14 @@
 # T839 — Gummi flight: table-0 vector calls and 3:6 / 3:11 / 3:25; G_EX300 runs (#142)
 
-- **ID:** T839
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 18)
-- **Prerequisites:** T837
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125m`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T839 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 18) |
+| **Prerequisites** | T837 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125m` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r18a` (FUN_140227d60 → FUN_140215580, FUN_140227c90 → FUN_140215d20, FUN_140228df0 → FUN_1401f2610). The table-0 calls follow the field's (`enemy::traps::math`, from their own traces).
 

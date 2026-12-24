@@ -1,11 +1,14 @@
 # T1469: Stage C run record: the after-game, to the walk's last step (#189)
 
-- ID: T1469
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189g)
-- Prerequisites: T1465 (Stage C part 4, Hollow Bastion 2 to the ending, steps 546-979)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 50f1b332 plus T1466-T1468 (test builds `binT` to `binW`), worktree `story-189g`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1469 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189g) |
+| **Prerequisites** | T1465 (Stage C part 4, Hollow Bastion 2 to the ending, steps 546-979) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 50f1b332 plus T1466-T1468 (test builds `binT` to `binW`), worktree `story-189g` |
 
 ## Question
 

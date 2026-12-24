@@ -1,14 +1,16 @@
 # T1537: Large enemies and large bosses keep their own damage patterns (#221)
 
-- ID: T1537
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1536
-- Build/source identity: local main at e852b1bb plus this change; the supported Steam KH2 Final Mix
-  exe for the reading
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra7` (before), `runs/hydra8` and later (after)
-  (after); the constructors in `dec6`; the pattern and object tables in `room`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1537 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1536 |
+| **Build/source identity** | local main at e852b1bb plus this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra7` (before), `runs/hydra8` and later (after) (after); the constructors in `dec6`; the pattern and object tables in `room` |
 
 ## Fault
 

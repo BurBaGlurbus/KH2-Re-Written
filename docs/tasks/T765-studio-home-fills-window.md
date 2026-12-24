@@ -1,5 +1,7 @@
 # T765 — Mythril Studio: the Home page fills the window
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-22. Ask (owner, in the project thread): "remake the launcher page because theres alot of empy
 space make thjing bigger and fill in space". Gate: none advanced; rewrite design. Prerequisites: T764. Build identity:
 branch `wip/creation-flow`, package 0.1.2, Rust 1.99.0.

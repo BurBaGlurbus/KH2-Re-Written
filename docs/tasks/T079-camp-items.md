@@ -1,5 +1,7 @@
 # T079 — Camp Items screens, inline icons, text codes, font shader correction
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T078. User request: pause menu 1:1.
 
 ## Prerequisites / source

@@ -1,5 +1,7 @@
 # T752 — Mods without Lua or DLL, every time: new files loaded everywhere, PS2 pictures drawn, the game's own file standing in, a checker that loads as the game does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba, project thread: "let's focus and making all mods without Lua or dll work
 flawlessly, continue to extend compatibility between these and focus on making it work all the time". (A Lua
 layer was talked over in the thread and not asked for; nothing of it is here.) Branch `wt/openkh-mods`. Gate:

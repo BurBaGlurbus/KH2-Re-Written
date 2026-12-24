@@ -1,5 +1,7 @@
 # T065 — Dedicated test arena
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18 (test-room scope). Starts from T064 (`b9d6d1c`). User request (2026-10-09): build an actual test room instead of using Twilight Town assets.
 
 ## Implementation

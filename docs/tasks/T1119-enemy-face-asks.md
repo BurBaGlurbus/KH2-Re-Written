@@ -1,5 +1,7 @@
 # T1119 — Enemies' texture animation follows their motions (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy presentation in the test room only; no gate moves. Prerequisites: `face_animation`
 (texture animation on the room's models, with the asks of Sora, the party and the townspeople). Build identity: local

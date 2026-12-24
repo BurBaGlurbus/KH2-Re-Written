@@ -1,5 +1,7 @@
 # T1154 — Chests: lion Sora opens a Pride Lands chest with his own motion (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the field chests in the test room only; no gate moves. Prerequisites: T334-T339 (chests), T346 (the box window),
 T1021 (the big chest's carry). Build identity: local `main` at `1ddd857c` plus this change, Rust 1.99.0 Windows MSVC,

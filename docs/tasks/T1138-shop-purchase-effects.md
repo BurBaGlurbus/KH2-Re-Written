@@ -1,5 +1,7 @@
 # T1138 — Item shop: what a purchase gives beyond the stock (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the item shop's trades in the test room only; no gate moves. Prerequisites: T360 (the item shop). Build
 identity: local `main` at `d89e311b` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a

@@ -1,9 +1,13 @@
 # T1330: Each Gummi gun fires from its own place (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1326 (field modes), T1328 (gun turns).
-- Build/source identity: local main after 67e2a1eb; installed Steam KH2FM PC exe, selected source validated at the runs.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1326 (field modes), T1328 (gun turns). |
+| **Build/source identity** | local main after 67e2a1eb; installed Steam KH2FM PC exe, selected source validated at the runs. |
 
 ## What the executable does
 

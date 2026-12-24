@@ -1,5 +1,7 @@
 # T1187 — The party API: general calls in the rewrite, the KH3 Party rules in the mod
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("mods should bring the changes to the
 rewrite using the rewirtes code mod api. and all the code should be on the kh2mod"). Gate: code mods (rewrite design,
 no original behaviour); no gate moves. Prerequisites: T1183 (the third member's gauge, voices, healing). Build identity:

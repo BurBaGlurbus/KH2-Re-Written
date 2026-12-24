@@ -1,5 +1,7 @@
 # T1164 — The Gummi menu's texts are centred both ways, and the leave window's arrow (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the world map's Gummi menu only; no gate moves. Prerequisites: T1157 (the leave window). Build identity: local
 `main` at `a28a0b49` plus this change, Rust 1.99.0 Windows MSVC, a release build (another thread's uncommitted edits

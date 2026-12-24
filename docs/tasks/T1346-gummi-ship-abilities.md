@@ -1,9 +1,13 @@
 # T1346: Gummi ship abilities: heal boost, prize trade, regen and auto-life (#209, #142)
 
-- Gate: #142 (Gummi Ship game mode); the ability-block items of #209.
-- Owner: issues pass 2026-12-16.
-- Prerequisites: T1337 (ability sums, attack and reach), T1345.
-- Build/source identity: local main after ac27f03a; installed Steam KH2FM PC exe, selected source validated at each run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode); the ability-block items of #209. |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | T1337 (ability sums, attack and reach), T1345. |
+| **Build/source identity** | local main after ac27f03a; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

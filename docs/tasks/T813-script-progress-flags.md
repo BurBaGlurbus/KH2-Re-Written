@@ -1,10 +1,14 @@
 # T813 — Scripts read and set the game's progress flags (#61, #163)
 
-- **ID:** T813
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 4)
-- **Prerequisites:** T364-T368 (the area's progress in the room), T802
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T813 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 4) |
+| **Prerequisites** | T364-T368 (the area's progress in the room), T802 |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125` |
 
 ## Found
 

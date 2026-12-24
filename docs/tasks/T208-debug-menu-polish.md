@@ -1,5 +1,7 @@
 # T208 — Debug menu: KH2-style panel, tabs, Help, motion and sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("start making the debug menu
 look nicer, have animations snappy look, kh2 style menus, everything is named and labeled, a help
 menu, and just looking better in general"), handed over by the project's coordinator session.

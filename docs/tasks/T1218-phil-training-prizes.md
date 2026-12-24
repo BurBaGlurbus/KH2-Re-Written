@@ -1,10 +1,14 @@
 # T1218: Phil's training (HE00_MS104A/B) plays through: drops make Olympus' training prizes, and each one Sora takes fills the mission's count
 
-- ID: T1218
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1217
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 14d1a10f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1218 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1217 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 14d1a10f |
 
 ## Problem
 

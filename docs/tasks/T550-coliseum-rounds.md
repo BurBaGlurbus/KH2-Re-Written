@@ -1,5 +1,7 @@
 # T550 — Olympus Coliseum: a cup's rounds follow one another
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project thread ("work on more issues on the github", issue #175). Gate: development of the field in the test room; no final gate is inferred.
 Prerequisites: T454 (cup menus and records), T318 (mission scripts). Build identity: branch `issues-coliseum-struggle` from local `main` at `01546675` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

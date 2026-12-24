@@ -1,10 +1,14 @@
 # T1265: Torn Pages, Atlantica's items and bonus levels in the story walk; the room reads the live Drive maximum
 
-- ID: T1265
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1263, T1264
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 85ce5dd4
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1265 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1263, T1264 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 85ce5dd4 |
 
 ## Ask
 

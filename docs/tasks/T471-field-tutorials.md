@@ -1,5 +1,7 @@
 # T471 — Tutorial windows during play
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba in the project thread (GitHub issue #184). Gate: field tutorials; no final gate is inferred.
 Prerequisites: the talk window (`visual::dialogue`), the object script engine (`test_room::enemy_script`, mission scripts). Build identity: local `main` from `5165968` plus this change, package 0.1.2. Source: the selected Steam KH2FM build (Steam build 15194255); the install was only read.
 

@@ -1,10 +1,14 @@
 # T903 — Gummi flight HUD: the medal gauge and the score (#142)
 
-- **ID:** T903
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (Gummi thread, 2026-11-26)
-- **Prerequisites:** T902
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T903 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (Gummi thread, 2026-11-26) |
+| **Prerequisites** | T902 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900` |
 
 Private evidence, in `%LOCALAPPDATA%\KH2FinalRewrite\research\gummi-20261126\out\`:
 - `hud\` holds the HUD task and the gauges:

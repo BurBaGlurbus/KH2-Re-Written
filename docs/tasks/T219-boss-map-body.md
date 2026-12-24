@@ -1,5 +1,7 @@
 # T219 — The boss moves through the map solver; the random-position search uses its class
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep making this until
 there's nothing left to do"), from T217's finding: Heartless Angel could send Sephiroth under raised
 map geometry, where the crate's default enemy movement put him on top of it and his Split Flash

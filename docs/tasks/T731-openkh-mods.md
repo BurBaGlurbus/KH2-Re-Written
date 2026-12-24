@@ -1,5 +1,7 @@
 # T731 — OpenKH mods dropped into the mods folder: `copy` and `binarc`
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-18. burba asked in the project thread: "can you add support for openkh mod support by just
 dragging in the mod same way as a kh2mod. here is the openkh repo https://github.com/OpenKH/OpenKh". Gate: none
 advanced; no game rule changes. Prerequisites: T729, T730. Build identity: local `main` at `41f058e6`, package

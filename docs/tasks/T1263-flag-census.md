@@ -1,10 +1,14 @@
 # T1263: census of every story flag and world flag
 
-- ID: T1263
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1201, T1204, T1212, T1261
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 97ab1ec1
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1263 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1201, T1204, T1212, T1261 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 97ab1ec1 |
 
 ## Ask
 

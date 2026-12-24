@@ -1,10 +1,14 @@
 # T1377 — Other players' item use, and the field's whole place for mods
 
-- **ID:** T1377
-- **Gate:** none moved (mod hooks; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked)
-- **Prerequisites:** T1374, T1375
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f49f152c` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1377 |
+| **Gate** | none moved (mod hooks; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked) |
+| **Prerequisites** | T1374, T1375 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f49f152c` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game runs `f10`, `f11` (the host on the room's autoplay walking through Twilight Town's doors and using a Potion and an Ether; the guest following), `run-field.sh` (`GUESTAUTO=1 AUTOWHO=host`).
 

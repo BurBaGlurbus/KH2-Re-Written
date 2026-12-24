@@ -1,5 +1,7 @@
 # T1090 — Hunny Slider: the knocked gopher plays its motion (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: presentation in the test room only; no final gameplay acceptance is inferred. Prerequisites: T490 (Hunny
 Slider, the gopher's knock flight), T1089 (models' vertex colours). Build identity: local `main` at `44a308bd` plus

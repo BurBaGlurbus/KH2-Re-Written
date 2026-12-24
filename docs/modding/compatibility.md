@@ -1,4 +1,32 @@
-# Compatibility and versioning
+<h1 align="center">Compatibility and versioning</h1>
+
+<p align="center">
+  <b>What keeps a mod loading after the game changes.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [The mod format (`format_version`)](#the-mod-format-format_version)
+- [Code mods: the host API version (`api`)](#code-mods-the-host-api-version-api)
+- [OpenKH mods (`mod.yml`)](#openkh-mods-modyml)
+- [PC patches (`.kh2pcpatch`)](#pc-patches-kh2pcpatch)
+- [Checking that mods still load](#checking-that-mods-still-load)
+- [What can still break a mod](#what-can-still-break-a-mod)
+
+</details>
 
 A mod made today should keep loading after the game changes. This page says how each
 kind of mod is versioned, what the game does with an older or a newer one, and the rules
@@ -60,14 +88,9 @@ alone, so their changes do not happen there)
 and the `assets/` folder (`assets/images`, `assets/sounds`, `assets/models`,
 `assets/fonts`, `assets/data`).
 
-`assets/` came later than the rest and is an addition to format 1, not a new format: a mod
-without the folder loads as before, and a game from before it leaves the folder alone.
-Nothing has to move into it. `mod.json` and the `create/` recipes name a mod's own files
-by their path from the top of the mod, so a file kept elsewhere (`models/sword.glb`,
-`logo.png`) goes on working, and one kept under `assets/` is named with that in front
-(`assets/models/sword.glb`). Only a code mod that reads its assets through the host API
-needs a newer game: it asks for `"api": "1.14"`.
-[mod.schema.json](mod.schema.json) lists every key.
+`assets/` came later than the rest and is an addition to format 1, not a new format: a mod without the folder loads as before, and a game from before it leaves the folder alone. Nothing has to move into it. `mod.json` and the `create/` recipes name a mod's own files by their path from the top of the mod, so a file kept elsewhere (`models/sword.glb`, `logo.png`) goes on working, and one kept under `assets/` is named with that in front (`assets/models/sword.glb`).
+
+Only a code mod that reads its assets through the host API needs a newer game: it asks for `"api": "1.14"`. [mod.schema.json](mod.schema.json) lists every key.
 
 ### Keys the game keeps but does not use
 

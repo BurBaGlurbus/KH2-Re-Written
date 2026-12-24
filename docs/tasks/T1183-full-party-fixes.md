@@ -1,5 +1,7 @@
 # T1183 — The KH3 Party mod's third member: join, gauge, voices, healing, Party command
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("this doesnt work at all, and fix all
 known gaps"), following the host API 1.4 `party_full` change of 2026-12-04 (no record was written for it then; this
 record covers both). Gate: code mods (rewrite design, no original behaviour); no gate moves. Prerequisites: host API

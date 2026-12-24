@@ -1,5 +1,7 @@
 # T058 — matching Sora's motion evaluation to the original routine
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-08/09. Gates P15/P18 (test-room scope). Starts from T057 (`5b2c113`). User request: use the local tools to understand the original KH2FM animation/IK and make it 1:1; the user approved downloading Ghidra.
 
 ## Sources and tools (all private, outside Git)

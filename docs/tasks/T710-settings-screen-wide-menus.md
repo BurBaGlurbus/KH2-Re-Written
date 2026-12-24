@@ -1,5 +1,7 @@
 # T710 — A Settings screen under Config, more Graphics options, menus across ultrawide
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba's request after T708: some menus are cut on ultrawide; add more to the graphics
 settings; instead of extra pages on Config, a new Settings entry below Config holding every setting, the Game
 Settings overlay's (opened with X / Square / Esc) included. Gate: presentation and PC conveniences only; no gameplay

@@ -1,5 +1,7 @@
 # T416 — Donald and Goofy join the body pushes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "yes keep going"). Issue #155 (body pushes, the party). Gate: development of movement in the test room; no final gate is inferred.
 Prerequisites: T260, T415. Build identity: branch `issue-155-party-push` from local `main` at `0b0aa4f` plus this change, rebased onto `main`, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

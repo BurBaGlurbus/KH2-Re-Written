@@ -1,4 +1,32 @@
-# Android port plan
+<h1 align="center">Android port plan</h1>
+
+<p align="center">
+  <b>Playing KH2 Re:Written on an Android phone, starting with a Samsung Galaxy A36.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Route](#route)
+- [Where the game files go on the phone](#where-the-game-files-go-on-the-phone)
+- [Controls](#controls)
+- [Sound](#sound)
+- [Launcher](#launcher)
+- [Performance budget for the A36](#performance-budget-for-the-a36)
+- [Milestones](#milestones)
+- [Installing the test APK](#installing-the-test-apk)
+
+</details>
 
 Goal: play KH2 Re:Written on an Android phone, first a Samsung Galaxy A36 (Snapdragon 6 Gen 3, Adreno 710, Vulkan,
 6-8 GB RAM), reading the player's own copy of the game. [T604](tasks/T604-android-first-apk.md) records the survey
@@ -6,16 +34,14 @@ and the first build. The test app installs and runs on burba's A36 and renders t
 [T605](tasks/T605-android-engine-in-app.md): the app now runs the game's launcher and engine in its own process.
 That build has not run on the phone yet.
 
-No game files go into the APK or into Git. The app reads the player's copy at runtime, as on Windows and Linux.
+> [!IMPORTANT]
+> No game files go into the APK or into Git. The app reads the player's copy at runtime, as on Windows and Linux.
 
 ## Route
 
-`source/android` is a `cdylib` package: the app's native library, `libkh2rw_android.so`. It uses Android's
-**NativeActivity** through Bevy's `android-native-activity` feature. The only Java code is one small class for the
-permission popup (`source/android/java`), which the script compiles with the JDK's `javac` and the SDK's `d8`.
-`tools/Build-Android.ps1` builds it with plain `cargo build --target aarch64-linux-android`, linking with the NDK's
-clang. It then links the manifest with `aapt2`, adds the library uncompressed, runs `zipalign -P 16` (16 KB pages),
-and signs with the usual Android debug key. The output is `target\android\KH2RW-Android.apk`.
+`source/android` is a `cdylib` package: the app's native library, `libkh2rw_android.so`. It uses Android's **NativeActivity** through Bevy's `android-native-activity` feature. The only Java code is one small class for the permission popup (`source/android/java`), which the script compiles with the JDK's `javac` and the SDK's `d8`.
+
+`tools/Build-Android.ps1` builds it with plain `cargo build --target aarch64-linux-android`, linking with the NDK's clang. It then links the manifest with `aapt2`, adds the library uncompressed, runs `zipalign -P 16` (16 KB pages), and signs with the usual Android debug key. The output is `target\android\KH2RW-Android.apk`.
 
 Why this route:
 
@@ -57,18 +83,13 @@ Only 13 files are needed, 15.3 GiB of the 71.9 GiB install (T605). The game fold
 used on Android. Settings and saves live in the same folder, so a reinstall keeps progress, and Android's
 "keep app data?" question on uninstall (`hasFragileUserData`) is only a second safety net.
 
-**The permission.** Reading the game's packages there by plain file path needs **All files access**
-(`MANAGE_EXTERNAL_STORAGE`). Android has no one-tap system dialog for this permission, only its own settings page.
-So on a start without it, the app puts up a system-styled popup (an `AlertDialog`, from the small Java class in
-`source/android/java`): "Allow KH2RW to access your game files?", with **Allow** and **Not now**. Allow opens
-Settings > Apps > Special access > All files access for KH2 Re:Written: turn on "Allow access to manage all files"
-and press Back. The app closes whenever it leaves the screen, so coming back starts it again, and it checks the
-permission at every start and goes on by itself once it is on. **Not now** goes on with the app's own folders (below)
-for that run; the popup comes back at the next start until the permission is on. If the popup cannot be shown, the
-launcher shows the same text as a GAME FILES screen with Allow / Continue / Quit. A failed move (below) is reported in
-a popup with OK. A fresh
-install, once the permission is on, finds `KH2RW` with its game folder, settings and manifest and needs no setup.
-Android 10 and older have no such permission; there the app keeps its own folders.
+**The permission.** Reading the game's packages there by plain file path needs **All files access** (`MANAGE_EXTERNAL_STORAGE`). Android has no one-tap system dialog for this permission, only its own settings page. So on a start without it, the app puts up a system-styled popup (an `AlertDialog`, from the small Java class in `source/android/java`): "Allow KH2RW to access your game files?", with **Allow** and **Not now**.
+
+Allow opens Settings > Apps > Special access > All files access for KH2 Re:Written: turn on "Allow access to manage all files" and press Back. The app closes whenever it leaves the screen, so coming back starts it again, and it checks the permission at every start and goes on by itself once it is on.
+
+**Not now** goes on with the app's own folders (below) for that run; the popup comes back at the next start until the permission is on. If the popup cannot be shown, the launcher shows the same text as a GAME FILES screen with Allow / Continue / Quit. A failed move (below) is reported in a popup with OK.
+
+A fresh install, once the permission is on, finds `KH2RW` with its game folder, settings and manifest and needs no setup. Android 10 and older have no such permission; there the app keeps its own folders.
 
 **Files from older builds.** Before T726 the game copy went in the app's external files folder
 (`Internal storage/Android/data/io.github.kh2rewritten/files/`), which uninstalling deletes, and settings and saves in

@@ -1,10 +1,14 @@
 # T843 — A stopped object's effect element: what stops and what keeps stepping (#156)
 
-- **ID:** T843
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 20)
-- **Prerequisites:** T645 (bound elements: hidden and stopped objects, the muted sound)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125o`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T843 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 20) |
+| **Prerequisites** | T645 (bound elements: hidden and stopped objects, the muted sound) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125o` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r20a`: FUN_1402be1c0 (the stop: element +0xc bit 22), FUN_1402c58f0, FUN_1402be840;

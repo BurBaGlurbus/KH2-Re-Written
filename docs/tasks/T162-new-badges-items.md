@@ -1,5 +1,7 @@
 # T162 — NEW! badges: the Items row, new items from pickups
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #31). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T073 (camp), T079 (camp Items), T161 (item boxes).

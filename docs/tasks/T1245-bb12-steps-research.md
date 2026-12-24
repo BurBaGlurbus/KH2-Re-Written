@@ -1,10 +1,14 @@
 # T1245: How Beast's Castle's servants climb the BB12 steps to lamp 3 (research)
 
-- ID: T1245
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1215
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main at 0790a943
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1245 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1215 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main at 0790a943 |
 
 ## Question
 

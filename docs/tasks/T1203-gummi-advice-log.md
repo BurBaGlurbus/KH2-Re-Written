@@ -1,5 +1,7 @@
 # T1203 — The Gummi pause menu's Advice Log (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("work on issues"). Gate: the Gummi
 flight (#142, #164); no gate moves. Prerequisites: T1199 (the pause menu). Build identity: local `main` at
 `5e0c4ccc` plus this change, Rust 1.99.0 Windows MSVC, a release build (other threads' uncommitted edits were in the

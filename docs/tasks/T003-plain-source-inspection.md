@@ -1,5 +1,7 @@
 # T003 — unencrypted original and BAR evidence
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-03. Gates P05/P07 source inspection; P12 table-structure lead only. Authority: continue the full roadmap; P00 expressly permits source inspection while final scope/reference choices remain unresolved. Prerequisite foundation code `3135a95`, pinned OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`, candidate source manifest from T001. Source/build identity is bound privately in each probe report; no gameplay-supported edition is asserted.
 
 Previous goal turn classification: PROGRESS (foundation implementation, source evidence and recovery). This turn initially found no KH2FM process; a later check found the user's normally launched Steam reference. A fresh window observation showed a running English credits video. T002 records this new evidence and the save/config backup; title/menu and gameplay scenarios remain unverified. The earlier Escape stop was honored for the prior turn.

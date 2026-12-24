@@ -1,11 +1,14 @@
 # T1074: a code mod's own meshes (host API 1.2)
 
-- **ID:** T1074
-- **Gate:** none (modding kit; no gameplay gate moves)
-- **Owner:** Claude, for burba (project thread, 2026-11-29)
-- **Prerequisites:** T1064 (code mods), T1073 (host API 1.1)
-- **Build / source identity:** branch `claude/project-thread-1m2yyv` from local main
-  `8a4ab14b`; the selected KH2FM source validated by the room run as always.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1074 |
+| **Gate** | none (modding kit; no gameplay gate moves) |
+| **Owner** | Claude, for burba (project thread, 2026-11-29) |
+| **Prerequisites** | T1064 (code mods), T1073 (host API 1.1) |
+| **Build / source identity** | branch `claude/project-thread-1m2yyv` from local main `8a4ab14b`; the selected KH2FM source validated by the room run as always. |
 
 ## Why
 

@@ -1,5 +1,7 @@
 # T1122 — `damage_blow_up` and `damage_blow_speed` answer the hit's knockback (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gate moves. Prerequisites: T455 (the Grandstander ball's
 `obj_tt_ball_blow`), the enemy damage record (`sys.damage_knockback`). Build identity: local `main` at `f3867bcb`

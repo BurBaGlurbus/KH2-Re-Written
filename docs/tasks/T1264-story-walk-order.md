@@ -1,10 +1,14 @@
 # T1264: the story walk takes the chains the game offers, then goes on after the ending
 
-- ID: T1264
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1263
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after f9062c2f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1264 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1263 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after f9062c2f |
 
 ## Ask
 

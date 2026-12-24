@@ -1,10 +1,14 @@
 # T840 — Light Cycle: a turn-sequence test aid; the clear left to a hand check (#169)
 
-- **ID:** T840
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 18)
-- **Prerequisites:** T836, T838
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125m`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T840 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 18) |
+| **Prerequisites** | T836, T838 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125m` |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\tr-o`.
 

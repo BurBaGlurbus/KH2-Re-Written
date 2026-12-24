@@ -1,10 +1,14 @@
 # T982 — Cutscenes: event music on the two BGM slots with the exe's levels and fades (#177, #182)
 
-- **ID:** T982
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T981
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T982 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T981 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\cutsound-t980\out\`:
 - `d9` (FUN_1402cf490 player, FUN_1402cf5d0 loader, FUN_1402cf640 skip);

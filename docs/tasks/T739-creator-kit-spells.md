@@ -1,5 +1,7 @@
 # T739 — Creator Kit: new spells
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. Fourth part of burba's creator tool ("adding new attacks, magic and abilities,
 animation"). Gate: none advanced; rewrite design. Prerequisites: T736 to T738. Build identity: branch
 `wt/creator-tool` at `d6f61078`, package 0.1.2, Rust 1.99.0, development profile. Source: the owner's Steam KH2FM,

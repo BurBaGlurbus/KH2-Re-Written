@@ -1,5 +1,7 @@
 # T372 — 304 more motions match the PS2 reference
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issue #72 (part). Gate: motion evaluation against the PS2 reference evaluator; no final gate is inferred.
 Prerequisites: T072 motion oracle, the bulk audit of #72. Build identity: local `main` after T371 plus this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

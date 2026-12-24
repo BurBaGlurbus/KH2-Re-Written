@@ -1,5 +1,7 @@
 # T1105 — A limit camera pushes the enemies off Sora (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: party limits (P15 work) in the test room only; no gameplay gate moves. Prerequisites: T721 (limit cameras),
 T259/T260 (body push, `player::body_push`). Build identity: local `main` at `07eeffea` plus this change, Rust 1.99.0

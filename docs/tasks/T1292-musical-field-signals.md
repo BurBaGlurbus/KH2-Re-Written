@@ -1,10 +1,14 @@
 # T1292 — Atlantica: a musical's result reaches the field (#192)
 
-- **ID:** T1292
-- **Gate:** G-WORLD (Atlantica), no gate advanced
-- **Owner:** Claude (issues pass, 2026-12-14)
-- **Prerequisites:** T462 (the musicals' rules), T1094 (song select)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite on local main after 6324c970
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1292 |
+| **Gate** | G-WORLD (Atlantica), no gate advanced |
+| **Owner** | Claude (issues pass, 2026-12-14) |
+| **Prerequisites** | T462 (the musicals' rules), T1094 (song select) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite on local main after 6324c970 |
 
 Private evidence: `%LOCALAPPDATA%\KH2FinalRewrite\research\world-players-20261107\musical\musical-spec.md` (sections 1.4 and 2.6). Runs are in `%USERPROFILE%\kh2-issues-out\pass-20261214\runs\mu902*` and `mu900*`.
 

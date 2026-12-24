@@ -1,5 +1,7 @@
 # T1160 — Graphics API choice on the Graphics page
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 **2026-12-04: OpenGL removed** by burba's order ("get rid of open gl entirely"); see "OpenGL removed" at the end.
 The setting now offers Auto, DirectX 12 and Vulkan.
 

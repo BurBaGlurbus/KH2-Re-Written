@@ -1,5 +1,7 @@
 # T063 — Closing the remaining motion residuals
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P15/P21 (test-room scope). Starts from T062 (`9e72997`). User goal: 1:1 animation parity.
 
 ## Prerequisites / source

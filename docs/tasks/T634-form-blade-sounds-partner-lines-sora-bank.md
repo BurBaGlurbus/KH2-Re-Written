@@ -1,5 +1,7 @@
 # T634 — Sound owners: the form's second Keyblade's sounds, the partner's name lines, Sora's bank record
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #182 (the list T610 left open).
 Gate: development of the test room's sound; no final gate is inferred. Prerequisites: T522, T592, T610. Build
 identity: detached worktree from local `main` `d3937e2d`, package 0.1.2. Source: the selected Steam KH2FM build

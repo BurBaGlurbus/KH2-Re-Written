@@ -1,11 +1,14 @@
 # T1391: Cargo Climb's cart has no HP record, so hits push it to the top (#189)
 
-- ID: T1391
-- Gate: P11 story progression (#189), Day 2 jobs (T1278's second resume item)
-- Owner: Claude for burba (story thread, worktree story-189)
-- Prerequisites: T1278, T1390
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW built
-  from local main at ee43beb5 plus T1390 and this change, worktree `story-189`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1391 |
+| **Gate** | P11 story progression (#189), Day 2 jobs (T1278's second resume item) |
+| **Owner** | Claude for burba (story thread, worktree story-189) |
+| **Prerequisites** | T1278, T1390 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at ee43beb5 plus T1390 and this change, worktree `story-189` |
 
 ## Problem
 

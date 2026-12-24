@@ -1,5 +1,7 @@
 # T405 — Axel's fight in tt20: damage both ways
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba through the coordinator ("fix the boss fight bug for Axel in room tt20", after T404). Gate: development of boss fights; no final gate is inferred. Prerequisites: T383, T404. Build identity: branch `t405-axel-damage` from local `main` at `14c3848`, release. Source: the selected Steam KH2FM build; the install was only read.
 
 Private evidence (outside the checkout): tours `a1`, `a2`, `a3` under `%USERPROFILE%\kh2-axel-out\runs\`; T404's `s-axel` under `%USERPROFILE%\kh2-1.0-out\runs\`; B_EX110's script listing in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.

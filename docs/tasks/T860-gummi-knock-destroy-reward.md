@@ -1,10 +1,14 @@
 # T860 — Gummi flight: the ship's knock-back moves it; kills are rewarded as FUN_140214350 does; the ship's hit sound searched (#142)
 
-- **ID:** T860
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 29)
-- **Prerequisites:** T857, T858
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125y`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T860 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 29) |
+| **Prerequisites** | T857, T858 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125y` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r29a`–`r29g` (the hit sound search);

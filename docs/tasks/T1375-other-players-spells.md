@@ -1,10 +1,14 @@
 # T1375 — Other players' spells
 
-- **ID:** T1375
-- **Gate:** none moved (mod hooks; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked; T1374 left other players' spells unshown)
-- **Prerequisites:** T1374 (other players as remote rivals), KHC's `rival_play.rs` `tick` (how a rival's cast runs on his own magic, `retag_calls`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `cf78b44e` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1375 |
+| **Gate** | none moved (mod hooks; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked; T1374 left other players' spells unshown) |
+| **Prerequisites** | T1374 (other players as remote rivals), KHC's `rival_play.rs` `tick` (how a rival's cast runs on his own magic, `retag_calls`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `cf78b44e` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game run `f7` (logs, room captures), `run-field.sh`.
 

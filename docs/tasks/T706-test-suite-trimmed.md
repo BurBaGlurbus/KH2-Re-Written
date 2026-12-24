@@ -1,5 +1,7 @@
 # T706 — Test suite trimmed to two tests
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator from burba's request: the ~1900 unit tests made every
 agent's pre-commit run take far too long, so only one or two meaningful tests remain. Gate: none; no gameplay gate
 moves. Prerequisites: none. Build identity: local `main` after `f18dc35c`, package 0.1.2. Source: no game data was

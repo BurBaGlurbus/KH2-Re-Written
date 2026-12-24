@@ -1,5 +1,7 @@
 # T072 — New Game dialog, exact screen fade, dk::Sprite text model
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (front-end scope). Starts from T071. User request: main menu and pause menu 1:1 with sounds and controls.
 
 ## Prerequisites / source

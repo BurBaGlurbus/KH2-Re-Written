@@ -1,5 +1,7 @@
 # T1280: Ship select's "new" marks and Teeny window (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1280
 - Gate: the Gummi menu's screens; no gate moves
 - Owner: Claude for burba, 2026-12-13 (issues pass; after T1262)

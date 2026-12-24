@@ -1,5 +1,7 @@
 # T230 — Performance diagnostics and baseline
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat ("a major refactor focused on performance
 across the whole game, without changing gameplay behavior or visuals", step 1: measure before changing
 anything). Gate: P30 performance engineering groundwork; no gameplay or presentation change, no final

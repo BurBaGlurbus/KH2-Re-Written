@@ -1,5 +1,7 @@
 # T1304P — Faster loads, simpler Rust and sharper graphics
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 **Owner** Codex, 2026-12-14. **Gate** P30 engineering review with P06/P08, P14/P16 and P25/P26 constraints. No acceptance or coverage change.
 
 **Prerequisites** [Fidelity contract](../fidelity-contract.md), [milestones](../milestones.md), [unknowns](../unknowns.md), [folder guide](../folder-guide.md), [performance history](../perf/results.md), T311, T357, T431, T650, T1066, T1083, T1290, T1300 and T1301. T1302 and T1303 arrived during the review. The P suffix identifies the separate performance report.

@@ -1,14 +1,10 @@
 # T756 — Mythril Studio quickstart, Home window, test room view and the Add menu
 
-Owner Claude, 2026-11-21. Ask (owner, through the coordinator): a new first-run quickstart (where the Steam KH2
-1.5 + 2.5 install is, auto-detected and confirmed or browsed; where projects are saved; where exported projects go),
-then a very simple Home window (Create blank project, Open project, Recent projects, Settings); a blank project
-opens in the game's test room in 3D where the user flies around and edits things (example: whether Donald and Goofy
-are there when testing begins); friendly, simple, smooth animations; a top-bar Add listing what can be made (for
-now Items and Potions with a submenu of items including Keyblades, Abilities, Magic); the existing setup and path
-logic reused. Scope: this step only; the Ability Builder is not started. Gate: none advanced; rewrite design (the
-original has no such tool). Prerequisites: T755. Build identity: branch `wip/creation-flow` from `9f0c656b`, package
-0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-21. Ask (owner, through the coordinator): a new first-run quickstart (where the Steam KH2 1.5 + 2.5 install is, auto-detected and confirmed or browsed; where projects are saved; where exported projects go), then a very simple Home window (Create blank project, Open project, Recent projects, Settings); a blank project opens in the game's test room in 3D where the user flies around and edits things (example: whether Donald and Goofy are there when testing begins); friendly, simple, smooth animations; a top-bar Add listing what can be made (for now Items and Potions with a submenu of items including Keyblades, Abilities, Magic); the existing setup and path logic reused.
+
+Scope: this step only; the Ability Builder is not started. Gate: none advanced; rewrite design (the original has no such tool). Prerequisites: T755. Build identity: branch `wip/creation-flow` from `9f0c656b`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only.
 
 Private evidence, outside Git: the session's scratch folder (Studio scripts `tour1.sh` to `tour4.sh` with
 pictures `s0`..`s4`, `r0`..`r6`, `t5`, `h1`, `set`; the scratch projects folder `qs1`; the game capture `cap-noparty`).

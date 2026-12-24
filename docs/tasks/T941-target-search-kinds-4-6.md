@@ -1,10 +1,14 @@
 # T941 — Target search kinds 4 and 6 (#61)
 
-- **ID:** T941
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (enemy scripts thread, 2026-11-26)
-- **Prerequisites:** T700 (the searcher's TARGET shapes), T940
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T941 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (enemy scripts thread, 2026-11-26) |
+| **Prerequisites** | T700 (the searcher's TARGET shapes), T940 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751 |
 
 Private evidence: plain headless Ghidra decompiles and listings in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t940\` (`b`, `c`, `d`, `e.txt`, `f.txt`) and `%LOCALAPPDATA%\KH2FinalRewrite\research\enemy-scripts-t940\` (`g`, `r`), from a copy of the analysed project (the shared one was locked by another thread). The kind census over the 797 script listings came from a scratch script and is not kept.
 

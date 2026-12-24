@@ -1,5 +1,7 @@
 # T237 — HD remaster textures everywhere, less memory, faster loads
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25/26, requested by burba in the project chat ("i want everything to use the hd
 textures, also focus on adding less memory usage and faster loads times in rooms, menus, and general
 optimzations"; later "keep working"). Gate: P30 performance engineering, with the PC's texture choice

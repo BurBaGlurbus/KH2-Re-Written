@@ -1,10 +1,14 @@
 # T1302 — Debug menu: the model preview panel joined to the window, on every model page; the room camera stuck after the menu
 
-- **ID:** T1302
-- **Gate:** none (a development aid, not part of the original game; no gameplay gate moves)
-- **Owner:** Claude (project thread, owner's asks 2026-12-14 23:54 and 23:58)
-- **Prerequisites:** T1301 (the Enemies window, its model preview and the spawn options), T1286 (windows of its own), T1184 (`CameraOnly` leaves the model targets' cameras out)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07); rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1302 |
+| **Gate** | none (a development aid, not part of the original game; no gameplay gate moves) |
+| **Owner** | Claude (project thread, owner's asks 2026-12-14 23:54 and 23:58) |
+| **Prerequisites** | T1301 (the Enemies window, its model preview and the spawn options), T1286 (windows of its own), T1184 (`CameraOnly` leaves the model targets' cameras out) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07); rewrite on local `main` |
 
 Private evidence (outside the checkout): the runs `run-t1302-23` .. `run-t1302-26`, each with its captures, run log and console output, in the pass's run folder `debug-menu-20261214`.
 

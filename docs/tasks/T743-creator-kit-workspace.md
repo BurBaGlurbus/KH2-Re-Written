@@ -1,5 +1,7 @@
 # T743 — Creator Kit: a workspace with an explorer, properties, a timeline and "Test in game"
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. burba: "i want the creator tools to look visually appealing like how roblox studio has it
 layed out, and in game quick tests, user friendly, maybe like a timeline video ediitor? soemthing similar". Gate:
 none advanced; rewrite design. Prerequisites: T742. Build identity: branch `wt/creator-tool` at `0789e0bf`, package

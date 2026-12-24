@@ -1,10 +1,14 @@
 # T818 — The Surveillance Robot rides Sora in Snag and lets go after his captures (#186)
 
-- **ID:** T818
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 7)
-- **Prerequisites:** T620, T643, T812 (the robot's grab, Sparkle Ray, Snag's jump)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T818 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 7) |
+| **Prerequisites** | T620, T643, T812 (the robot's grab, Sparkle Ray, Snag's jump) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125b` |
 
 Private evidence (outside the checkout): FUN_14042c550, FUN_1403d9fe0, FUN_1403da250, FUN_1403b4980, FUN_1403ccb90, FUN_1403b50f0 and physics mode 3's table (vtable 0x1405cd340, slot +0x20 FUN_140409b00) in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r7a.txt\`, `r7d.txt`, `r7e\`, `r7f\`, `r7l\`; the readers of +0x6a6 in `r7b.txt`. Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\hb17c`, `hb17d`, `hb17f`.
 

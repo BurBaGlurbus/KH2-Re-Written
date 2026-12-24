@@ -1,10 +1,14 @@
 # T885 — Script effects started on another object keep the script's own object for their end rule (#156)
 
-- **ID:** T885
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 38)
-- **Prerequisites:** T645
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126h`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T885 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 38) |
+| **Prerequisites** | T645 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126h` |
 
 ## What the original does
 

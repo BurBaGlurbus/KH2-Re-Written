@@ -1,5 +1,7 @@
 # T339 — The partner field's writer; M_EX770 fights in a room; Twilight Town's enemies on the map
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issues #138 and #26 (research and
 runs, one comment changed). Gate: development of combat in the test room; no final gate is inferred. Prerequisites: T211, T266, T269, T283.
 Build identity: local `main` after `c4f64bc` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the

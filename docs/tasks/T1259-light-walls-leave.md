@@ -1,10 +1,14 @@
 # T1259: Space Paranoids' light walls leave when Sora is out of their group's zones
 
-- ID: T1259
-- Gate: P11 story progression (#189), Light Cycle (#169)
-- Owner: Claude for burba
-- Prerequisites: T540, T834, T1258
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after d36fcc22
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1259 |
+| **Gate** | P11 story progression (#189), Light Cycle (#169) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T540, T834, T1258 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after d36fcc22 |
 
 ## Problem
 

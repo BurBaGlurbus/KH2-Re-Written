@@ -1,5 +1,7 @@
 # T352 — A party swap waits for the next area; guests' settings; cursor memory
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work through issues and close them"). Issue #34 (parts). Gate: development of the camp and party in the
 test room; no final gate is inferred. Prerequisites: T220, T325, T342. Build identity: local `main` after T351 plus this change, package 0.1.2. Source: the selected Steam KH2FM
 build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.

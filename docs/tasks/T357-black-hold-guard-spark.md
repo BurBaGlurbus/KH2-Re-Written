@@ -1,5 +1,7 @@
 # T357 — The black hold after the iris, measured; the attacker's own guard spark
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issues #36 and #67 (part). Gate: development of area changes and combat presentation in the
 test room; no final gate is inferred. Prerequisites: T110, T237, T336. Build identity: local `main` after T356 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the
 install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.

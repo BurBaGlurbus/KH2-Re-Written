@@ -1,5 +1,7 @@
 # T248 — An equipped staff or shield is the one Donald or Goofy holds (issue #51, part)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue with more
 issues"). Gate: development of the test room only; no final gameplay acceptance is inferred.
 Prerequisites: T247. Build identity: local `main` after `b7482f7`, package 0.1.2, Rust 1.99.0

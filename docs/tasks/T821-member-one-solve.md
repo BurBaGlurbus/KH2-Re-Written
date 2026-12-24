@@ -1,10 +1,14 @@
 # T821 — The party members' ground movement as one solve a tick (#155)
 
-- **ID:** T821
-- **Gate:** G-PARTY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 9)
-- **Prerequisites:** T641, T670 (the ride and the members' edge refusal)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T821 |
+| **Gate** | G-PARTY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 9) |
+| **Prerequisites** | T641, T670 (the ride and the members' edge refusal) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125d` |
 
 Private evidence: none new (FUN_1403b9090 and FUN_1403b89a0 as in T217/T641). Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\pa-base`, `pa-new`, `ph-base`, `ph-new`.
 

@@ -1,10 +1,14 @@
 # T960 — The Drive presenter's elements keep their object (#156)
 
-- **ID:** T960
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (effects and crowds thread, 2026-11-27)
-- **Prerequisites:** T624, T645, T843, T885
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` off local main `5a0a5b3d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T960 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (effects and crowds thread, 2026-11-27) |
+| **Prerequisites** | T624, T645, T843, T885 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` off local main `5a0a5b3d` |
 
 ## What the original does
 

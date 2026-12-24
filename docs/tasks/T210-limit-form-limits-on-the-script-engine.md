@@ -1,5 +1,7 @@
 # T210 — Limit Form's limits on the script engine
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep working on it until
 there's nothing left to do", following "finish all summons, limits, and party stuff until its 1:1
 using ghidra"), handed over by the project's coordinator session.

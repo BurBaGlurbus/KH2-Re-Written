@@ -1,5 +1,7 @@
 # T384 — The 1.0 performance baseline
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("optimize the game some more (I want it really light), so the effect and particle renderer system will be redone"). Gate: development measurement; no final gate is inferred. Prerequisites: T312, T313, T316. Build identity: `01968ba`, release with Skate 3; a private `perf-diag` profile build of the same tree. Source: the selected Steam KH2FM build; the install was only read.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-lowcost-out\s10-*` (samples, stacks, a HUD tile count run) and `p10-prof-diag.exe`.

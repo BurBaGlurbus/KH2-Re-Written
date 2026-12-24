@@ -1,10 +1,14 @@
 # T869 — Sora's captured motion keeps its end for the script; a script's placement of a party member's stand-in moves the member (#61)
 
-- **ID:** T869
-- **Gate:** G-ENEMY-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 33)
-- **Prerequisites:** T867
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T869 |
+| **Gate** | G-ENEMY-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 33) |
+| **Prerequisites** | T867 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c` |
 
 Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\fr-b.*` (eh27, `r32-eh27.json`, programs [0, 75, -1], `KH2RW_AREA_ENEMIES=1 KH2RW_FIELD_GIMMICKS=1 KH2RW_TOUR_RC_MASH=1`, `--boss-fight --enemy-combat-tour`, 1400 frames).
 

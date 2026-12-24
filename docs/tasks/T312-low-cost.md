@@ -1,5 +1,7 @@
 # T312 — The game costs far less to run: 60 FPS by default, no baked poses, the save point's glow
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba in the project thread: "the regular game on steam runs with like 3 percent cpu and basically uses nothing to run ... there is no way in hell i should be getting like 250 fps while the game uses 40 percent of my cpu, 1.2 gb of ram". Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T236, T237, T298. Build: local `main` from `804e6a3` to `9ec10aa`, package 0.1.2, Rust 1.99.0 Windows MSVC. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Numbers are in [the results](../perf/results.md#a-game-that-costs-little-t312). Private evidence (runs, captures, heap dumps, decompiles) stays in an output folder outside the checkout (`f-*`, `cap-*`, `soak*`, `h*`, `s*`, `gh1`).

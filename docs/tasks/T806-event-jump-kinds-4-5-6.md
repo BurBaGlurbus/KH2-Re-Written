@@ -1,10 +1,14 @@
 # T806 — Event jumps: kind 4's Hollow Bastion target, kinds 5 and 6 (#25)
 
-- **ID:** T806
-- **Gate:** G-STORY (area events and their jumps), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 2)
-- **Prerequisites:** T364-T368 (story signals and jumps behind `KH2RW_STORY_EVENTS`), T500
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T806 |
+| **Gate** | G-STORY (area events and their jumps), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 2) |
+| **Prerequisites** | T364-T368 (story signals and jumps behind `KH2RW_STORY_EVENTS`), T500 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): the disassembly of FUN_1403a46e0 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\dis\`; the decompiles of FUN_1403a46e0 (`research\byte-match-20261025\ghidra\camp-03`), FUN_1402e4950 (`research\coliseum175-20261107\d\c5`), FUN_140154dd0 (`research\issues-20261101\events\g\d10`), FUN_140154ee0 (`research\game-over-20261016\out\d20`); `research\issues-20261101\events\events-spec.md` §2.2.
 

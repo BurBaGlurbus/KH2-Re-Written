@@ -1,9 +1,13 @@
 # T1329: `obj_levelup_unit` steps a spawn unit's wave; `func_history_clear_enemy` gives the units back their counts
 
-- Gate: enemies and bosses 1:1 (F_CA060 in ca02/ca12; F_WI390 and F_WI390_RTN in wi02; B_EX240 in eh26-eh28).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: the area's spawn units (`area::Area`, `area_enemies`), the made list (`area::defeat_memory`).
-- Build/source identity: local main after 67e2a1eb; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (F_CA060 in ca02/ca12; F_WI390 and F_WI390_RTN in wi02; B_EX240 in eh26-eh28). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | the area's spawn units (`area::Area`, `area_enemies`), the made list (`area::defeat_memory`). |
+| **Build/source identity** | local main after 67e2a1eb; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

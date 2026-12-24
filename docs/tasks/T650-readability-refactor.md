@@ -1,14 +1,10 @@
 # T650 — Whole-code-base refactor for readability, speed and load time
 
-Owner Claude, 2026-11-12 to 2026-11-13, briefed by the project coordinator for burba ("change anything you need
-to change"; readability, optimization and speed, with 1:1 parity), then widened by burba to the whole code base,
-every mode measured, GPU skinning of the remaining CPU-skinned models ("Yes, move them to the GPU"), the giant
-functions split by hand, and the world map's loading screen held until its shaders are ready ("Yes, hold the
-loading screen"). Gate: P30 maintenance and performance engineering; no gameplay gate moves. Prerequisites: T230,
-T312, T316, T427, T430, T431 (the earlier speed passes), T433 (the one-window host), T614 (character shadows).
-Build: worktree `%USERPROFILE%\kh2-refactor-wt`, branch `refactor/readability-speed`, rebased onto local `main`
-`d3937e2d` (T630), package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build,
-validated at each run; the install was only read. Not merged and not pushed: burba holds the merge.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-12 to 2026-11-13, briefed by the project coordinator for burba ("change anything you need to change"; readability, optimization and speed, with 1:1 parity), then widened by burba to the whole code base, every mode measured, GPU skinning of the remaining CPU-skinned models ("Yes, move them to the GPU"), the giant functions split by hand, and the world map's loading screen held until its shaders are ready ("Yes, hold the loading screen"). Gate: P30 maintenance and performance engineering; no gameplay gate moves.
+
+Prerequisites: T230, T312, T316, T427, T430, T431 (the earlier speed passes), T433 (the one-window host), T614 (character shadows). Build: worktree `%USERPROFILE%\kh2-refactor-wt`, branch `refactor/readability-speed`, rebased onto local `main` `d3937e2d` (T630), package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each run; the install was only read. Not merged and not pushed: burba holds the merge.
 
 The number T650 stays clear of the issue thread's T6xx sequence on `main`. Private evidence (outside the checkout):
 `%USERPROFILE%\kh2-refactor-out\` (`runs\*` captures, logs and frame records; `ci-*\` check logs; the Chrome trace
@@ -97,15 +93,9 @@ a frame in all.
 
 ## The world map's loading-screen hold (visible change)
 
-Bevy compiles pipelines off the frame, and a mesh without its pipeline is not drawn; the world map started once
-frames settled, so its island and sky could come in after the fade (both skinning paths: 10 pipelines on the CPU
-path, 12 on the GPU path at the map's first frames, about 0.3 s on a quiet PC; on a loaded PC seconds, and frame 00
-of an unattended run was missing them in about 1 of 4 runs while builds ran beside it). The first tick now also waits
-until no pipeline is waiting (`visual::pipelines`), with the loading screen held (its heart after a second), for at
-most 5 s. Measured: the wait ends 0.65 to 2.2 s after the map's first frame quiet and 0.9 to 1.3 s under CPU load (one
-quiet run held to frame 97, past the old 90-frame cap); every run's frame 00 had the whole scene. The pop-in could
-not be forced on demand afterwards (nine runs without the hold, under busy loops or a build, were all whole), so the
-fix is verified by its mechanism and the logged waits, not by a before/after pair of broken and whole frames.
+Bevy compiles pipelines off the frame, and a mesh without its pipeline is not drawn; the world map started once frames settled, so its island and sky could come in after the fade (both skinning paths: 10 pipelines on the CPU path, 12 on the GPU path at the map's first frames, about 0.3 s on a quiet PC; on a loaded PC seconds, and frame 00 of an unattended run was missing them in about 1 of 4 runs while builds ran beside it). The first tick now also waits until no pipeline is waiting (`visual::pipelines`), with the loading screen held (its heart after a second), for at most 5 s.
+
+Measured: the wait ends 0.65 to 2.2 s after the map's first frame quiet and 0.9 to 1.3 s under CPU load (one quiet run held to frame 97, past the old 90-frame cap); every run's frame 00 had the whole scene. The pop-in could not be forced on demand afterwards (nine runs without the hold, under busy loops or a build, were all whole), so the fix is verified by its mechanism and the logged waits, not by a before/after pair of broken and whole frames.
 
 ## Measurements
 

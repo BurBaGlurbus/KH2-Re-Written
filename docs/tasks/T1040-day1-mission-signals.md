@@ -1,10 +1,14 @@
 # T1040 — Day 1 missions end: window close, mission exit and lock-on signals (#189)
 
-- **ID:** T1040
-- **Gate:** story progression (#189); no gate advanced
-- **Owner:** Claude (story chain thread, 2026-11-27)
-- **Prerequisites:** T500 (New Game chain to tt07), T364–T368 (story signals), T318 (mission scripts in the VM), the field tutorial window
-- **Build/source identity:** Steam KH2FM build 15194255, source manifest 02; rewrite branch `wt/story-chain` from local main `5a0a5b3d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1040 |
+| **Gate** | story progression (#189); no gate advanced |
+| **Owner** | Claude (story chain thread, 2026-11-27) |
+| **Prerequisites** | T500 (New Game chain to tt07), T364–T368 (story signals), T318 (mission scripts in the VM), the field tutorial window |
+| **Build/source identity** | Steam KH2FM build 15194255, source manifest 02; rewrite branch `wt/story-chain` from local main `5a0a5b3d` |
 
 ## What the original does
 

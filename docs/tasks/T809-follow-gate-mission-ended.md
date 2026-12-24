@@ -1,10 +1,14 @@
 # T809 — Camera mode 6's follow gate shuts while a mission has ended (#53)
 
-- **ID:** T809
-- **Gate:** G-CAMERA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 2)
-- **Prerequisites:** T670 (the gate), T701 (the mission's +4 bits as `MissionLife`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T809 |
+| **Gate** | G-CAMERA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 2) |
+| **Prerequisites** | T670 (the gate), T701 (the mission's +4 bits as `MissionLife`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): FUN_1403a8e90, FUN_1403a3a70 and FUN_1403bfa40 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\g53\`.
 

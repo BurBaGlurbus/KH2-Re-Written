@@ -1,12 +1,14 @@
 # T1452: Stage C run record: Disney Castle, Timeless River, Atlantica, Port Royal, Agrabah, Pride Lands, Halloween Town (#189)
 
-- ID: T1452
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189f)
-- Prerequisites: T1444 (Stage C part 2, ended in Disney Castle at step 354)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 951f0875 plus T1445-T1449 and T1451 (test builds `binH`, `binI`, `binJ`),
-  worktree `story-189f`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1452 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189f) |
+| **Prerequisites** | T1444 (Stage C part 2, ended in Disney Castle at step 354) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 951f0875 plus T1445-T1449 and T1451 (test builds `binH`, `binI`, `binJ`), worktree `story-189f` |
 
 ## Question
 

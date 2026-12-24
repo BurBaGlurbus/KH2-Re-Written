@@ -1,5 +1,7 @@
 # T1097 — Script effect commands: fade out, scale, rotation (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: combat presentation (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T150 (effect
 programs), T1060 (script effects on the tracked path), T1095 (Lingering Will's arrow). Build identity: local `main`

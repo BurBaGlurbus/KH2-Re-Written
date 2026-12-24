@@ -1,5 +1,7 @@
 # T231 — BAR archives written back byte for byte
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat ("i wanted you to add that feature": a byte-for-byte
 match check like decompilation projects use, after a README section describing one was added and reverted).
 Gate: P07 (packages/archives) and P12 (traceable decoded representation) development; no gate acceptance is

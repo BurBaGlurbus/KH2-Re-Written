@@ -1,5 +1,7 @@
 # T1254: The reaction command search stops where the game's does (#208)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1254
 - Gate: the reaction command slot's behaviour; no gate moves
 - Owner: Claude for burba, 2026-12-10. The coordinator's brief: #208's next step after T1253.

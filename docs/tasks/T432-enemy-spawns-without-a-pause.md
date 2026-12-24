@@ -1,5 +1,7 @@
 # T432 — Enemies appear without a pause
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba through the project coordinator ("enemies spawning in stutter, it should not be doing that because in the original they spawn in like normal, no lag no nothing"). Gate: P30 performance engineering; no gameplay gate moves. Prerequisites: T269, T270, T272 (area enemies, group pop-in), T262 (enemies on their scripts). Build: branch `perf/enemy-spawn-hitch` from local `main` `b4b6640`, package 0.1.2, release `perf-diag` builds for the measurements. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-spawn-out\` (the builds measured, run logs `b1`, `b2`, `a1`-`a5`, `f8`, `f20`, `bs`, `as`, their `frames.csv` records and captures, `spawn_report.py`, `cmp.py`).

@@ -1,5 +1,7 @@
 # T309 — Multiplayer and KH3 move out to Kingdom Hearts: Connected
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Gate: none of the roadmap's; single player must not change. Prerequisite: T308, and Kingdom Hearts: Connected working alone on these hooks (its record KHC-002). Source: Steam KH2FM build as before, only read.
 
 ## What left this repository

@@ -1,5 +1,7 @@
 # T716 — The sandbox starts with everything unlocked and each world's guest to swap in
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba (through the project coordinator): all abilities for the Drive forms, Donald,
 Goofy, the party members, items and weapons should be unlocked, and in each world the player should be able to
 switch party members when that member is in the world. Reading taken: a test setup (the sandbox the launcher

@@ -1,5 +1,7 @@
 # T598 — The strike direction rule, the boss's motion effects on the tracked path, the map effects' light tint
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #156 (the strike direction, the
 boss's motion-triggered and death effects, the map effects' tint). Gate: development of hits and boss effects in the
 test room; no final gate is inferred.

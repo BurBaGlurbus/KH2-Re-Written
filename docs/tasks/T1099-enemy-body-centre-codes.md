@@ -1,5 +1,7 @@
 # T1099 — An enemy script's body-centre bone codes on its own object (#156)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: combat (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T1001 (the objects' collision
 centres, `enemy_combat::centre_offsets`), T1095 (where a motion's bound effect starts). Build identity: local `main`

@@ -1,5 +1,7 @@
 # T445 — Xigbar's return shot: Sora's frame triggers reach the scripts
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("Xigbar return
 shots (find what sets the bullet flag)"); follows T442 and T444. Gate: combat and HUD (P19/P20
 work); no gameplay gate moves. Prerequisites: T440 (Sora's motion to scripts), T442. Build: local

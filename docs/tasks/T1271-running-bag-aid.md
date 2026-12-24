@@ -1,10 +1,14 @@
 # T1271: TT12_WORK_BOX's test run no longer depends on exact ticks
 
-- ID: T1271
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1243, T1258
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after dcc29478
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1271 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1243, T1258 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after dcc29478 |
 
 ## Problem
 

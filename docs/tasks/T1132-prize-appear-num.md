@@ -1,5 +1,7 @@
 # T1132 — Enemy services: `prize_appear_num` drops prizes of one kind (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gate moves. Prerequisites: the field prizes
 (`player::enemy_prizes::Orb`, T709). Build identity: local `main` at `efed4cc7` plus this change, Rust 1.99.0

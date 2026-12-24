@@ -1,5 +1,7 @@
 # T413 — A hit on Sora binds the attacker's victim element to him
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues", then "keep working on them"). Issue #155 (vt+0x38's battle work, which led here) and #67 (missing hit effects). Gate: development of combat presentation in the test room; no final gate is inferred.
 Prerequisites: T150, T223, T224. Build identity: branch `issue-155-victim-fx` from local `main` at `9eb9e33` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

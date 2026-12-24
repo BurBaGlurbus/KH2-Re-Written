@@ -1,5 +1,7 @@
 # T647 — Game Settings: Frame Rate and Confirm rows, the choice panels, the slider edits, the countdown question, the first run's Yes / No
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for GitHub issue #188 (requested by burba). Gate: PC settings;
 no final gate is inferred. Prerequisites: T521 (the overlay), T611 (the pages' own layouts), T630 (title, first
 run, lists). Build identity: detached worktree from local `main` `ef801897` plus this change, package 0.1.2, Rust

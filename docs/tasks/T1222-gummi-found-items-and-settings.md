@@ -1,5 +1,7 @@
 # T1222: Gummi found items go into the save, and the pause settings are kept (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1222
 - Gate: the Gummi save write; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass: "keep working on github issues until they are all closed")

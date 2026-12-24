@@ -1,10 +1,14 @@
 # T1266: bonus levels hand out their magic; Atlantica's last songs on the walk
 
-- ID: T1266
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1265
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 5e866c1d
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1266 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1265 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 5e866c1d |
 
 ## Ask
 

@@ -1,5 +1,7 @@
 # T311 — Twilight Town quit with anti-aliasing on: the sun's probe and refraction
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba in the project thread: "the game crashes when i enter twlight town for a few seconds". Gate: none of the roadmap's; a crash fix in passes added by T291-T295. Prerequisite: T310. Source: Steam KH2FM build as before, only read; `.local/test-room/test-room-tt.json` with the owner's own `kh2fm-settings.json` (`anti_aliasing: true`).
 
 ## Cause

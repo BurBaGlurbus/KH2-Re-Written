@@ -1,12 +1,16 @@
 # T1564: what a script throws strikes the others too
 
-- ID: T1564
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1562, T1563
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after T1563
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list18/g1/r0` (step 739 before), `runs/list20/g1/r0` (after); the listing of Hercules' script in `lst`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1564 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1562, T1563 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after T1563 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list18/g1/r0` (step 739 before), `runs/list20/g1/r0` (after); the listing of Hercules' script in `lst` |
 
 ## What was wrong
 

@@ -1,10 +1,14 @@
 # T1248: Hollow Bastion's HB24_CONFINE_3 ends at a door: a tour aid walks Sora into an exit
 
-- ID: T1248
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1235
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 3137de00
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1248 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1235 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 3137de00 |
 
 ## Problem
 

@@ -1,12 +1,14 @@
 # T1497: [Test aid] The story drive plays talks, gates and mission lock-ons (#221)
 
-- ID: T1497
-- Gate: P11 story progression (#221, item 3: fewer stand-ins)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1201 (story chain from data), T1204 (signal senders), T211 (reaction command),
-  T326 (talk text), T170 (lock-on)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495, T1496 and this change (test build `binZ`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1497 |
+| **Gate** | P11 story progression (#221, item 3: fewer stand-ins) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1201 (story chain from data), T1204 (signal senders), T211 (reaction command), T326 (talk text), T170 (lock-on) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495, T1496 and this change (test build `binZ`) |
 
 ## Question
 

@@ -1,11 +1,14 @@
 # T1503: What the exe does for an event voice clip, subtitle text or music track the install lacks (#221's open questions)
 
-- ID: T1503
-- Gate: P11 story progression (#221, item 5: open questions against the exe)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1432 (missing subtitle text), T1439 (missing music track), T1447 (missing voice clip)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); the exe read
-  with plain headless Ghidra (decompiled routines and notes are private, outside the checkout)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1503 |
+| **Gate** | P11 story progression (#221, item 5: open questions against the exe) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1432 (missing subtitle text), T1439 (missing music track), T1447 (missing voice clip) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); the exe read with plain headless Ghidra (decompiled routines and notes are private, outside the checkout) |
 
 ## Question
 

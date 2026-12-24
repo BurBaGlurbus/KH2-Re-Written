@@ -1,11 +1,13 @@
 # T1358: `func_area_activate_unit` (#210)
 
-- Gate: #210; area script services (T1351, T1355-T1357).
-- Owner: issues pass 2026-12-16, round 2.
-- Prerequisites: the registered spawn sets (`area::Area`, program op 9 = deferred), the world-script host
-  (`test_room::field_tutorial`), and the zone townspeople (`area::Deferred`, `test_room::field_npcs`).
-- Build/source identity: local main after T1357; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; area script services (T1351, T1355-T1357). |
+| **Owner** | issues pass 2026-12-16, round 2. |
+| **Prerequisites** | the registered spawn sets (`area::Area`, program op 9 = deferred), the world-script host (`test_room::field_tutorial`), and the zone townspeople (`area::Deferred`, `test_room::field_npcs`). |
+| **Build/source identity** | local main after T1357; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

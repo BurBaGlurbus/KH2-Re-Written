@@ -1,11 +1,14 @@
 # T1428: T1277's ten off-walk story flags: four found, six without a reach in this build (#189)
 
-- ID: T1428
-- Gate: P11 story progression (#189), T1277's open list
-- Owner: Claude for burba (story thread, worktree story-189c)
-- Prerequisites: T1277
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main at
-  19c554c9 plus this change, worktree `story-189c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1428 |
+| **Gate** | P11 story progression (#189), T1277's open list |
+| **Owner** | Claude for burba (story thread, worktree story-189c) |
+| **Prerequisites** | T1277 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main at 19c554c9 plus this change, worktree `story-189c` |
 
 ## Problem
 

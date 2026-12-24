@@ -1,5 +1,7 @@
 # T377 — The IK chains' own blend on a motion switch
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, issue #73. Gate: motion-switch blend against the executable's own blend routine; no final gate is inferred.
 Prerequisites: T201 (the helper-aware blend), T263, T375. Build identity: written against local `main` 9a654a1 in a separate clone, applied after T376 (2207369), package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy; the game was not run.
 

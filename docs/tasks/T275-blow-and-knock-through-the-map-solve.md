@@ -1,5 +1,7 @@
 # T275 — Blows and knock slides move through the map solve
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T219 / T262 (map bodies for battle objects), T265
 (edge refusal), T274 (tt05's Dusks). Build identity: local `main` after `e184ba4`, package 0.1.2, release launcher with

@@ -1,5 +1,7 @@
 # T362 — Gummi mission records from the save
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"; the Gummi mode in pieces). Issue #142, piece 1. Gate: world map development; no final gate is inferred.
 Prerequisites: T174, T212, T323. Build identity: local `main` after T361 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

@@ -1,5 +1,7 @@
 # T378 — The Gummi result's save write
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread (the Gummi mode in pieces). Issue #142. Gate: development of the Gummi result in the world map program; no final gate is inferred.
 Prerequisites: T363, T374, T376. Build identity: local `main` after T377 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

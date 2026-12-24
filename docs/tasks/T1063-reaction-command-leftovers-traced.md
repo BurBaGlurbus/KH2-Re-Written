@@ -1,5 +1,7 @@
 # T1063 — Enemy reaction commands still open: traced and run
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba ("all enemy reaction commands", "EVERYTHING").
 Gate: combat (P19 work); no gameplay gate moves. Prerequisites: T1060–T1062. Build: branch
 `wt/enemy-react` (T1062) in the worktree `../KH2FinalRewrite-react`, release, with temporary

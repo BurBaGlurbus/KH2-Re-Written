@@ -1,5 +1,7 @@
 # T186 — Donald and Goofy being hit: reactions, KO and revive, interrupted casts, the Blizzard shot's reflect
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat (GitHub issue
 #76, which holds the old #11). Gate: development of the test room only; no
 final gameplay acceptance is inferred. Prerequisites: T108 (Drive forms keep

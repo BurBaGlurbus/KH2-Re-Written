@@ -1,10 +1,14 @@
 # T981 — Cutscenes: event sound records keep slots, stop their sounds, and read ids over 1000 (#177, #182)
 
-- **ID:** T981
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T980
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T981 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T980 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound` |
 
 Private evidence (outside the checkout):
 - `%LOCALAPPDATA%\KH2FinalRewrite\research\cutsound-t980\out\d7\1402d8be0_FUN_1402d8be0.c` (the 0x2B handler);

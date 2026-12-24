@@ -1,4 +1,18 @@
-# Essential Rust rewrite priorities
+<h1 align="center">Essential Rust rewrite priorities</h1>
+
+<p align="center">
+  <b>Which systems matter most for a faithful, playable game, in order.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
 
 Reviewed 2026-10-10 against checkout `f248223384d5012c69739bce39d5a12c77834e99`.
 

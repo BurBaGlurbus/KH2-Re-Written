@@ -1,5 +1,7 @@
 # T1223: The Gummi opening's advice notice, and the Advice Log's seen pages (#164, #142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1223
 - Gate: the Gummi flight's opening; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass: "keep working on github issues until they are all closed")

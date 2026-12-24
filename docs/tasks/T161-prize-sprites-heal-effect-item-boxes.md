@@ -1,5 +1,7 @@
 # T161 — Prize sprites, the heal effect and item treasure boxes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #17). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T096 (prizes), T150 (effect runtime, prize sounds).

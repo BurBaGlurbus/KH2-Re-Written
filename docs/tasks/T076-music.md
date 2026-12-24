@@ -1,5 +1,7 @@
 # T076 — Music: Vorbis via lewton, title stream, field/battle tracks
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T075. User request: all sounds and music 1:1.
 
 ## Prerequisites / source

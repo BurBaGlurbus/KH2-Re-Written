@@ -1,5 +1,7 @@
 # T764 — Mythril Studio: projects are `.msp` files
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-22. Ask (owner, in the project thread): "and rmember project files are saved as .mw files and
 mod exports are .kh2mod", corrected minutes later: "sorry project fiels should be .ws", then "im so sorry it should be .msp". Gate: none advanced; rewrite design. Prerequisites: T763. Build identity: branch
 `wip/creation-flow` from `de692db6`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only.

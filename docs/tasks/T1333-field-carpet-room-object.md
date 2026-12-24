@@ -1,9 +1,13 @@
 # T1333: The field carpet is an object of the room the bosses' scripts can find and grab
 
-- Gate: enemies and bosses 1:1 (Jafar, B_AL020; the Jafar clone N_AL070_BTL also calls 6:62).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1327 (the placed carpet kept under Sora by mode 0x13).
-- Build/source identity: local main after 616d816b; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (Jafar, B_AL020; the Jafar clone N_AL070_BTL also calls 6:62). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1327 (the placed carpet kept under Sora by mode 0x13). |
+| **Build/source identity** | local main after 616d816b; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

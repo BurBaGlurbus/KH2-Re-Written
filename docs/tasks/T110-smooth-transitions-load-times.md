@@ -1,5 +1,7 @@
 # T110 — Smooth area transitions and faster loads
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: presentation pacing (P16/P24 rooms and streaming; no gameplay rule changes). Starts from `main` at cfde681. User request: room transitions smooth instead of choppy, less lag, faster loading. Steam build 15194255 through the session-validated source (`source-manifest-02`), Twilight Town at the T097 story point.
 
 ## Measurement

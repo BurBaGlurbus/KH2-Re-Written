@@ -1,5 +1,7 @@
 # T088 — Jiminy's Journal (top pages)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T085.
 
 ## Source

@@ -1,11 +1,14 @@
 # T1521: Test aid: a story run faster than real time (#221)
 
-- ID: T1521
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1497, T1515
-- Build/source identity: KH2RW from local main at e6aec24e plus this change (and other threads'
-  uncommitted work in the same checkout); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1521 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1497, T1515 |
+| **Build/source identity** | KH2RW from local main at e6aec24e plus this change (and other threads' uncommitted work in the same checkout); no exe reading in this task |
 
 ## What it is
 

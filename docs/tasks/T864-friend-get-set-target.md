@@ -1,10 +1,14 @@
 # T864 — `friend_get` and `friend_set_target` through the partner stand-in; motion sync merged into weapon.rs; the gap tool honours lookup order (#61)
 
-- **ID:** T864
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 31)
-- **Prerequisites:** T856, T863
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126a`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T864 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 31) |
+| **Prerequisites** | T856, T863 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126a` |
 
 Private evidence (outside the checkout):
 - `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r31a` (FUN_1403c3270, FUN_14042fa10, FUN_1401b48d0, FUN_1401b4f00, FUN_1401b1b10);

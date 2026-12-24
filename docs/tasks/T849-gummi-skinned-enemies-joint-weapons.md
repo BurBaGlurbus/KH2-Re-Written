@@ -1,10 +1,14 @@
 # T849 — Gummi flight: skinned enemies (T848's pose fixed) and weapons on joints (#142)
 
-- **ID:** T849
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 24)
-- **Prerequisites:** T845, T848
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125t`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T849 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 24) |
+| **Prerequisites** | T845, T848 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125t` |
 
 Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\g25\`, `g26\` (captures private), `g26.out` / `g26.err`.
 

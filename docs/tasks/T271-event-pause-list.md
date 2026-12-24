@@ -1,5 +1,7 @@
 # T271 — The event pause menu on pause.2ld (Axel and Roxas cutscene)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("work on more issues and closing them").
 Issue #28 (pause menu item). Gate: development of the event player; no final gate is inferred. Prerequisites: T099
 (event player), T140 (the pause-definition list, `visual::pause_definition`). Build identity: local `main` after

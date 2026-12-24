@@ -1,5 +1,7 @@
 # T254 — The leash flag's readers and Party Attack's re-pick after an action (issue #146)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("work on more issues"). Gate:
 development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T221
 (battle styles). Build identity: local `main` after `b372f37`, package 0.1.2, Rust 1.99.0 Windows

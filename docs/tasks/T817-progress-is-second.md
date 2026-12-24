@@ -1,10 +1,14 @@
 # T817 — `progress_is_second` reads flag 0x102b's word (#61)
 
-- **ID:** T817
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 6)
-- **Prerequisites:** T813 (the scripts' progress flags)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T817 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 6) |
+| **Prerequisites** | T813 (the scripts' progress flags) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): FUN_14039a980 in `%LOCALAPPDATA%\KH2FinalRewrite\research\boss-01\out\d3\`, FUN_14039ac80 beside it.
 

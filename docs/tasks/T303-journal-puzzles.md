@@ -1,5 +1,7 @@
 # T303 — The Journal's Puzzles: menu, board, tutorial, solved banner, List of Pieces
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues", then "continue").
 Issue #68. Gate: development of the journal in the test room; no final gate is inferred. Prerequisites: T164 (the journal's
 category pages), T297 (the grid page's scroll bar and seen bits). Build identity: local `main` after `4793a0f`, package 0.1.2,

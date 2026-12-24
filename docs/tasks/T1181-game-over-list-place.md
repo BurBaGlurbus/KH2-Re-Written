@@ -1,5 +1,7 @@
 # T1181 — The game-over list sits under Sora, as in the installed game
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("the death screen should look like
 this please fix it", with a 1920x1080 capture of the installed game's game-over screen). Gate: development of the test
 room only; no gate moves. Prerequisites: T140 (the game over). Build identity: local `main` at `c1fc2a60` plus this

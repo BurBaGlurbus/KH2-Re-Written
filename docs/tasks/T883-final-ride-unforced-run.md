@@ -1,10 +1,14 @@
 # T883 — Final ride: a run with Laser, Drain and Megalaser only, no forced part breaks (#171)
 
-- **ID:** T883
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 36)
-- **Prerequisites:** T581 (merged in round 35)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; local main `2edc2c52` plus branch `issues-pass-20261126f` (no code change for this)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T883 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 36) |
+| **Prerequisites** | T581 (merged in round 35) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; local main `2edc2c52` plus branch `issues-pass-20261126f` (no code change for this) |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\ride-b.*`. Settings: `minigame-eh22.json`, `--boss-fight --autoplay`, `KH2RW_AREA_ENEMIES=1 KH2RW_RIDE_TOUR=1` (Drain every 80 ticks, Laser between, Megalaser taken when offered), no `KH2RW_RIDE_TOUR_BREAK`, 12000 ticks.
 

@@ -1,5 +1,7 @@
 # T623 — Synthesis: materials won in battle reach the stock, the Journal's Synthesis Notes follow a synthesis
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #165. Gate: development of the
 shop in the test room; no final gate is inferred. Prerequisites: T360 (shops), T452 (synthesis), T570 (a synthesis
 made in a run). Build identity: detached worktree from local `main` `165c6c8a`, package 0.1.2. Source: the selected

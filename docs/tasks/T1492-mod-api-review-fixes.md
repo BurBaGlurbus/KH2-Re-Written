@@ -1,10 +1,14 @@
 # T1492 — The code mod API review's findings fixed; host API 1.13; an `assets` folder for a mod's own files
 
-- **ID:** T1492
-- **Gate:** none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's orders, 2026-12-20: after a review of the code mod API, "fix everything"; then ".kh2mods since they are just a zip essentially. when people add like new images or sounds it should go in a assets folder and sub folders for such stuff")
-- **Prerequisites:** T1064 (code mods), T1071 (format and host API versions), T1076 (the version rule: nothing removed or changed within major 1), T1300 (Shift+R), T1491 (host API 1.12)
-- **Build/source identity:** no installed-game run was made for this task: build, lint and unit level only, on the main checkout's local `main` from `6e247fb5`, with other threads' uncommitted work in the folder left out of every commit.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1492 |
+| **Gate** | none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's orders, 2026-12-20: after a review of the code mod API, "fix everything"; then ".kh2mods since they are just a zip essentially. when people add like new images or sounds it should go in a assets folder and sub folders for such stuff") |
+| **Prerequisites** | T1064 (code mods), T1071 (format and host API versions), T1076 (the version rule: nothing removed or changed within major 1), T1300 (Shift+R), T1491 (host API 1.12) |
+| **Build/source identity** | no installed-game run was made for this task: build, lint and unit level only, on the main checkout's local `main` from `6e247fb5`, with other threads' uncommitted work in the folder left out of every commit. |
 
 Commits on local `main` (not pushed): `fce5edf5` (code bugs), `f657d9e9` (docs), `ae80c37d` (host API 1.13), `60850f02` (the `assets` folder), and the commit that adds this record, the changelog entries and the regenerated `FOR-AI.md`.
 

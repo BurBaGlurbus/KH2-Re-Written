@@ -1,19 +1,12 @@
 # T757 — Ability Builder, part 1: its own window (test room, library, row-per-clip timeline, sliding settings), the start question, shared clip settings
 
-Owner Claude, 2026-11-21. Ask (owner, in the project thread): build the Ability Builder inside Mythril Studio after
-the Skill Builder of the Roblox game Jujutsu Shenanigans (nine screenshots given): the live 3D test room in the
-centre, the timeline at the bottom with each node a clip on its own row, the library on the left (Animations,
-Sounds, VFX, Nodes) with search, the settings panel sliding in from the right, transport and Test in game on top;
-shared clip settings; libraries sorted into groups; state, hitbox and further nodes. The owner answered 19 questions
-first (replace the Move step; time ruler first with the node list as a second tab; Default and On hit sections
-first; Simple / Advanced; a start question with Ground, Air and Finisher checkmarks; dark style with pastel node
-colours; after Sora, Roxas and Riku every animation that fits the player character; few "Other" groups; fit other
-skeletons to Sora; current import types; sphere, capsule and ring hitboxes; power with a damage readout; the state
-order; the node order with every effect of the game's files sorted; Heal HP, Add MP, Add Drive; sounds and effects
-sorted as well as can be; size and opacity keyframes first; no multiplayer sound settings; the KH2 conditions).
-Gate: none advanced; rewrite design (the original has no such tool). Prerequisites: T754, T755, T756. Build
-identity: branch `wip/creation-flow` from `d13b12ac`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM,
-read only.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-21. Ask (owner, in the project thread): build the Ability Builder inside Mythril Studio after the Skill Builder of the Roblox game Jujutsu Shenanigans (nine screenshots given): the live 3D test room in the centre, the timeline at the bottom with each node a clip on its own row, the library on the left (Animations, Sounds, VFX, Nodes) with search, the settings panel sliding in from the right, transport and Test in game on top; shared clip settings; libraries sorted into groups; state, hitbox and further nodes.
+
+The owner answered 19 questions first (replace the Move step; time ruler first with the node list as a second tab; Default and On hit sections first; Simple / Advanced; a start question with Ground, Air and Finisher checkmarks; dark style with pastel node colours; after Sora, Roxas and Riku every animation that fits the player character; few "Other" groups; fit other skeletons to Sora; current import types; sphere, capsule and ring hitboxes; power with a damage readout; the state order; the node order with every effect of the game's files sorted; Heal HP, Add MP, Add Drive; sounds and effects sorted as well as can be; size and opacity keyframes first; no multiplayer sound settings; the KH2 conditions). Gate: none advanced; rewrite design (the original has no such tool).
+
+Prerequisites: T754, T755, T756. Build identity: branch `wip/creation-flow` from `d13b12ac`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only.
 
 Private evidence, outside Git: the owner's brief and screenshots (`kh2-mods-out\ability-builder-ref`), the
 session's scratch folder (Studio scripts `tour7.sh`, `tour8.sh`, pictures `b0`..`b4`, `q0`, `q1`, `c0`..`c2`, the

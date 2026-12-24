@@ -1,14 +1,14 @@
 # T1517: Party mode: enemies hit, push and reward every player as in singleplayer
 
-- ID: T1517
-- Gate: code mods, party mode (after T1516)
-- Owner: Claude, on the owner's request of 2026-12-21 ("continue on refining this system"), after
-  T1516's report that a fight with another player should work "exactly the same as if it was
-  singleplayer"
-- Prerequisites: T1516
-- Build/source identity: KH2RW from local main at 277a737d plus this change; mod KH2 Multiplayer 0.13
-  unchanged (it carries the bytes as they are); no exe reading in this task. The original has one
-  player, so all of this is rewrite design.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1517 |
+| **Gate** | code mods, party mode (after T1516) |
+| **Owner** | Claude, on the owner's request of 2026-12-21 ("continue on refining this system"), after T1516's report that a fight with another player should work "exactly the same as if it was singleplayer" |
+| **Prerequisites** | T1516 |
+| **Build/source identity** | KH2RW from local main at 277a737d plus this change; mod KH2 Multiplayer 0.13 unchanged (it carries the bytes as they are); no exe reading in this task. The original has one player, so all of this is rewrite design. |
 
 ## Change
 

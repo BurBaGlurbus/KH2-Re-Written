@@ -1,5 +1,7 @@
 # T1083 — Hitches with area enemies on: traced; the mission read moved off the frame (#203)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("Yes, trace the stutters").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T962 (the
 49-against-8 count), T432 (the enemies' read-ahead), T638 (the mission waits for the spawns). Build identity:

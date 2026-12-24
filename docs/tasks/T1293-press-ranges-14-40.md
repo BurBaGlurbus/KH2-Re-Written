@@ -1,10 +1,14 @@
 # T1293 — Sora's motion ranges 14 and 40 in the reaction press (#190)
 
-- **ID:** T1293
-- **Gate:** G-BATTLE (reaction commands), no gate advanced
-- **Owner:** Claude (issues pass, 2026-12-14)
-- **Prerequisites:** T1061 (the press test FUN_1403ba070), T1063 (left this as blocked)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite on local main after T1292
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1293 |
+| **Gate** | G-BATTLE (reaction commands), no gate advanced |
+| **Owner** | Claude (issues pass, 2026-12-14) |
+| **Prerequisites** | T1061 (the press test FUN_1403ba070), T1063 (left this as blocked) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite on local main after T1292 |
 
 Private evidence: T1061's decompile of FUN_1403ba070 and FUN_14040d810. The census of Sora's ranges is `%USERPROFILE%\kh2-issues-out\pass-20261214\runs\sora-triggers.txt` (`motion_triggers` on P_EX100, slots 0..400). The command flags are in `rc-inventory.txt` (`reaction_inventory`).
 

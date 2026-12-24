@@ -1,10 +1,14 @@
 # T808 — A script's object camera is the current event for every script (#187)
 
-- **ID:** T808
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 2)
-- **Prerequisites:** T644 (the makers of the current event)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T808 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 2) |
+| **Prerequisites** | T644 (the makers of the current event) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 ## What the original does
 

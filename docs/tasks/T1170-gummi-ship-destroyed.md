@@ -1,5 +1,7 @@
 # T1170 — The Gummi ship destroyed: the orbit camera, the white-out and the game-over list (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the Gummi flight's failure; no gate moves. Prerequisites: the flight
 (T438, T900-T903), the after-clear list (T369-T376), T1168. Build identity: local `main` at `77a385a8` plus this

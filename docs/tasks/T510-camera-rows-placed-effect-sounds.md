@@ -1,5 +1,7 @@
 # T510 — The room's camera row, placed effect sounds, Mickey's light effects
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator (GitHub issues #53
 and #67). Gate: camera, sound and effects (P19/P20 work); no gameplay gate moves. Prerequisites:
 T170/T171 (follow camera), T472 (placed sound requests), T483 (Mickey). Build: local `main` at

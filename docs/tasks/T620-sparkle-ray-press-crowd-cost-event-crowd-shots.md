@@ -1,5 +1,7 @@
 # T620 — Crowds: how Triangle takes Sparkle Ray, the crowd's frame cost, and when mu09 118's townspeople stand
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #186. Gate: battle and events
 (P19/P23 work); no gameplay gate moves. Prerequisites: T353 (the grab and the partner command), T596 and T603 (the
 crowd tours, the sweep). Build identity: detached worktree from local `main` `045a597d`, package 0.1.2. Source: the

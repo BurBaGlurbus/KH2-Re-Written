@@ -1,10 +1,14 @@
 # T824 — `trap_enemy_exec_damage` (2:0) runs the object's reaction (#61)
 
-- **ID:** T824
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 10)
-- **Prerequisites:** the enemy damage record (T262-era `damage.rs`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125e`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T824 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 10) |
+| **Prerequisites** | the enemy damage record (T262-era `damage.rs`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125e` |
 
 Private evidence (outside the checkout): FUN_140431b10 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r10a\`; the damage-record notes in `research\sephiroth-01\revenge-01\revenge-damage-death-spec.md` §2.4.
 

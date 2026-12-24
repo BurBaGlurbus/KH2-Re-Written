@@ -1,5 +1,7 @@
 # T1155 — Hunny Slider: the gopher and its balloon play their first motion before the knock (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the 100 Acre Wood minigames in the test room only; no gate moves. Prerequisites: T1090 (the knocked gopher's
 motion), T1108 (the object the gopher carries). Build identity: local `main` at `cae5bb98` plus this change, Rust

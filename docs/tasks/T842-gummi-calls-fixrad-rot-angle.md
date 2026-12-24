@@ -1,10 +1,14 @@
 # T842 — Gummi flight: calls 0:43, 0:83, 3:2, 3:29, 3:34 (#142)
 
-- **ID:** T842
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 19)
-- **Prerequisites:** T839
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125n`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T842 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 19) |
+| **Prerequisites** | T839 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125n` |
 
 Private evidence (outside the checkout):
 - in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`: `r19i` (FUN_1402128d0, FUN_140228010 → FUN_140213810, FUN_140226ab0 → FUN_1401e55f0), `r19j` (FUN_1401e53b0, FUN_1401e6790), `r19k.txt` (DAT_1405b4a18 = 57.295776), `r17g.txt` (gb::ENEMY's table);

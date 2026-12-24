@@ -1,5 +1,7 @@
 # T501 — Event crowds, Mickey's prompt and deck, mission natives (#186, #187, #163, #156, #155)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08 to 2026-11-10, requested by burba through the project coordinator. Gate:
 battle, events and game over (P19/P23/P24 work); no gameplay gate moves. Build: branch
 `enemy-ai-crowds-mickey` from local `main` `f21d0e61`, with `main` merged in at `1a216101..38bf91c6`.

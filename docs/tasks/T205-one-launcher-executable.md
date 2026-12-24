@@ -1,5 +1,7 @@
 # T205 — One launcher executable
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-22, requested by burba in the project chat: "when compiling it generates
 a kh2rw.exe and it should only be KH2RW Launcher". Gate: build tooling only; no gameplay
 gate moves. Prerequisites: T089 (the launcher). Build identity: branch

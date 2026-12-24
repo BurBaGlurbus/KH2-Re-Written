@@ -1,5 +1,7 @@
 # T283 — Every placed enemy run on a map where it spawns: the tools
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("keep working on getting all enemy ai working for
 every enemy in the game starting with all heartless then all nobody's"). Gate: development of enemy AI in the test
 room; no final gate is inferred. Prerequisites: T269 / T270 / T272 (an area's enemies on its map), T276 (the roster's

@@ -1,5 +1,7 @@
 # T611 — Game Settings: brightness, colour filter, keyboard layout and key table on their own layouts; the warning band
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for GitHub issue #188 (requested by burba). Gate: PC settings;
 no final gate is inferred. Prerequisites: T521 (the overlay), T599 (what opens it, key capture), T570 (key caps).
 Build identity: detached worktree from local `main` `b50a00fb` plus this change, package 0.1.2, Rust 1.99.0

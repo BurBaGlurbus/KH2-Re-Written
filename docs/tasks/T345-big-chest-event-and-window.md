@@ -1,5 +1,7 @@
 # T345 — The big chest's event camera and its window; the mission's tutorial native
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("commit to local main and continue working on issues on guthub"). Issues #67
 and #25 (parts). Gate: development of the field in the test room; no final gate is inferred. Prerequisites: T338, T344. Build identity: local `main`
 after `071cb4e` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra

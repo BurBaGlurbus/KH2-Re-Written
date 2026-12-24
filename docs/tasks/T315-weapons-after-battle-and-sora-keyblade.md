@@ -1,5 +1,7 @@
 # T315 — Party weapons put away after battle; Sora's Keyblade on the executable's rule
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba through the project thread's decision card after T314 ("Hide them after battle"), relayed by the coordinator with the Keyblade work. Gate: development of the test room only; no gameplay gate moves. Prerequisites: T057, T201, T314. Build: local `main` from `2773038`, package 0.1.2, Rust 1.99.0 Windows MSVC. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Private evidence: `shortcut-weapon-20261031` in the research folder (decompiles `b7` added), tour runs in an output folder outside the checkout (`party2`, `valor2`, `final2`, `hit3`, `limit2`, `lform1`).

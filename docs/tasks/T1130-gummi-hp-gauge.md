@@ -1,5 +1,7 @@
 # T1130 — Gummi flight HUD: the HP gauge and its circle masks (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: Gummi flight presentation only; no gate moves. Prerequisites: T903 (the flight HUD's medal gauge and score on
 `sprite.bar`), the ship's HP (`gummi::ship::Hp`). Build identity: local `main` at `a4e0f5b9` plus this change, Rust

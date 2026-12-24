@@ -1,5 +1,7 @@
 # T1133 — Enemy services: a script's locked command groups (Lingering Will's seal) (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and the field command menu in the test room only; no gate moves. Prerequisites: the
 reaction-command search (`player::reaction_command`, which already read mgr+0xbe4 as `Sora::group_lock`), the

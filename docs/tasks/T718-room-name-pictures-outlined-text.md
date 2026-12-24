@@ -1,5 +1,7 @@
 # T718 — Room names show the game's own pictures; the exit guide and level-up text are white with a black outline
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba (through the project coordinator): room name titles should be the game's own
 room name images instead of grey text; the text shown near a room's exit and the level-up notification should be
 white with a black outline. Gate: none advanced. Prerequisites: the area change and exit guide (T097, T114), the

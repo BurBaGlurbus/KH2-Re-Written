@@ -1,5 +1,7 @@
 # T120 — REA identity, fresh native ability/growth/combo audit and Rust corrections
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-13. Gates P10/P12/P18/P19/P22; no final gameplay gate passes. User request: understand abilities, growth and combo modifiers, show evidence, implement 1:1 in Rust, and explicitly use REA. Prerequisites: fidelity contract, milestones, unknowns, latest T119, existing T081/T090/T105/T108 ports. Build identity: audited checkout HEAD `1fc11a7`, package 0.1.1, plus this work. Selected source: local KH2FM Steam candidate, manifest reports app 2552430/build 15194255/English; fresh complete scan matches the existing candidate identity. It remains quarantined; vendor authenticity and complete supported edition/dependency profile are unqualified.
 
 ## Steps and exact private evidence

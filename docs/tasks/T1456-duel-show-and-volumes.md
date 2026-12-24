@@ -1,10 +1,14 @@
 # T1456 — The rest of Kingdom Hearts: Connected's duel: every attack strikes, K.O. slow motion, effects (host API 1.11)
 
-- **ID:** T1456
-- **Gate:** none moved (mod hooks and a rewrite-design multiplayer feature; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-20: "do everything thats ported", after T1455; for the KH2 Multiplayer code mod, its record `MP-007` in that mod's repository, version 0.9)
-- **Prerequisites:** T1455 (duels, host API 1.9), T1490 (host API 1.10). KHC's duel code read from a local bundle of KHC's repository at `3403c41`: `source/khc/src/room/duel_match_room.rs` (`ko_slow`, `shot`, `flash`, `sounds`' effects, `sprites`, `labels`, `load_art`), `duel_hits.rs` (its volumes), `duel_rewind.rs`, `duel_predict.rs`
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `951f0875` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1456 |
+| **Gate** | none moved (mod hooks and a rewrite-design multiplayer feature; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-20: "do everything thats ported", after T1455; for the KH2 Multiplayer code mod, its record `MP-007` in that mod's repository, version 0.9) |
+| **Prerequisites** | T1455 (duels, host API 1.9), T1490 (host API 1.10). KHC's duel code read from a local bundle of KHC's repository at `3403c41`: `source/khc/src/room/duel_match_room.rs` (`ko_slow`, `shot`, `flash`, `sounds`' effects, `sprites`, `labels`, `load_art`), `duel_hits.rs` (its volumes), `duel_rewind.rs`, `duel_predict.rs` |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `951f0875` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout, the multiplayer mod's scratch folder): the two-game runs `r2a`, `r2c`, `r2c2` (a game's mod turned off by late ticks while the world map loaded, as in T1455's `duel1`; `r2c2` while other threads' builds held the CPU at 100%), `r2b`, `r2c3`, `r2d`, `r2e`, `r2f` (logs, room logs, captures), the captures chosen in `captures/`, the test mods folders `duel-host`, `duel-guest`, the script `run-duel2.sh` and the exe it ran.
 

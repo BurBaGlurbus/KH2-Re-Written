@@ -1,5 +1,7 @@
 # T603 — Crowds: what plays M_EX770's motion 243 (the sweep is Sparkle Ray), and the sweep seen in a tour
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's issue pass. Issue #186. Gate: battle (P19 work); no
 gameplay gate moves. Prerequisites: T353 (the grab and the partner command), T482, T501, T596 (crowds, the sweep's
 throw, the sweep tours). Build identity: detached worktree from local `main` `1ce0b1c8`, package 0.1.2. Source: the

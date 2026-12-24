@@ -1,5 +1,7 @@
 # T768 — Twilight Town lighting against the PC picture: glow placement, vertex colours on the stored values
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-25, burba through the project coordinator: make the field's lighting match the Steam PC KH2FM
 at one spot (Twilight Town, the shops in front of the Help Wanted board) and repeat until it matches. Gate:
 presentation only (no rule changes). Prerequisites: T229 (the scene blends in gamma space), T291 (glow), T713. Build

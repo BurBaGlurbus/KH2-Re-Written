@@ -1,10 +1,14 @@
 # T861 — `obj_effect_unbind`: the effect stays where it is; `friend_set_target` traced (#61)
 
-- **ID:** T861
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 29)
-- **Prerequisites:** T859
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125y`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T861 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 29) |
+| **Prerequisites** | T859 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125y` |
 
 Private evidence (outside the checkout):
 - `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r29m` (FUN_1402c7340, FUN_1401b8070);

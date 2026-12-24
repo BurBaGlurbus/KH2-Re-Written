@@ -1,5 +1,7 @@
 # T172 — World map: screen, cursor flight, symbols and camera
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-16. Issues #85 and #86
 (part of #81). Gate: none passed; PROGRESS toward the world map work.
 Prerequisites: T171 (world state and progress tables), T097 (area loader),

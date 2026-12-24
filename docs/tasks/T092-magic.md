@@ -1,5 +1,7 @@
 # T092 — Magic: command menu, MP and MP Charge, the six spells
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gates P18/P21 (test-room scope). Starts from T091 (`b036bf5`, merged with the movement branch at `bd797d9`). User request: rewrite the ability and combo system 1:1; this is stage 4, magic.
 
 ## Prerequisites / source

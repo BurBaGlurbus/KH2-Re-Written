@@ -1,5 +1,7 @@
 # T1186 — The music fades out when Sora falls, as the installed game does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator ("when Sora dies, the music slowly fades
 out until the game over screen appears", matching the original's timing and curve). Gate: development of the test
 room only; no gate moves. Prerequisites: T140 (the game over), T1181 (its list; layout unchanged here). Build identity:

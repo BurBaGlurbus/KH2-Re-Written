@@ -1,5 +1,7 @@
 # T1101 — The Land of Dragons missions screen's model (#196)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: menus (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T453 (the world screens), the
 journal's and the shop's model target (`journal_model`). Build identity: local `main` at `1ab42c58` plus this

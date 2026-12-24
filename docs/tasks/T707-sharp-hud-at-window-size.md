@@ -1,5 +1,7 @@
 # T707 — The field HUD drawn at the window's resolution
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the coordinator from burba's report: the HUD looks low resolution next to the
 installed game's, which is much sharper. Gate: presentation only (P19 playable room); no gameplay gate moves.
 Prerequisites: T237 (HD replacements), T420 (the HUD canvas on the GPU). Build identity: local `main` after

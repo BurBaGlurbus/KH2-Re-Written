@@ -1,10 +1,14 @@
 # T855 — Gummi flight: enemies on the rail's frame travel with it; calls 3:126–132, 3:172; objects 847, 848, 1425, 522, 1397 run (#142)
 
-- **ID:** T855
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 26)
-- **Prerequisites:** T851
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125v`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T855 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 26) |
+| **Prerequisites** | T851 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125v` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r26c` (the wrappers and FUN_140206ba0, FUN_140216810 / 870 / a20 / b30);

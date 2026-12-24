@@ -1,10 +1,13 @@
 # T1313: Gummi Retry flies the ship that was chosen (#142)
 
-- Gate: #142 (Gummi Ship game mode), follows T1256.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1199, T1256.
-- Build/source identity: local main after 59c9415b; installed Steam KH2FM PC exe, selected source validated at every
-  run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode), follows T1256. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1199, T1256. |
+| **Build/source identity** | local main after 59c9415b; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

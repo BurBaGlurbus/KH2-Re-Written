@@ -1,5 +1,7 @@
 # T599 — Game Settings: what opens it, Key Configuration with real key presses, keys saved in config1525.dat's layout
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for GitHub issue #188 (requested by burba). Gate: PC settings;
 no final gate is inferred. Prerequisites: T521 (the overlay), T256 (PC controls, config1525.dat), T570 (key caps
 in prompts). Build identity: local `main` from `0b86ae2a` plus this change, package 0.1.2, Rust 1.99.0 Windows

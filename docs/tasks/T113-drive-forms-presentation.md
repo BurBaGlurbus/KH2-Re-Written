@@ -1,5 +1,7 @@
 # T113 — Drive Forms, second pass: starting Drive, Limit Form's limits, drive effects, afterimage, level-up panels and voices
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gates P18/P21 (test-room scope). Continues T108 from `main` at 0dddc10. User request: the forms 1:1 (animations, effects, attacks, growth abilities, gravity and feel), Drive usable from the command deck (the room started with 0 Drive), and the drive issues on GitHub (#13 Limit Form limits, #14 drive particles / afterimage / level-up panel, #15 Master/Final/Anti playtest).
 
 ## Prerequisites / source
@@ -24,7 +26,9 @@ Same selected source and private manifest (quarantined; full rehash at every lau
 
 ## Checks
 
-PASS `cargo fmt --all --check`; PASS `cargo clippy --workspace --all-targets --locked -- -D warnings`; PASS `cargo test --workspace --locked` (effect_vm 26, 12 new synthetic: loops, catch-up, YXZ, wood billboard, SRandDown, BornRnd3, PointAp, LoopZ scroll, tail ring, ribbon drift/fade/swap, KeTh bolt); PASS `cargo build --workspace --locked`; PASS smoke `cargo run -p windows_shell --locked -- --frames 180`; PASS release autoplay `drive-03/autoplay-06` (exit 0): Drive refilled, Limit Form entered at 7490 with the afterimage over the change, Infinity (683) with its Shoot follow-up, Strike Raid (704) with three Raids and Judgment hitting with ATKP 1866/1867, Sora's battle voices from bank 5113. A private harness ran every drive element 1200 frames with no unsupported program and no NaN. NOT RUN: interactive playtest of Master, Final and Antiform (#15) by the owner; comparison captures against the installed game.
+PASS `cargo fmt --all --check`; PASS `cargo clippy --workspace --all-targets --locked -- -D warnings`; PASS `cargo test --workspace --locked` (effect_vm 26, 12 new synthetic: loops, catch-up, YXZ, wood billboard, SRandDown, BornRnd3, PointAp, LoopZ scroll, tail ring, ribbon drift/fade/swap, KeTh bolt); PASS `cargo build --workspace --locked`; PASS smoke `cargo run -p windows_shell --locked -- --frames 180`; PASS release autoplay `drive-03/autoplay-06` (exit 0): Drive refilled, Limit Form entered at 7490 with the afterimage over the change, Infinity (683) with its Shoot follow-up, Strike Raid (704) with three Raids and Judgment hitting with ATKP 1866/1867, Sora's battle voices from bank 5113. A private harness ran every drive element 1200 frames with no unsupported program and no NaN.
+
+NOT RUN: interactive playtest of Master, Final and Antiform (#15) by the owner; comparison captures against the installed game.
 
 ## Uncertainty
 
@@ -45,4 +49,3 @@ PASS `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked
 Translated from decompilations (`combatfx-01`, `effect-03`): 47, 51, 65, 85, 89, 96, 120, 121, 123, 211, 212, 234 (FUN_1404c15f0 to FUN_1404c6d90).
 
 Still unsupported (NOT RUN in a game, decisions pending): 99 (integer versus float angles in the exe), 155 and 160 (sprite emission paths not mapped), 178 (child allocator), 188/189/191 (line-chain draws), 200 (ribbon-bone draw), 218 (draw mode bits differ from 219). Known inexact: 121/123 ignore the camera-offset flag, 85 runs only on even part frames.
-

@@ -1,5 +1,7 @@
 # T606 — Android: on-screen touch controls and Bluetooth controllers
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13. burba asked for touch controls and a controller option, and the coordinator briefed the
 details. Milestone 4 of [docs/ANDROID.md](../ANDROID.md). Gate: none; no game rule changes. Prerequisite: T605 (the
 engine in the app). Build identity: local `main` from `652b15d1`, package 0.1.2, Rust 1.99.0, NDK r28c. Source: the

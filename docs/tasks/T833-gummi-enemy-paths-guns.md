@@ -1,10 +1,14 @@
 # T833 — Gummi flight: enemies on their spawn groups' paths, and their guns' timing (#142)
 
-- **ID:** T833
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 15)
-- **Prerequisites:** T832 (G_EX200's script on the interpreter)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125j`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T833 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 15) |
+| **Prerequisites** | T832 (G_EX200's script on the interpreter) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125j` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - the path set-up at the spawn (`r15a`: FUN_140215770, FUN_1402157e0, FUN_1401e7000; `r15c.txt`: FUN_1401ef230's listing);

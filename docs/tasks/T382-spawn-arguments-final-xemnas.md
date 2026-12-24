@@ -1,5 +1,7 @@
 # T382 — Spawn arguments reach the objects; the final Xemnas fights
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("make sure enemy spawns in like the normal game use ghidra", "I want all organization 13 bosses working 1:1 and sephiroth and lingering will ai"). Gate: development of enemy AI in the field; no final gate is inferred. Prerequisites: T269, T317-T322, T381. Build identity: branch `claude/project-thread-w5rya3` from local `main` at `c9fea04` plus T381 and this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
 
 Private evidence (outside the checkout): decompiles and displacement scans in `%LOCALAPPDATA%\KH2FinalRewrite\research\sandbox-20261106\` (`disp9f4.txt`, `d1`, `d2`, `traps6`); tours `eh20-74`, `eh20-74b..d` under `%USERPROFILE%\kh2-1.0-out\runs\`; script listings in `research\enemy-1to1-20261027\runs-20261031\tools\lst`.

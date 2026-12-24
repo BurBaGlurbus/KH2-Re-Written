@@ -1,5 +1,7 @@
 # T717 — The cleanup pass ends spell loops, stopped battle-paused music, and sweeps rooms with no door
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba: "make a advanced garbage collection system for this engine that gets rid of stacking
 effects, unused things in the background, looping sounds, music". Goal: find what still piles up past T298's central
 cleanup (`test_room/cleanup.rs`) and remove it without changing what normal play shows or plays, and without removing

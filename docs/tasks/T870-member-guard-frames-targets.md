@@ -1,10 +1,14 @@
 # T870 — Party: 30 guard frames after a warp; `friend_set_target` holds each member's target (#61)
 
-- **ID:** T870
-- **Gate:** G-PARTY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 33)
-- **Prerequisites:** T867, T869
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T870 |
+| **Gate** | G-PARTY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 33) |
+| **Prerequisites** | T867, T869 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126c` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r33a` (FUN_1403d7e40 writes +0xd70; FUN_1403d65a0, no hit while it is above 0);

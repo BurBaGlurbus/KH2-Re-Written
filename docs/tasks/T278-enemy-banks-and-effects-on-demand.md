@@ -1,5 +1,7 @@
 # T278 — Every battle enemy's sound bank, voice bank and effects, read when it first appears
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("you can keep working"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T262 (every type 4 / 21 enemy on its script),
 T277. Build identity: local `main` after `500029c`, package 0.1.2, release launcher with the `skate3` feature. Source:

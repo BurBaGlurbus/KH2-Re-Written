@@ -1,5 +1,7 @@
 # T596 — Crowds: eh_event_140's 32-bit texture, the frame byte tag 200 clears, the charge and sweep tours
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #186. Gate: battle and events
 (P19/P23 work); no gameplay gate moves. Prerequisites: T481, T482, T501 (crowds, members, event crowds), T590
 (event actors drawn again), T595 (the event PAX fallback). Build identity: detached worktree from local `main`

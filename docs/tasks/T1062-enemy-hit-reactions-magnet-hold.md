@@ -1,5 +1,7 @@
 # T1062 — Enemy hit reactions: Magnet's hold, letting go, pull-in hits, finish-blow mark
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba ("all enemy reaction commands", then "EVERYTHING":
 the hit reactions as well as the Triangle commands). Gate: combat (P19 work); no gameplay gate
 moves. Prerequisites: T262 (every enemy on its script), T1060, T1061. Build: branch

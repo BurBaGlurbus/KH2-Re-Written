@@ -1,5 +1,7 @@
 # T327 — Members' ability records; a form's arrival on an area load; slot 1's sparks; area loads with townspeople
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work on issues on the github"). Issues #51 and #150. Gate:
 development of the party and Drive forms in the test room; no final gate is inferred. Prerequisites: T220, T225, T247, T248, T296,
 T323. Build identity: local `main` after `1972788` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated

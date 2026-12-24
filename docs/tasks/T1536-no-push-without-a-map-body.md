@@ -1,14 +1,16 @@
 # T1536: A hit pushes only an enemy that has a body against the map (#221)
 
-- ID: T1536
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1535
-- Build/source identity: local main at 0f98c89f plus this change; the supported Steam KH2 Final Mix
-  exe for the reading
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra6` (before), `runs/hydra7`, `runs/hydra8` (after)
-  (after); the shapes in `hydra-col.txt`; the room's collision in `room`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1536 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1535 |
+| **Build/source identity** | local main at 0f98c89f plus this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra6` (before), `runs/hydra7`, `runs/hydra8` (after) (after); the shapes in `hydra-col.txt`; the room's collision in `room` |
 
 ## Fault
 

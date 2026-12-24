@@ -1,10 +1,13 @@
 # T1315: Gummi ship engines and spinners turn (#142)
 
-- Gate: #142 (Gummi Ship game mode), follows T1314.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1256 (ship parts drawn), T1314.
-- Build/source identity: local main after 2ec10578; installed Steam KH2FM PC exe, selected source validated at every
-  run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode), follows T1314. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1256 (ship parts drawn), T1314. |
+| **Build/source identity** | local main after 2ec10578; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

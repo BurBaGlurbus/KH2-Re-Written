@@ -1,5 +1,7 @@
 # T571 — Sounds at their source for party members, enemies and victims; the motion-sound same-id guard
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread ("work through more issues on the github"),
 briefed by the coordinator. Issue #182. Gate: development of the test room's sound; no final gate is inferred.
 Prerequisites: T472, T522 (placed sounds, spot sounds, reverb), T570. Build identity: local `main` after

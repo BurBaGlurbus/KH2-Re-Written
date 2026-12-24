@@ -1,10 +1,14 @@
 # T859 — `area_cost_rest` from the area's object budget; `obj_star` sets Sora's invulnerability (#61)
 
-- **ID:** T859
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 28)
-- **Prerequisites:** T856
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125x`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T859 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 28) |
+| **Prerequisites** | T856 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125x` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r27k.txt`, `r27l`, `r27m.txt` (the cost cells and FUN_1403a24c0);

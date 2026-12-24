@@ -1,15 +1,10 @@
 # T444 — The final Xemnas's crowd of lasers, its camera event and Reflect
 
-Owner Claude, 2026-11-07, requested by burba through the project coordinator ("continue with
-per-boss work and longer runs": "final Xemnas Reflect (make the crowd laser actually catch Sora)");
-follows T443. Gate: combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T211,
-T439–T442. Build: local `main` at `03e1f7d` plus this change, built in a private clone; package
-0.1.2, Rust 1.99.0 Windows MSVC, release for the runs. Source: the selected Steam KH2FM build
-15194255, validated at each run; the install was only read. Plain headless Ghidra (FUN_140537f30,
-FUN_140538730, FUN_1405380c0, FUN_1405383a0, FUN_1405383d0, FUN_1405383f0, FUN_14053a3f0,
-FUN_1405393e0, FUN_140539700, FUN_140539ab0, FUN_1405387a0, FUN_14053a060, FUN_140538920,
-FUN_14042ca20, FUN_14042e070, FUN_14042e0d0, FUN_1403db2f0, FUN_1403ad2d0, FUN_140430630,
-FUN_1403ac220, references to DAT_142a11478, constant dumps); no Ghidra MCP.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-07, requested by burba through the project coordinator ("continue with per-boss work and longer runs": "final Xemnas Reflect (make the crowd laser actually catch Sora)"); follows T443. Gate: combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T211, T439–T442. Build: local `main` at `03e1f7d` plus this change, built in a private clone; package 0.1.2, Rust 1.99.0 Windows MSVC, release for the runs.
+
+Source: the selected Steam KH2FM build 15194255, validated at each run; the install was only read. Plain headless Ghidra (FUN_140537f30, FUN_140538730, FUN_1405380c0, FUN_1405383a0, FUN_1405383d0, FUN_1405383f0, FUN_14053a3f0, FUN_1405393e0, FUN_140539700, FUN_140539ab0, FUN_1405387a0, FUN_14053a060, FUN_140538920, FUN_14042ca20, FUN_14042e070, FUN_14042e0d0, FUN_1403db2f0, FUN_1403ad2d0, FUN_140430630, FUN_1403ac220, references to DAT_142a11478, constant dumps); no Ghidra MCP.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-rc-enemies\` (`out/x27`..`x40`,
 `out/d15.txt`, `out/d16.txt`, `out/refs4.txt`, `out/refs5.txt`, `lst/B_EX170_LAST.lst`, runs

@@ -1,21 +1,13 @@
 # T1286: debug menu round 3: windows of its own, move while open, fixes
 
-- Gate: owner report 2026-12-13 (round 3 of T1283/T1285: the right-click
-  menu drawn wrong, no memory of where the menu was left, opacity not
-  working and limited, spawn counts limited, the window cut off at the HUD
-  area, duplicate growth abilities in the Abilities screen, "sometimes the
-  game won't let me attack"; asked for: sub-windows, max growth on Quick,
-  stopping enemy spawns, hiding HUD parts, moving while the menu is open).
-  The owner's answers came through the project thread: some pages slide
-  open, some open as their own window; Sora moves while the menu is open;
-  any spawn count, with a warning; the duplicates are in the pause menu's
-  Abilities; the owner plays on a controller.
-  A development aid, not part of the original game; no gameplay gate moves.
-- Owner: debug menu thread, 2026-12-13.
-- Prerequisites: T1283 (the window), T1285 (themes, views), T420 HUD
-  canvas, T707 window-sized canvas.
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at the run (source manifest 02, arena config 07).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner report 2026-12-13 (round 3 of T1283/T1285: the right-click menu drawn wrong, no memory of where the menu was left, opacity not working and limited, spawn counts limited, the window cut off at the HUD area, duplicate growth abilities in the Abilities screen, "sometimes the game won't let me attack"; asked for: sub-windows, max growth on Quick, stopping enemy spawns, hiding HUD parts, moving while the menu is open). The owner's answers came through the project thread: some pages slide open, some open as their own window; Sora moves while the menu is open; any spawn count, with a warning; the duplicates are in the pause menu's Abilities; the owner plays on a controller. A development aid, not part of the original game; no gameplay gate moves. |
+| **Owner** | debug menu thread, 2026-12-13. |
+| **Prerequisites** | T1283 (the window), T1285 (themes, views), T420 HUD canvas, T707 window-sized canvas. |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07). |
 
 ## What each reported problem was
 

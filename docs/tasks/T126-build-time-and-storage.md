@@ -1,5 +1,7 @@
 # T126 — Reduce build time and compiler storage
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-15. Gate P04 development workflow only. Prerequisites:
 fidelity contract, milestones, unknowns, T125 and the user's request to reduce
 fresh executable build time and the oversized debug directory. Build identity:

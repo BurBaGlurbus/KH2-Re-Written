@@ -1,5 +1,7 @@
 # T214 — World map: the pause menu, the journal, per-world play time and the Gummi hand-off
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("let's work on the map system
 please recreate that 1:1 using ghidra dont stop until its perfect"); second round handed over by
 the project's coordinator session after T212. Gate: development of the world map program only;

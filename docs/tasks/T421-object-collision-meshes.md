@@ -1,5 +1,7 @@
 # T421 — Objects' own collision meshes: stand on them, ride them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "tell everyone to keep on working and making everything 1:1" after the question whether to start this). Issues #155 (riding platforms) and #156 (dynamic colliders in the map hit record). Gate: development of map collision in the test room; no final gate is inferred.
 Prerequisites: T219, T401, T418. Build identity: branch `issue-156-dynamic` from local `main` at `81deca4` plus this change, rebased onto `main`, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

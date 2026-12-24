@@ -1,5 +1,7 @@
 # T225 — Drive form effects: Keyblade anchors, form hit sparks, Wisdom's bullet, the second trail
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("finish all summons, limits, and
 party stuff until its 1:1"; "keep going"), with the coordinator session's item "Drive form
 particles and afterimage (Valor/Wisdom/Limit/Master/Final/Anti), from the form's own effect data".

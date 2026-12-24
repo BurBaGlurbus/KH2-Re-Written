@@ -1,13 +1,14 @@
 # T1076: code mod host API 1.3 (burba's twelve answers)
 
-- **ID:** T1076
-- **Gate:** none (modding kit; no gameplay gate moves)
-- **Owner:** Claude, for burba (project thread, 2026-11-29: "1B, 2A, 3A, 4A, 5A, 6A, 7A, 8B,
-  9A, 10B, 11A, 12A", the answers to the T1075 questions)
-- **Prerequisites:** T1064, T1071, T1073, T1074, T1075
-- **Build / source identity:** local `main` from `7509e66f`, Rust toolchain pinned by the
-  repo, Windows MSVC. The game run used the selected install through the test room's
-  launch files, validated by the room run as always.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1076 |
+| **Gate** | none (modding kit; no gameplay gate moves) |
+| **Owner** | Claude, for burba (project thread, 2026-11-29: "1B, 2A, 3A, 4A, 5A, 6A, 7A, 8B, 9A, 10B, 11A, 12A", the answers to the T1075 questions) |
+| **Prerequisites** | T1064, T1071, T1073, T1074, T1075 |
+| **Build / source identity** | local `main` from `7509e66f`, Rust toolchain pinned by the repo, Windows MSVC. The game run used the selected install through the test room's launch files, validated by the room run as always. |
 
 ## What each answer became
 

@@ -1,10 +1,14 @@
 # T834 — Light Cycle: the second rider at Sora's turn, and the ride's ends (#169)
 
-- **ID:** T834
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 15)
-- **Prerequisites:** T831 (the riders ride beside Sora)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at local main d7b4b702 (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T834 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 15) |
+| **Prerequisites** | T831 (the riders ride beside Sora) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at local main d7b4b702 (no code change) |
 
 Private evidence: the rider script's listing (M_EX600_LC_ATK, session scratchpad): its act table, "choice" (word 2491), "attack" (2118), the approach (2155) and the leave test (1714).
 

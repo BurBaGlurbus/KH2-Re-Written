@@ -1,9 +1,13 @@
 # T1355: `trap_obj_set_random_pos` (#210)
 
-- Gate: #210; enemy and mission script services (T1351).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: `traps::random_position` (1:247, 1:248), `traps::state` 1:148.
-- Build/source identity: local main after 578f49a1; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; enemy and mission script services (T1351). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | `traps::random_position` (1:247, 1:248), `traps::state` 1:148. |
+| **Build/source identity** | local main after 578f49a1; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

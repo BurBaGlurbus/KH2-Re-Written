@@ -1,5 +1,7 @@
 # T1061 — Sora takes an enemy's reaction command in a combo's window
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba ("all enemy reaction commands"). Gate: combat (P19
 work); no gameplay gate moves. Prerequisites: T211 (reaction command manager), T436 (Sora's side
 of a press), T1060. Build: branch `wt/enemy-rc` (local `main` `5a0a5b3d` + T1060 + this change) in

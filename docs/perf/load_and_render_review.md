@@ -1,4 +1,16 @@
-# Faster loads, simpler Rust and sharper graphics
+<h1 align="center">Faster loads, simpler Rust and sharper graphics</h1>
+
+<p align="center">
+  <b>A review of loading, code design and graphics, with an order of work and how to measure it.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="baseline.md">Baseline</a> ·
+  <a href="results.md">Results</a> ·
+  <b>Load and render review</b>
+</p>
 
 **KH2 Re-Written · Engineering review · 14 December 2026 · T1304P**
 

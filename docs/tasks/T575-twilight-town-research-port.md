@@ -1,5 +1,7 @@
 # T575 — Twilight Town research port: map-effect occluders, camera planes, BOB shading, townspeople moves, area waves
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread ("make a lot of threads and work on big jobs for the
 rewrite focusing on 1:1 recreations"), briefed by the coordinator to port the Twilight Town research traces not yet in
 the rewrite. Gate: development of the field areas (P16/P21/P24 work); no final gate is inferred. Prerequisites: T097

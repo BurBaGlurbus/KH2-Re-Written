@@ -1,5 +1,7 @@
 # T443 — Zexion's book: how it starts, its menu art and Turn in the room
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("start making all
 reaction commands on enemies first then bosses 1:1 using ghidra"; "continue with per-boss work":
 Zexion first); follows T440–T442. Gate: combat and HUD (P19/P20 work); no gameplay gate moves.

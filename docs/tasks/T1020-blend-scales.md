@@ -1,5 +1,7 @@
 # T1020 — Scales in the motion-switch blend
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-26, issue #164 (Animation: "Non-uniform scales on plain joints"). Gate: the motion-switch blend's plain path against the executable's own blend routine; no final gate is inferred.
 Prerequisites: T201 (the helper-aware blend), T377 (the IK chains' blend). Build identity: worktree `wt/issue164` off local `main` 5a0a5b3d. Source: the selected Steam KH2FM build; the install was only read. Plain Ghidra 12.1.4 headless on a private read-only project copy; the game was not run.
 

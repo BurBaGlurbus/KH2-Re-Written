@@ -1,12 +1,16 @@
 # T1545: a throw goes on whatever motion plays
 
-- ID: T1545
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1547
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built, and seen in the fight that shows it; the fight is won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat2` and step 392 of the runs before it; listing of N_EX760_BTL_WILLY
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1545 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1547 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73 |
+| **State** | built, and seen in the fight that shows it; the fight is won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boat2` and step 392 of the runs before it; listing of N_EX760_BTL_WILLY |
 
 ## What was wrong
 

@@ -1,5 +1,7 @@
 # T067 — Combat and menu sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T066 (`a92b755`). User request: keep rewriting the entire combat system.
 
 ## Prerequisites / source

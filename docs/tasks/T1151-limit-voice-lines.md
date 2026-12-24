@@ -1,5 +1,7 @@
 # T1151 — Party limits: a motion's voice lines go to the limit's voice; Mushu speaks in Mulan's limit (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the party limits in the test room only; no gate moves. Prerequisites: T721 (the limit files and their banks),
 T1135 (Mulan's second weapon object, Mushu). Build identity: local `main` at `a7c67a52` plus this change, Rust 1.99.0

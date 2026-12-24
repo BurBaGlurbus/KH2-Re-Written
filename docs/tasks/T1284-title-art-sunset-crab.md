@@ -1,12 +1,13 @@
 # T1284: the owner's Sora and Roxas art on the title screen
 
-- Gate: owner request (2026-12-13, project thread): "replace the menu art of
-  sora and roxas with this custom art".
-- Owner: project thread, Sora and Roxas menu art.
-- Prerequisites: the title player (`source/main/src/title.rs`) and the
-  owner's title edits (`visual::title_banner`).
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at each run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request (2026-12-13, project thread): "replace the menu art of sora and roxas with this custom art". |
+| **Owner** | project thread, Sora and Roxas menu art. |
+| **Prerequisites** | the title player (`source/main/src/title.rs`) and the owner's title edits (`visual::title_banner`). |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02). |
 
 ## What changed
 

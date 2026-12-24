@@ -1,5 +1,7 @@
 # T1232: Gummi blueprints given at the result, and their notices (#164, #142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1232
 - Gate: the Gummi flight's result; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass; coordinator's brief: start on the Gummi Garage's data)

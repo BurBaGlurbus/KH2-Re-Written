@@ -1,10 +1,14 @@
 # T988 — Cutscene survey: stand-in objects become the world's party; map effect textures; loop-aware triggers (#177)
 
-- **ID:** T988
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T986, T987
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-survey` off local main 06e3b8d5
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T988 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T986, T987 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-survey` off local main 06e3b8d5 |
 
 burba (2026-11-27): "any other issues you can find in cutscenes?"
 

@@ -1,5 +1,7 @@
 # T360 — The item shop
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issue #33. Gate: development of the shop in the test room; no final gate is inferred.
 Prerequisites: T073, T237, T348. Build identity: local `main` after T359 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra
 12.1.4 headless on a read-only project copy.

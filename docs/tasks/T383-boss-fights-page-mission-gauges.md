@@ -1,5 +1,7 @@
 # T383 — Boss fights page; mission gauges, OBJ_DAMAGE and signals to every fighter
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("I want all organization 13 bosses working 1:1 and sephertoh and lingering will ai"). Gate: development of boss fights in the field; no final gate is inferred. Prerequisites: T317-T322, T381, T382. Build identity: branch `claude/project-thread-w5rya3` after `66ae5c9` plus this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Ghidra 12.1.4 headless on a read-only project copy (plain Ghidra, no MCP).
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\sandbox-20261106\` (`traps12`, `traps4`, `d3`..`d7`); tours `hb01-seph`, `eh14-lux*`, `eh15-saix*`, `hb04-demyx` under `%USERPROFILE%\kh2-1.0-out\runs\`; mission sub-records printed by a private probe (EH14_MS103, HB32_FM_VEX, EH15_MS104, CA01_MS204).

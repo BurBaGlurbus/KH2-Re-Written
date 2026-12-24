@@ -1,10 +1,14 @@
 # T1240: Halloween Town's presents (NM00_MS202) play through
 
-- ID: T1240
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1239, T709 (item boxes)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 84cfba9f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1240 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1239, T709 (item boxes) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 84cfba9f |
 
 ## Problem
 

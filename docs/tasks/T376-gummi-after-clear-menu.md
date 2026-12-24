@@ -1,5 +1,7 @@
 # T376 — The Gummi after-clear and game-over menus
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread (the Gummi mode in pieces). Issue #142. Gate: development of the Gummi system menus in the world map program; no final gate is inferred.
 Prerequisites: T374. Build identity: local `main` after T375 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

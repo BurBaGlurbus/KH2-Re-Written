@@ -1,5 +1,7 @@
 # T1166 — Captured motions run their script events on the captor, and Twilight Thorn's reaction commands land (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: the story chain's Day 3 boss (tt34) and any area boss that captures Sora; no gate moves. Prerequisites: T1162,
 T1163 (the chain to tt34), the boss captures (T206, T439). Build identity: local `main` at `36923406` plus this change,

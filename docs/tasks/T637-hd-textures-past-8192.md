@@ -1,5 +1,7 @@
 # T637 — Remastered textures longer than 8192 load: the D3D11 bound, halved only for a smaller device
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #177 (Pride Lands events).
 Gate: development of the event player and model loading; no final gate is inferred. Prerequisites: T237 (HD
 textures), T632 (found lk00 119 rejected). Build identity: a detached worktree of local `main` at `cdd65249`,

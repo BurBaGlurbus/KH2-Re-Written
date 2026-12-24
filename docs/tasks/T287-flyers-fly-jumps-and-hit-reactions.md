@@ -1,5 +1,7 @@
 # T287 — Flyers know they fly, fly-jumps end, and the hit reactions follow the executable
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("all enemy ai working for every enemy in the game
 starting with all heartless then all nobody's"). Gate: development of enemy AI in the test room; no final gate is
 inferred. Prerequisites: T283 (the sweep), T274 (the fly-jump arm). Build identity: local `main` after the T286 commit,

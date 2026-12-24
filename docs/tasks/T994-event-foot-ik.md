@@ -1,10 +1,14 @@
 # T994 — Cutscenes: SeqIk (0x1C) puts the feet on the ground (#177, #164)
 
-- **ID:** T994
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T377 (the chain solve), T990
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main 8e53942e
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T994 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T377 (the chain solve), T990 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main 8e53942e |
 
 burba (2026-11-28): "continue". 0x1C was decoded and not played: 158 records in 39 events, 144 of them switching it on (Agrabah, the Pride Lands, Port Royal).
 

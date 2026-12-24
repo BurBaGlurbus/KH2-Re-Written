@@ -1,5 +1,7 @@
 # T201 — Donald and Goofy: the motion controller, blends, stances and their effects
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-19, requested by burba in the project chat ("make Donald and Goofy
 1:1 with KH2FM in animation and VFX ... their animations start, loop and transition
 erratically, don't blend into each other, and have no effects"). Gate: development of the

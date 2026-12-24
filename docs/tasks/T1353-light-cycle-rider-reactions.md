@@ -1,10 +1,13 @@
 # T1353: Light Cycle riders react as cycles (#215)
 
-- Gate: #215; enemy hit reactions (T1060).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: the rider's action (`Sysobj::cycle`, T540) and its crash on death (motion 16).
-- Build/source identity: local main after 86a9d18c; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #215; enemy hit reactions (T1060). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | the rider's action (`Sysobj::cycle`, T540) and its crash on death (motion 16). |
+| **Build/source identity** | local main after 86a9d18c; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

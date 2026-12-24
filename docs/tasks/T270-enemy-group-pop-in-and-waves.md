@@ -1,5 +1,7 @@
 # T270 — Enemy groups pop in from their zone, wave by wave
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("continue"; "keep working dont idle"). Gate:
 development of enemy AI in the test room; no final gate is inferred. Prerequisites: T269 (an area's enemies on its
 map), the area crate (spawn points and zones). Build identity: local `main` after `3c837ac`, package 0.1.2, release

@@ -1,5 +1,7 @@
 # T618 — King Mickey: his messages, the friends' fade-in, his events seen by scripts, his own list deck
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #187. Gate: development of the
 test room's Mickey turn; no final gate is inferred. Prerequisites: T483, T501, T572, T591, T602. Build identity:
 detached worktree from local `main` `e304eb4b`, package 0.1.2. Source: the selected Steam KH2FM build (Steam build

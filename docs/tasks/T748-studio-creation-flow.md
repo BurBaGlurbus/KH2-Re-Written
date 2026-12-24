@@ -1,14 +1,10 @@
 # T748 — KH2 Mod Studio: one linear creation flow for every kind of thing
 
-Owner Claude, 2026-11-20. burba, 16:09Z, project thread, a list of changes for the mod maker, then "just add
-everything" (build it, not a document): no "Later" phase, one build order by dependency; every part of KH2 creatable
-from a start, each kind with a full flow (items and potions, Keyblades, abilities, magic, enemies and bosses,
-characters and forms, Drives, limits, summons, maps, cutscenes, music and sound effects, menus and text); the same
-steps for every kind (Basics, Stats, Effects, Animation, Hitboxes where they apply, Test) with detailed controls
-behind "Show more"; a streamlined window with fewer panels and one linear path (choose a type, fill each step,
-test, publish) with Play one click away; the existing sections kept. Gate: none advanced; rewrite design.
-Prerequisites: T736-T744. Build identity: branch `wt/creator-tool` from `03826238`, package 0.1.2, Rust 1.99.0.
-Source: the owner's Steam KH2FM (Steam build 15194255), read only.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-20. burba, 16:09Z, project thread, a list of changes for the mod maker, then "just add everything" (build it, not a document): no "Later" phase, one build order by dependency; every part of KH2 creatable from a start, each kind with a full flow (items and potions, Keyblades, abilities, magic, enemies and bosses, characters and forms, Drives, limits, summons, maps, cutscenes, music and sound effects, menus and text); the same steps for every kind (Basics, Stats, Effects, Animation, Hitboxes where they apply, Test) with detailed controls behind "Show more"; a streamlined window with fewer panels and one linear path (choose a type, fill each step, test, publish) with Play one click away; the existing sections kept. Gate: none advanced; rewrite design.
+
+Prerequisites: T736-T744. Build identity: branch `wt/creator-tool` from `03826238`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM (Steam build 15194255), read only.
 
 Private evidence, outside Git: the session's scratch folder (`mods-a`, `mods-b`: synthetic mods folders made by the
 Studio's script; `shots`: the program's pictures; `game-hp`, `game-enemy`: the proof mods) and

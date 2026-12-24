@@ -1,12 +1,16 @@
 # T1555: a script that asks whether someone stands on a moving object is told
 
-- ID: T1555
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T421, T628, T1554
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list7` (step 376, before), `runs/platB` (after); routine in `dec8`; every use of the word in `use9d8.txt`; listings of all scripts
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1555 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T421, T628, T1554 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after f9f67918 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list7` (step 376, before), `runs/platB` (after); routine in `dec8`; every use of the word in `use9d8.txt`; listings of all scripts |
 
 ## What was wrong
 

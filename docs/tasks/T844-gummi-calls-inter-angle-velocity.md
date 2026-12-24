@@ -1,10 +1,14 @@
 # T844 — Gummi flight: calls 0:78, 0:84, 3:1, 3:27, 3:30, 3:38; the weapon joint is blocked (#142)
 
-- **ID:** T844
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 20)
-- **Prerequisites:** T842
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125o`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T844 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 20) |
+| **Prerequisites** | T842 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125o` |
 
 Private evidence (outside the checkout):
 - in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`: `r20g` (FUN_140226860 → FUN_1401e71b0, FUN_140226ba0), `r20h` (FUN_140228e30 → FUN_1401f0c40, FUN_140228050 → FUN_140215810); `r18a` (FUN_140215580: the joint at weapon +0x40 / +0x44);

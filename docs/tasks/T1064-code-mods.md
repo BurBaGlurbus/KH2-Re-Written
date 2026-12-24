@@ -1,5 +1,7 @@
 # T1064 — Code mods: sandboxed WebAssembly in a .kh2mod
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba: "this third way that we are doing is for
 more experience modders to make extensive changes ... i want extensive documentation on
 it and modders and point an ai to it and they can begin building mods. but the

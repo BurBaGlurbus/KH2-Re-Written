@@ -1,10 +1,14 @@
 # T1246: Minnie's escorts (DC02_MS100, DC00_MS101) play through: a move request adds to the walk clip's root motion
 
-- ID: T1246
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1215, T1244
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 281dc84a
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1246 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1215, T1244 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 281dc84a |
 
 ## Problem
 

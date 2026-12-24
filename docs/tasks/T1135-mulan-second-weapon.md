@@ -1,5 +1,7 @@
 # T1135 — Party: Mulan's second weapon object, Mushu (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: party presentation in the test room only; no gate moves. Prerequisites: T1124 (the guest limit runs in mu00),
 the party member's weapon object (`party_room::bodies`, `loading`). Build identity: local `main` at `b7919488` plus

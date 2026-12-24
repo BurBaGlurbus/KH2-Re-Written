@@ -1,11 +1,14 @@
 # T1510: Test aid: the story drive walks round a talk or gate until its command is taken (#221)
 
-- ID: T1510
-- Gate: P11 story progression (#221, item 2: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497, T1508, T1509
-- Build/source identity: KH2RW from local main at fe3b49c6 plus T1508, T1509 and this change
-  (test build `binW`); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1510 |
+| **Gate** | P11 story progression (#221, item 2: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497, T1508, T1509 |
+| **Build/source identity** | KH2RW from local main at fe3b49c6 plus T1508, T1509 and this change (test build `binW`); no exe reading in this task |
 
 ## Fault
 

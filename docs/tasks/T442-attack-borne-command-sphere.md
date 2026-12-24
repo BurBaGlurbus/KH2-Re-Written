@@ -1,5 +1,7 @@
 # T442 — Reaction commands carried by attacks: the sphere as floats, any owner; Xigbar's Warp Snipe
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("start making all
 reaction commands on enemies first then bosses 1:1 using ghidra"; "keep going"); follows T441.
 Gate: combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T211 (attack-borne

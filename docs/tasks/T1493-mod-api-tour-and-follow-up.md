@@ -1,10 +1,14 @@
 # T1493 — Host API 1.13 run in the game with a test mod, and host API 1.14
 
-- **ID:** T1493
-- **Gate:** none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's order "fix everything" after the code mod API review, 2026-12-20, and the follow-up brief the project's assistant wrote from the owner's question "anythign else that could be added or changed and fixed within the new api")
-- **Prerequisites:** T1492 (host API 1.13 and the `assets` folder, which had no in-game run), T1064, T1076, T1300
-- **Build/source identity:** the main checkout's local `main` from `3235e11d`, debug build of `KH2RW.exe`, with other threads' uncommitted work in the folder left out of the commits. Every game run validated the selected Steam source against `source-manifest-02.json` at its start (the room and title programs refuse to run otherwise). Runs were unattended (`room … --<tour>`, `title … --autoplay`), with `KH2RW_MODS_DIR` pointed at a scratch folder outside the checkout so the owner's mods and choices were not touched.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1493 |
+| **Gate** | none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's order "fix everything" after the code mod API review, 2026-12-20, and the follow-up brief the project's assistant wrote from the owner's question "anythign else that could be added or changed and fixed within the new api") |
+| **Prerequisites** | T1492 (host API 1.13 and the `assets` folder, which had no in-game run), T1064, T1076, T1300 |
+| **Build/source identity** | the main checkout's local `main` from `3235e11d`, debug build of `KH2RW.exe`, with other threads' uncommitted work in the folder left out of the commits. Every game run validated the selected Steam source against `source-manifest-02.json` at its start (the room and title programs refuse to run otherwise). Runs were unattended (`room … --<tour>`, `title … --autoplay`), with `KH2RW_MODS_DIR` pointed at a scratch folder outside the checkout so the owner's mods and choices were not touched. |
 
 Stage A of the follow-up: prove what 1.13 added. Stages B to D (host API 1.14, 44 functions and three events) have their own sections below. Stages B to D were built on the brief the project's assistant wrote from the owner's question, not on an order in the owner's own words; each stage's report said so.
 

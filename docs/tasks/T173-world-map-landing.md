@@ -1,5 +1,7 @@
 # T173 — World map: landing reaction, info panel and the World Menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-16. Issue #87 (part of
 #81). Gate: none passed; PROGRESS toward the world map work. Prerequisites:
 T171 (world state, landing grid, default landing, episodes), T172 (World

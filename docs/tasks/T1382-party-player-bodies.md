@@ -1,10 +1,14 @@
 # T1382 — Party mode: Riku, Kairi and Roxas bodies on Sora's motions
 
-- **ID:** T1382
-- **Gate:** none moved (presentation only; [rewrite design] for a party the original does not have)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-17: "get riku and kairi models from the game and bind soras attacks and animations onto them ... the 4th party member can be roxas")
-- **Prerequisites:** T1374, T1378, T1380, T1381
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f96fbee2` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1382 |
+| **Gate** | none moved (presentation only; [rewrite design] for a party the original does not have) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-17: "get riku and kairi models from the game and bind soras attacks and animations onto them ... the 4th party member can be roxas") |
+| **Prerequisites** | T1374, T1378, T1380, T1381 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f96fbee2` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): the body research sheets (bind-pose point sheets of 58 candidate models, texture pages of the Kairi candidates, Sora's battle stance on the three bodies), party runs `h8` to `h12` (three games on one PC) and `h13` to `h23` (four games), the made-face pictures, their logs and captures.
 

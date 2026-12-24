@@ -1,5 +1,7 @@
 # T742 — Creator Kit: its own program with a window
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. burba: "the creator kit should be its own executable". Read as: a program a person opens,
 not only the command-line `kh2create` (which was already a separate program). Gate: none advanced; rewrite design.
 Prerequisites: T736 to T741. Build identity: branch `wt/creator-tool` at `f1dad3a8`, package 0.1.2, Rust 1.99.0,

@@ -1,5 +1,7 @@
 # T181 — Air moves: a no-gravity range ends in a soft fall (the air combo's drop)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat ("the end of air
 combos make you go down to the ground really fast"; then: in the original it is
 "more like floating", slower than ours, and it depends on the air move). Gate:

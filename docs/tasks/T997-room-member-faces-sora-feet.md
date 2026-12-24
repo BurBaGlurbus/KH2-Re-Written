@@ -1,10 +1,14 @@
 # T997 — Rooms: party members' motion faces; T998 — Sora's feet on the ground (#164)
 
-- **ID:** T997, T998
-- **Gate:** G-FIELD presentation, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T992 (`face_animation`), T994 (`motion_eval::Ground`, `World::foot_ray`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-objects` off local main 9427b9e4
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T997, T998 |
+| **Gate** | G-FIELD presentation, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T992 (`face_animation`), T994 (`motion_eval::Ground`, `World::foot_ray`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-objects` off local main 9427b9e4 |
 
 burba (2026-11-28): "do whats not built". These are T992's and T994's own Next items.
 

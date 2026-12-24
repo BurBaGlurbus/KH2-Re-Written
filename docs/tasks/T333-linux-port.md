@@ -1,5 +1,7 @@
 # T333 — Linux port: everything that can be done from Windows
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("i want to have this working on linux with no problems how can
 we do that"). Gate: portability; no gameplay gate moves. Prerequisites: none. Build identity: local `main` after `e28a49b` plus this
 change, package 0.1.2. Source: the installed Steam build was only read, for the names of its 13 required files; no scan or game run was

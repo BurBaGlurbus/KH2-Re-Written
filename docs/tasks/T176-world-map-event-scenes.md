@@ -1,5 +1,7 @@
 # T176 — World map: the events' character scenes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-17. Issue #89 (part of
 #81). Gate: none passed; PROGRESS toward the world map work. Prerequisites:
 T175 (the event player). Branch `claude/project-thread-9zxl2w-widgets`,

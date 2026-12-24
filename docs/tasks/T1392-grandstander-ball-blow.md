@@ -1,11 +1,14 @@
 # T1392: Grandstander's ball flies and lands, so the count runs out (#189)
 
-- ID: T1392
-- Gate: P11 story progression (#189), Day 2 jobs (T1278's second resume item)
-- Owner: Claude for burba (story thread, worktree story-189)
-- Prerequisites: T1278, T1391
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW built
-  from local main at ee43beb5 plus T1390, T1391 and this change, worktree `story-189`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1392 |
+| **Gate** | P11 story progression (#189), Day 2 jobs (T1278's second resume item) |
+| **Owner** | Claude for burba (story thread, worktree story-189) |
+| **Prerequisites** | T1278, T1391 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at ee43beb5 plus T1390, T1391 and this change, worktree `story-189` |
 
 ## Problem
 

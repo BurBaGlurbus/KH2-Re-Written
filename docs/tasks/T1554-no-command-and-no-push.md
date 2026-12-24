@@ -1,12 +1,16 @@
 # T1554: no command and no push where the script says so
 
-- ID: T1554
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1553
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list7` (steps 353 and 356) and `runs/peteB` (step 392) before, `runs/finA` and `runs/boatG` after; routines in `dec8`; every use of the flag word in `use120.txt`; listings of all scripts
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1554 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1553 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list7` (steps 353 and 356) and `runs/peteB` (step 392) before, `runs/finA` and `runs/boatG` after; routines in `dec8`; every use of the flag word in `use120.txt`; listings of all scripts |
 
 ## What was wrong
 

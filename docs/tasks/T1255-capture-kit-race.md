@@ -1,5 +1,7 @@
 # T1255: No reaction command until the area's captures are in Sora's kit (#208)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1255
 - Gate: the reaction command slot's behaviour; no gate moves
 - Owner: Claude for burba, 2026-12-10. The coordinator's brief: trace the BB08 Push stall that T1254 noted.

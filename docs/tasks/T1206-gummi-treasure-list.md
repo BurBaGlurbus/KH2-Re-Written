@@ -1,5 +1,7 @@
 # T1206 — The Gummi mission window's Treasure List (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("work on issues"). Gate: the Gummi
 flight (#142); no gate moves. Prerequisites: T1175 (the mission window), T363 (prizes), T1199 (pause menu). Build
 identity: local `main` at `bb85278b` plus this change, Rust 1.99.0 Windows MSVC, a release build (other threads'

@@ -1,5 +1,7 @@
 # T185 — The Keyblade's trail ends with its window (issue #52)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat (issue #52: every
 Keyblade shows an effect while walking that the original does not have). Gate:
 development of the test room only; no final gameplay acceptance is inferred.

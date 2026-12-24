@@ -1,10 +1,14 @@
 # T1233: Space Paranoids' "Freeze the computers" (TR03_MS103) plays through: flying beams stay up, the let-go hook outlives its beam, and Sora's stance loop ends
 
-- ID: T1233
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1232
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after bc26d06a
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1233 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1232 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after bc26d06a |
 
 ## Problem
 

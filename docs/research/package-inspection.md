@@ -1,12 +1,41 @@
-# Preliminary P07 structural evidence
+<h1 align="center">Preliminary P07 structural evidence</h1>
 
-[T028](../tasks/T028-imgd-indexed-pixels.md) qualifies an explicit original IMGD indexed-8 linear CPU profile. The selected root image's 32,768 indices/pixels and all 256 expanded palette colors match independent source reconstruction and the pinned unchanged palette method. A private preview shows UI graphics/button symbols. Its linked HD image has twice the dimensions on each axis; this observation establishes no general HD scale/UV rule or installed presentation. Original payload coverage stays 187 because this source was already sampled; other image routes and complete asset semantics remain pending.
+<p align="center">
+  <b>What is in the packages, and how the readers were checked.</b>
+</p>
 
-[T027](../tasks/T027-image-channel-structure.md) resolves the root type-24 internal-image lead as IMGD, correcting the earlier TIM2 suggestion. Header scalars/ranges, bitmap/CLUT fingerprints and the flagged bitmap-to-HD link match independent source reconstruction. All 19 selected HD images' channel distributions/bit counts match over 14,974,976 pixels. Original IMGD pixels, packed font semantics and installed routing remain unqualified. T025's explicit normalized BC3 profile independently matches all four selected DDSs; T023's default-library failures remain historical evidence below.
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <b>Packages</b> ·
+  <a href="image-inspection.md">Images</a> ·
+  <a href="model-inspection.md">Models</a> ·
+  <a href="managed-inspection.md">Managed code</a> ·
+  <a href="native-inspection.md">Native code</a> ·
+  <a href="../../tools/README.md">Tools</a>
+</p>
 
-[T023](../tasks/T023-hd-image-pixels.md) adds explicit bounded stored-channel image representation and independent native pixel comparison. All 15 PNGs / 13,107,200 pixels match exactly; all four BC3 DDS images disagree with WIC, with first-divergence diagnostics retained. Package-declared PNG boundaries separate 141 opaque alignment bytes without changing source payloads. DDS pixel equality, packed glyph channels and installed rendering remain unqualified; no tolerance is assigned. Codec/backend changes retain byte-identical reports for the prior 81,272-message corpus.
+## Latest results
 
-[T022](../tasks/T022-hd-font-dependencies.md) reads every declared replacement in 14 explicit font dependency originals: all 19 HD payloads / 6,177,952 bytes match independent storage decoding. Fifteen are PNG and four are DXT5 DDS; PNGs have private independent previews, with representative glyph/icon sheets viewed. Eighteen payloads are new unique samples, bringing HD coverage to 26 while original coverage stays 187. Eighteen flagged offsets match type-36 BAR starts; one root font points inside a type-24 record and remains an internal-image lead. HD layout, DDS pixels and installed font/glyph rendering remain unqualified. Explicit mode: `original_probe <root> <manifest> <new-report> <private-selection>`; default sampling remains. Prefix observations and derived previews stay private.
+[T028](../tasks/T028-imgd-indexed-pixels.md) qualifies an explicit original IMGD indexed-8 linear CPU profile. The selected root image's 32,768 indices/pixels and all 256 expanded palette colors match independent source reconstruction and the pinned unchanged palette method.
+
+A private preview shows UI graphics/button symbols. Its linked HD image has twice the dimensions on each axis; this observation establishes no general HD scale/UV rule or installed presentation. Original payload coverage stays 187 because this source was already sampled; other image routes and complete asset semantics remain pending.
+
+[T027](../tasks/T027-image-channel-structure.md) resolves the root type-24 internal-image lead as IMGD, correcting the earlier TIM2 suggestion. Header scalars/ranges, bitmap/CLUT fingerprints and the flagged bitmap-to-HD link match independent source reconstruction.
+
+All 19 selected HD images' channel distributions/bit counts match over 14,974,976 pixels. Original IMGD pixels, packed font semantics and installed routing remain unqualified. T025's explicit normalized BC3 profile independently matches all four selected DDSs; T023's default-library failures remain historical evidence below.
+
+[T023](../tasks/T023-hd-image-pixels.md) adds explicit bounded stored-channel image representation and independent native pixel comparison. All 15 PNGs / 13,107,200 pixels match exactly; all four BC3 DDS images disagree with WIC, with first-divergence diagnostics retained.
+
+Package-declared PNG boundaries separate 141 opaque alignment bytes without changing source payloads. DDS pixel equality, packed glyph channels and installed rendering remain unqualified; no tolerance is assigned. Codec/backend changes retain byte-identical reports for the prior 81,272-message corpus.
+
+[T022](../tasks/T022-hd-font-dependencies.md) reads every declared replacement in 14 explicit font dependency originals: all 19 HD payloads / 6,177,952 bytes match independent storage decoding. Fifteen are PNG and four are DXT5 DDS; PNGs have private independent previews, with representative glyph/icon sheets viewed.
+
+Eighteen payloads are new unique samples, bringing HD coverage to 26 while original coverage stays 187. Eighteen flagged offsets match type-36 BAR starts; one root font points inside a type-24 record and remains an internal-image lead. HD layout, DDS pixels and installed font/glyph rendering remain unqualified.
+
+Explicit mode: `original_probe <root> <manifest> <new-report> <private-selection>`; default sampling remains. Prefix observations and derived previews stay private.
+
+## Package index
 
 This is source inspection allowed by the P00 fallback, not a passed P07 gate. P02/P05/P06 are not qualified yet. Source: candidate Steam manifest build 15194255. Two full candidate scans agree on 13 files / 16,406,876,704 bytes; hashes and source identity remain private.
 
@@ -19,9 +48,15 @@ This is source inspection allowed by the P00 fallback, not a passed P07 gate. P0
 | kh2_fifth | 8,995 | 37,832 | 8,978 | 8,981 |
 | kh2_sixth | 8,980 | 3,967 | 8,951 | 8,951 |
 
-Total 46,076 indexed records. For each index: zero duplicate name hashes, misaligned offsets, overlapping nonempty ranges or out-of-package indexed ranges. Bounded 16-byte header checks also passed: signed tags >= -2, nonnegative lengths/counts, and original payload plus replacement table fit inside indexed storage. This is structural validation; replacement payload ranges, decoding, encryption behavior, hashes of decoded content, name resolution and language/HD semantics remain unverified. No claim that `dt` equals a particular language is made.
+Total 46,076 indexed records. For each index: zero duplicate name hashes, misaligned offsets, overlapping nonempty ranges or out-of-package indexed ranges. Bounded 16-byte header checks also passed: signed tags >= -2, nonnegative lengths/counts, and original payload plus replacement table fit inside indexed storage.
 
-Independent check: PowerShell BinaryReader field reads on all six HEDs matched Rust record/duplicate counts and valid ranges. Detailed index/header fields are private in `hed-inventory.json`, `hed-header-inventory.json`, and `independent-hed-check.json` under the external research root. All names remain unknown hashes; no name dictionary has been adopted. Tests use generated bytes and cover truncation, negative fields, out-of-bounds/oversized indexes, preserved ordering, overlap/duplicate reporting and malformed package headers.
+This is structural validation; replacement payload ranges, decoding, encryption behavior, hashes of decoded content, name resolution and language/HD semantics remain unverified. No claim that `dt` equals a particular language is made.
+
+Independent check: PowerShell BinaryReader field reads on all six HEDs matched Rust record/duplicate counts and valid ranges. Detailed index/header fields are private in `hed-inventory.json`, `hed-header-inventory.json`, and `independent-hed-check.json` under the external research root.
+
+All names remain unknown hashes; no name dictionary has been adopted. Tests use generated bytes and cover truncation, negative fields, out-of-bounds/oversized indexes, preserved ordering, overlap/duplicate reporting and malformed package headers.
+
+## Running the reader
 
 Reader command after selecting the install root:
 
@@ -31,26 +66,52 @@ cargo run -p data --locked -- '<selected-install-root>' '<existing-private-direc
 
 Output must be outside the source and use a new filename. The index/header command writes metadata only. No semantic asset decoder or importer is present.
 
+## Results by task
+
 T003 subsequently checked 47 unencrypted/uncompressed originals (22,622,432 bytes) and 34 BAR container tables (23 records) against independent readers. The probe writes only private fingerprint/table metadata, never extracted original asset files. Thirteen plain original formats remain unknown. See `tasks/T003-plain-source-inspection.md` for source identity/check limits.
 
-T005 additionally matched 23 bounded original storage samples (3,770,224 bytes; six plain, five encrypted-only, twelve compressed) and eight HD replacements (2,355,440 bytes) against the pinned public OpenKH transform plus independent .NET deflate. Uncompressed HD padding is retained, offsets/names remain uninterpreted, and no asset files are exported. With overlap removed, 64 original payloads and 45 BAR tables/142 records have been inspected; this is a small subset of 46,076 indexed records. Full closure, all other payloads, semantic formats and runtime correspondence remain unresolved. See `tasks/T005-storage-decoding.md`.
+T005 additionally matched 23 bounded original storage samples (3,770,224 bytes; six plain, five encrypted-only, twelve compressed) and eight HD replacements (2,355,440 bytes) against the pinned public OpenKH transform plus independent .NET deflate. Uncompressed HD padding is retained, offsets/names remain uninterpreted, and no asset files are exported.
+
+With overlap removed, 64 original payloads and 45 BAR tables/142 records have been inspected; this is a small subset of 46,076 indexed records. Full closure, all other payloads, semantic formats and runtime correspondence remain unresolved. See `tasks/T005-storage-decoding.md`.
 
 T006 found a unique candidate name hash match for all 46,076 records using 274,592 KH2-only names generated from the pinned public catalog/rules (45,852 distinct matched names). Detailed names/hash associations remain private. This improves selection and dependency investigation, without establishing semantic/runtime identity or language coverage. Repeated names keep their separate source identities. See `tasks/T006-candidate-names.md`.
 
-T007 matched 19 message/font originals (2,955,952 bytes) and 59 BAR records independently. Five system-message tables / 16,765 encoded records (493,058 bytes) agree with pinned OpenKH in ordered IDs, source offsets, encoded lengths and hashes. Complete-record spans respect zero bytes in command parameters; no glyph/Unicode decoding is claimed. Localized font images/info and root fonts remain distinct recorded structures, with no pixel/spacing/rendering equivalence yet. Cumulative unique original coverage is 82, not a full-package pass. See `tasks/T007-message-font-structure.md`.
+T007 matched 19 message/font originals (2,955,952 bytes) and 59 BAR records independently. Five system-message tables / 16,765 encoded records (493,058 bytes) agree with pinned OpenKH in ordered IDs, source offsets, encoded lengths and hashes. Complete-record spans respect zero bytes in command parameters; no glyph/Unicode decoding is claimed.
 
-T008 deepens the same corpus: 18 RawBitmap records / 30 palette planes / 5,750,784 pixels exactly match pinned RawBitmap palettes/packed pixels and independent RGBA expansion; 18 spacing byte tables match. Guarded private BMP previews reveal Latin, icons and kana/kanji in a root font atlas. Only representative previews were viewed; glyph/spacing semantics, complete languages and in-game rendering remain unverified. Original payloads are not exported; optional derived font previews are private research assets. No increase to the 82 unique original payload denominator is claimed. T009 independently identifies mixed native/CLR executable metadata and audits prerequisites for the requested research repositories; it does not establish engine/game behavior.
+Localized font images/info and root fonts remain distinct recorded structures, with no pixel/spacing/rendering equivalence yet. Cumulative unique original coverage is 82, not a full-package pass. See `tasks/T007-message-font-structure.md`.
 
-T017 inspects all 110 non-font message BAR candidates in the matched `msg/` inventory: 81,272 encoded records / 4,331,660 bytes and 4,231,983 lossless system tokens independently match pinned readers/models. There are 485 uses of a command whose record-reader and decoder arities disagree; current spans still match, while runtime semantics remain unknown. The 125 candidate `msg/` paths contain five western path-token groups and no `msg/jp` match; this does not prove absence of Japanese text under other resource names. Cumulative source inspection is 187 unique originals, 168 BAR tables / 407 records parsed and 158 tables / 292 records independently compared. No Unicode, glyph/spacing or full-language gate is passed. See [T017](../tasks/T017-message-tokens-and-dependencies.md).
+T008 deepens the same corpus: 18 RawBitmap records / 30 palette planes / 5,750,784 pixels exactly match pinned RawBitmap palettes/packed pixels and independent RGBA expansion; 18 spacing byte tables match. Guarded private BMP previews reveal Latin, icons and kana/kanji in a root font atlas.
 
-[T018](../tasks/T018-international-text-profile.md) adds an explicitly requested International-system representation: ordered content for the same 81,272 records / 4,092,396 Unicode scalars / 877 complex symbols matches unchanged public decoding. Every source span remains available; 51 unsupported slots and generic-table unknowns are retained. The generated full-profile oracle also checks a public unsupported-value alias without rewriting its source byte. This qualifies the stated representation, not installed font/glyph semantics, runtime command behavior or either complete language surface. Missing profile keeps Unicode inspection disabled.
+Only representative previews were viewed; glyph/spacing semantics, complete languages and in-game rendering remain unverified. Original payloads are not exported; optional derived font previews are private research assets. No increase to the 82 unique original payload denominator is claimed.
 
-[T020](../tasks/T020-font-cell-candidates.md) independently checks 18 explicit font image/spacing pair hypotheses: 6,772 spacing-indexed cell candidates / 3,626,496 cropped pixels match exact pinned draw-method coordinates, palette lanes, source table bytes and independent RGBA crops. Pairing, language selection and spacing units remain unqualified. The source-code candidate API preserves original identities; it does not invert Unicode or bypass the public decode/re-encode route. Missing spacing, incomplete atlas cells, aliased banks and substituted icon cases are rejected. No new unique original coverage or in-game rendering equivalence is claimed.
+T009 independently identifies mixed native/CLR executable metadata and audits prerequisites for the requested research repositories; it does not establish engine/game behavior.
 
-[T021](../tasks/T021-public-message-reencoding.md) independently checks public profile re-encoding: all 81,272 records / 4,331,660 canonical bytes are byte-exact for this corpus, with no text-code changes. An exhaustive generated fixture separately exposes the unsupported-value alias while keeping its original span. Unmapped tables have no canonical whole hash, and all 51 actual unsupported slots remain unknown/outside the public text draw route. This qualifies finite public encoding behavior, preserving original source identity and the command-length conflict; installed renderer/HD glyph behavior and complete languages remain unqualified.
+T017 inspects all 110 non-font message BAR candidates in the matched `msg/` inventory: 81,272 encoded records / 4,331,660 bytes and 4,231,983 lossless system tokens independently match pinned readers/models. There are 485 uses of a command whose record-reader and decoder arities disagree; current spans still match, while runtime semantics remain unknown.
 
-[T024](../tasks/T024-bc3-numerics.md) isolates HD BC3 arithmetic with 137,216 authored blocks / 2,195,456 pixels and unchanged, pinned Microsoft decode methods. Normalized interpolation before nearest UNORM8 quantization matches WIC for the generated corpus and all four retained source DDS images / 1,867,776 pixels; the endpoint-first image-rs profile still differs at 826,282 source pixels. The diagnostic preserves both results and selects no product profile or tolerance. An explicit profile integration, installed packed channels/filtering and glyph/UV/advance observations remain required.
+The 125 candidate `msg/` paths contain five western path-token groups and no `msg/jp` match; this does not prove absence of Japanese text under other resource names. Cumulative source inspection is 187 unique originals, 168 BAR tables / 407 records parsed and 158 tables / 292 records independently compared.
 
-[T025](../tasks/T025-explicit-bc3-profile.md) integrates explicit `bc3_normalized_nearest_rgba8_v1` behind common image admission. Opt-in is `dds_pixel_decode_profile` in an image-enabled source-bound selection; missing profile preserves default behavior. PNG always reports its actual pinned codec. Actual-library boundary output matches both retained oracles; fresh native comparison matches all 19 selected source images / 14,974,976 pixels exactly. The legacy report remains byte-identical to T023, with its historical DDS FAIL preserved separately. This qualifies finite CPU pixels, while installed channel/glyph/filtering/UV/advance behavior remains unqualified.
+No Unicode, glyph/spacing or full-language gate is passed. See [T017](../tasks/T017-message-tokens-and-dependencies.md).
 
-[T029](../tasks/T029-model-skeleton.md) adds explicit model structure inspection: three newly checked originals (676,448 bytes) and all nine replacements (20,732,400 bytes) independently match storage reconstruction. All three BAR tables/ten records and five linked model blocks/235 bones/nine group headers match independent scalar reads. Prior private JSON research reports contain none of these original/replacement payload fingerprints; cumulative unique coverage is 190 originals/35 replacements, with 171 BAR tables/417 records parsed and 161 tables/302 records independently compared. Competing bone header views and raw float bits remain separate from mesh/transform semantics. See [model inspection](model-inspection.md) for bounds, opt-in behavior and unresolved prerequisites.
+[T018](../tasks/T018-international-text-profile.md) adds an explicitly requested International-system representation: ordered content for the same 81,272 records / 4,092,396 Unicode scalars / 877 complex symbols matches unchanged public decoding. Every source span remains available; 51 unsupported slots and generic-table unknowns are retained.
+
+The generated full-profile oracle also checks a public unsupported-value alias without rewriting its source byte. This qualifies the stated representation, not installed font/glyph semantics, runtime command behavior or either complete language surface. Missing profile keeps Unicode inspection disabled.
+
+[T020](../tasks/T020-font-cell-candidates.md) independently checks 18 explicit font image/spacing pair hypotheses: 6,772 spacing-indexed cell candidates / 3,626,496 cropped pixels match exact pinned draw-method coordinates, palette lanes, source table bytes and independent RGBA crops. Pairing, language selection and spacing units remain unqualified.
+
+The source-code candidate API preserves original identities; it does not invert Unicode or bypass the public decode/re-encode route. Missing spacing, incomplete atlas cells, aliased banks and substituted icon cases are rejected. No new unique original coverage or in-game rendering equivalence is claimed.
+
+[T021](../tasks/T021-public-message-reencoding.md) independently checks public profile re-encoding: all 81,272 records / 4,331,660 canonical bytes are byte-exact for this corpus, with no text-code changes. An exhaustive generated fixture separately exposes the unsupported-value alias while keeping its original span.
+
+Unmapped tables have no canonical whole hash, and all 51 actual unsupported slots remain unknown/outside the public text draw route. This qualifies finite public encoding behavior, preserving original source identity and the command-length conflict; installed renderer/HD glyph behavior and complete languages remain unqualified.
+
+[T024](../tasks/T024-bc3-numerics.md) isolates HD BC3 arithmetic with 137,216 authored blocks / 2,195,456 pixels and unchanged, pinned Microsoft decode methods. Normalized interpolation before nearest UNORM8 quantization matches WIC for the generated corpus and all four retained source DDS images / 1,867,776 pixels; the endpoint-first image-rs profile still differs at 826,282 source pixels.
+
+The diagnostic preserves both results and selects no product profile or tolerance. An explicit profile integration, installed packed channels/filtering and glyph/UV/advance observations remain required.
+
+[T025](../tasks/T025-explicit-bc3-profile.md) integrates explicit `bc3_normalized_nearest_rgba8_v1` behind common image admission. Opt-in is `dds_pixel_decode_profile` in an image-enabled source-bound selection; missing profile preserves default behavior. PNG always reports its actual pinned codec.
+
+Actual-library boundary output matches both retained oracles; fresh native comparison matches all 19 selected source images / 14,974,976 pixels exactly. The legacy report remains byte-identical to T023, with its historical DDS FAIL preserved separately. This qualifies finite CPU pixels, while installed channel/glyph/filtering/UV/advance behavior remains unqualified.
+
+[T029](../tasks/T029-model-skeleton.md) adds explicit model structure inspection: three newly checked originals (676,448 bytes) and all nine replacements (20,732,400 bytes) independently match storage reconstruction. All three BAR tables/ten records and five linked model blocks/235 bones/nine group headers match independent scalar reads.
+
+Prior private JSON research reports contain none of these original/replacement payload fingerprints; cumulative unique coverage is 190 originals/35 replacements, with 171 BAR tables/417 records parsed and 161 tables/302 records independently compared. Competing bone header views and raw float bits remain separate from mesh/transform semantics. See [model inspection](model-inspection.md) for bounds, opt-in behavior and unresolved prerequisites.

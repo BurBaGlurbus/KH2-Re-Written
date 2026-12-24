@@ -1,10 +1,14 @@
 # T1207: the game's title offers New Game and Sandbox
 
-- ID: T1207
-- Gate: P11 story progression (#189); 1.1 title flow
-- Owner: Claude for burba
-- Prerequisites: T381 (sandbox title), T1040 / T1205 (New Game image and story mode)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 50a77a1e
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1207 |
+| **Gate** | P11 story progression (#189); 1.1 title flow |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T381 (sandbox title), T1040 / T1205 (New Game image and story mode) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 50a77a1e |
 
 ## Request
 

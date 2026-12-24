@@ -1,5 +1,7 @@
 # T721 — Limits: their own camera cuts and sound banks, the world guests' limits
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba (through the project coordinator): "all the limits work perfectly ... all the
 camera movement animations and attacks all 1:1", sounds and controls included; limit code only (a summons thread
 ran beside this one). Gate: none advanced. Prerequisites: the party limits (T203), Limit Form's (T210, T218,

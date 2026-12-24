@@ -1,5 +1,7 @@
 # T133 — Enemy AI from the executable's own scripts
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project thread. Gate: enemy AI
 (not passed). Prerequisites: T125 (Dusk and Soldier approximations), the Steam
 build 15194255 executable analysis kept in private local storage. Build identity:

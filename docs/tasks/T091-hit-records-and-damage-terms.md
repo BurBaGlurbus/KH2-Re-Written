@@ -1,5 +1,7 @@
 # T091 — Hit records, level rows and the ability terms of damage
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gates P18/P21 (test-room scope). Starts from T090 (`d976699`). User request: rewrite the ability and combo system 1:1; this is stage 2, damage and being hit.
 
 ## Prerequisites / source

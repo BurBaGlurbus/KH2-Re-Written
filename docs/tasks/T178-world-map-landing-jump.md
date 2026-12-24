@@ -1,5 +1,7 @@
 # T178 — World map: the landing jump opens the field
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude (thread "World map rewrite"), 2026-10-17. Issue #87 / #89
 (part of #81). Gate: none passed; PROGRESS toward the world map work.
 Prerequisites: T173 (the landing menu and its targets), T177. Branch

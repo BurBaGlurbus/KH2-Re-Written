@@ -1,10 +1,14 @@
 # T900 — Gummi flight: lasers and ring lasers drawn by program 240; enemy shots held near the rail and faded (#142)
 
-- **ID:** T900
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (Gummi thread, 2026-11-26)
-- **Prerequisites:** T872
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900` off local main 81dfb285
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T900 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (Gummi thread, 2026-11-26) |
+| **Prerequisites** | T872 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/gummi-900` off local main 81dfb285 |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\gummi-20261126\out\`:
 - `g900a.txt`, `g900c.txt` (program table records 239..242 at 0x14077e4b0.., 0x50 bytes each: name, update +8, draw +0x18, create +0x30; names "pppRyjMegaBirthUserCtrl2" (240) and "pppE?DrawShipoly" (241));

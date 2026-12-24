@@ -1,5 +1,7 @@
 # T298 — A long session's cleanup: effects, forms, sounds and caches; the map's chunks merged
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("make a sophisticated garbage collection system for game
 because effects get stacked up over time ... my brother drive forms effect kept lasting after rounds and certain rooms in worlds
 are also not optimized and laggy"). Gate: P30 performance engineering; no gameplay gate is inferred. Prerequisites: T236, T237

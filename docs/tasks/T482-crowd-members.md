@@ -1,5 +1,7 @@
 # T482 — Crowds: members that run, scatter, leave and turn into enemies (#186)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator ("continue" on #186).
 Follows T481. Gate: field objects and battle (P19/P24 work); no gameplay gate moves. Build: local
 `main` at `7bb7940c` plus this change, built and checked in a private export of HEAD (the shared folder

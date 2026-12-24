@@ -1,10 +1,14 @@
 # T857 — Gummi flight: calls 3:93–95, 3:98, 3:106, 3:114, 3:135, 3:166, 3:167; objects 524, 1401, 1402 run (#142)
 
-- **ID:** T857
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 27)
-- **Prerequisites:** T855
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125w`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T857 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 27) |
+| **Prerequisites** | T855 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125w` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r27d` (the nine wrappers and their routines);

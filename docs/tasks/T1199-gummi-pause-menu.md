@@ -1,5 +1,7 @@
 # T1199 — The Gummi flight's pause menu (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("work on issues"). Gate: the Gummi
 flight (#142, #164's checklist row "Pause menu (0x33, 9 rows on gm_ps.2ld)"); no gate moves. Prerequisites: T1173
 (the opening), the three-row lists of `visual::gummi_list`. Build identity: local `main` at `af9b97cb` plus this

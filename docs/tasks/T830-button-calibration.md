@@ -1,10 +1,14 @@
 # T830 — Game Settings' Button Calibration (CPadCalibration) and a per-pad remap (#188)
 
-- **ID:** T830
-- **Gate:** G-UI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 14)
-- **Prerequisites:** T827 (Game Settings' Display Resolution), T256 (PC controls)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T830 |
+| **Gate** | G-UI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 14) |
+| **Prerequisites** | T827 (Game Settings' Display Resolution), T256 (PC controls) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\`:
 - `t188\pad-calibration-spec.md` (the page's states, tables and messages);

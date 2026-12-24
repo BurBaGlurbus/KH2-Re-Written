@@ -1,5 +1,7 @@
 # T253 — The file menu's message window from save.2ld (issue #80)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue working on more
 issues"). Gate: development of the title and test room; no final gameplay acceptance is
 inferred. Prerequisites: T155 (file menu), T251. Build identity: local `main` after `4a1b4a8`,

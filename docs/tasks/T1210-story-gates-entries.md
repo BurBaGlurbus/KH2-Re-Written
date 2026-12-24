@@ -1,10 +1,14 @@
 # T1210: story gates play their area entry's event and flag; terminals, Ansem's computer and Port Royal's helm checked
 
-- ID: T1210
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1208 (field gates and talk points), T1209 (START_1)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 03a653d3
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1210 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1208 (field gates and talk points), T1209 (START_1) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 03a653d3 |
 
 ## Problem
 

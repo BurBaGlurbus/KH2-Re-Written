@@ -1,5 +1,7 @@
 # T1139 — Port Royal: the medal chest takes Sora's medals back (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the enemy script engine's natives in the test room only; no gate moves. Prerequisites: T321 (the medals), T1123
 (the natives that still answered 0). Build identity: local `main` at `b96c6fd2` plus this change, Rust 1.99.0 Windows

@@ -1,5 +1,7 @@
 # T100 — Merge every work branch into main
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: none (repository housekeeping; no gameplay gate advances). Starts from `main` at `5c6e271` (the current-state summary). User request: once every other thread had stopped, combine all the branches into `main` so the separate clones are no longer needed.
 
 ## Source

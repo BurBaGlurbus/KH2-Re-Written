@@ -1,5 +1,7 @@
 # T483 — King Mickey after Sora's fall (#187)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba through the project coordinator (issue #187). Gate:
 battle and game over (P19/P23 work); no gameplay gate moves. Build: local `main` at `420b6e73` plus
 this change, built and checked in a private export of HEAD. Source: the selected Steam KH2FM build

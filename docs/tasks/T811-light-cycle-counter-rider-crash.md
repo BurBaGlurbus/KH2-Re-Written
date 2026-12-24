@@ -1,10 +1,14 @@
 # T811 — Light Cycle: who raises the riders' count signal, and the rider's crash motion (#169)
 
-- **ID:** T811
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 3)
-- **Prerequisites:** T540 (the Light Cycle race)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T811 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 3) |
+| **Prerequisites** | T540 (the Light Cycle race) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\aabe0-ecx.txt` (every caller of FUN_1403aabe0 with its ECX), `out\lc\` (FUN_140419d10, FUN_140419e70), `out\lc2\` (FUN_1403b5bf0, FUN_1403f8c60), `out\sb.txt` (the vtable holding FUN_140419d10).
 

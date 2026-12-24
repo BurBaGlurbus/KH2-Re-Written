@@ -1,5 +1,7 @@
 # T600 — The ending's Save: the wipe, the save list, then the title with the Theater
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #180. Gate: development of the
 ending flow; no final gate is inferred. Prerequisites: T500 (ending, Theater), T595 (the ending's questions, the
 fight-to-Save chain), T433 (one window). Build identity: detached worktree from local `main` `ea00f8d5` (first

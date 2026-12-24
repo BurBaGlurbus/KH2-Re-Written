@@ -1,5 +1,7 @@
 # T006 — source-bound candidate name coverage
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-03 local / 2026-10-04 UTC. P07 dependency discovery lead. Prerequisites: storage inspection `d69f74f`, source manifest after T005, pinned OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`. Execution remains authorized; source stays unqualified. No runtime/name semantic pass is asserted.
 
 `tools/Compare-CandidateNames.ps1` reads only the audited KH2 catalog/constants and KH2-specific generation rules from `EgsTools.cs`. It constructs exact UTF-8 MD5 candidates with the standard .NET hash API, checks the unchanged upstream pin/files, binds each of six actual HED content hashes to the private manifest, and retains each package/ordinal/hash/offset/size with a candidate name. Candidate collisions abort; all semantic verification flags remain false. No other collection game's dictionary is added. The catalog is not copied into Rust or Git; output rejects source/Git/link ancestors and existing files.

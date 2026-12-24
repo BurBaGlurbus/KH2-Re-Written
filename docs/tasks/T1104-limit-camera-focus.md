@@ -1,5 +1,7 @@
 # T1104 — Limit camera events: SeqFocus, and op 0x3C (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: party limits (P15 work) in the test room only; no gameplay gate moves. Prerequisites: T721 (limit cameras),
 T1085 (Tron's limit props), the cutscene depth-of-field pass (`visual::focus`). Build identity: local `main` at

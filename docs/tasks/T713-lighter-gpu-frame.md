@@ -1,5 +1,7 @@
 # T713 — A lighter GPU frame at the owner's settings, same picture
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba: at max settings the GPU reached about 80 °C and the CPU about 90%. Goal: find what
 costs most and cut it without changing the picture. Gate: presentation only (no rule changes). Prerequisites:
 T449, T707. Build identity: local `main` after `120f691a`, package 0.1.2, release builds with `perf-diag`. Source:

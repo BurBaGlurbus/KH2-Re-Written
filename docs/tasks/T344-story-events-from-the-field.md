@@ -1,5 +1,7 @@
 # T344 — An area's story events start from the field (first step, behind a switch)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("commit to local main and continue working on issues on guthub"). Issue #25.
 Gate: development of the story in the test room; no final gate is inferred. Prerequisites: T323, T324, T328. Build identity: local `main` after
 `1b6929d` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra

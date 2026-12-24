@@ -1,5 +1,7 @@
 # T1194 — OpenKH mods: optional parts, `raw/` records, `required: true`, Lua-only marks; the KH1 texture-size lead
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator (items 8 to 10 of the OpenKH report's
 list: close the last OpenKH mod gaps in docs/mods.md, check the gray-face lead from OpenKH commit a6b382d, and mark
 Lua-only mods). Gate: development of mods (an addition of the rewrite); no gate moves. Prerequisites: T731-T735,

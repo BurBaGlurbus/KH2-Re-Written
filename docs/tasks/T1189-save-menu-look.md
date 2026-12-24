@@ -1,5 +1,7 @@
 # T1189 — The save and load screens' original look
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator, with four screenshots: the installed
 game's save point menu (top rows, then the file list) and the rewrite's same two screens. Gate: none moves.
 Prerequisites: the file menu (`save::menu`, `visual::file_menu`, survey S6), the camp's help, glove and LightCur

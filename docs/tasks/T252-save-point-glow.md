@@ -1,5 +1,7 @@
 # T252 — The save point's glow and its pulse while Save heals (issue #139)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue working on more
 issues"). Gate: development of the test room only; no final gameplay acceptance is inferred.
 Prerequisites: T211 (save points), T251. Build identity: local `main` after `b52312b`, package

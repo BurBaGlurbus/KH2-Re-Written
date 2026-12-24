@@ -1,15 +1,13 @@
 # T1287: crash log and crash dialog
 
-- Gate: owner request 2026-12-13: "a comprehensive crash log system, with a
-  Windows dialog and a copy error code, with also a crash log.txt with all
-  the info on why it crashed". A rewrite feature, not part of the original
-  game; no gameplay gate moves.
-- Owner: crash log thread, 2026-12-13.
-- Prerequisites: T433 (one window host: the parts run in the launcher's
-  process or its child), T1160 (Graphics API setting).
-- Build/source identity: dev build of local main at 9c175274 plus this
-  change; the installed Steam KH2FM PC build, selected-source validated by
-  the room run (source manifest 02, arena config 07).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request 2026-12-13: "a comprehensive crash log system, with a Windows dialog and a copy error code, with also a crash log.txt with all the info on why it crashed". A rewrite feature, not part of the original game; no gameplay gate moves. |
+| **Owner** | crash log thread, 2026-12-13. |
+| **Prerequisites** | T433 (one window host: the parts run in the launcher's process or its child), T1160 (Graphics API setting). |
+| **Build/source identity** | dev build of local main at 9c175274 plus this change; the installed Steam KH2FM PC build, selected-source validated by the room run (source manifest 02, arena config 07). |
 
 ## What was built
 

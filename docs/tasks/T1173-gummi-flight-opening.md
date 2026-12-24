@@ -1,5 +1,7 @@
 # T1173 — The Gummi flight's opening: the approach camera, the launch, the fades and the route's sound (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the Gummi flight (#142); no gate moves. Prerequisites: T1170, T1172.
 Build identity: local `main` at `7ef8b1b5` plus this change, Rust 1.99.0 Windows MSVC, a release build (another

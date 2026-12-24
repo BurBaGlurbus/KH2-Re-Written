@@ -1,9 +1,13 @@
 # T1326: Gummi flight view change (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T438 (the rail camera), T541 (the ship's movement), T1315 (gun parts).
-- Build/source identity: local main after 41c13159; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T438 (the rail camera), T541 (the ship's movement), T1315 (gun parts). |
+| **Build/source identity** | local main after 41c13159; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

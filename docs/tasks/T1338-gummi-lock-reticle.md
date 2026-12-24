@@ -1,9 +1,13 @@
 # T1338: Gummi lock-on reticle and its screen units (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1337 (missile guns and the lock-on).
-- Build/source identity: local main after d7dd647c; installed Steam KH2FM PC exe, selected source validated at the runs.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1337 (missile guns and the lock-on). |
+| **Build/source identity** | local main after d7dd647c; installed Steam KH2FM PC exe, selected source validated at the runs. |
 
 ## What the executable does
 

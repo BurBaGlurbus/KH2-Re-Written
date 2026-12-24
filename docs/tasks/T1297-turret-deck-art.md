@@ -1,9 +1,13 @@
 # T1297: the wrapping gun's own command-menu art (#195)
 
-- Gate: #195 (Christmas Town, nm10's turret)
-- Owner: issues pass 2026-12-14
-- Prerequisites: T1289 (the gun's Shoot row)
-- Build/source identity: local main after cdc782ab; KH2FM Steam PC exe, selected source validated at every run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #195 (Christmas Town, nm10's turret) |
+| **Owner** | issues pass 2026-12-14 |
+| **Prerequisites** | T1289 (the gun's Shoot row) |
+| **Build/source identity** | local main after cdc782ab; KH2FM Steam PC exe, selected source validated at every run |
 
 ## Why
 

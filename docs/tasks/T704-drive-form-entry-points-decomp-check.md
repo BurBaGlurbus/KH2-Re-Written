@@ -1,5 +1,7 @@
 # T704 — Drive form entry points checked against the PS2 decomp's names
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, briefed by the project coordinator for burba (five decomp-guided briefs; T704 is Drive
 forms and Limit Form, kept to entry points because another thread owns Drive forms work). Gate: development of the
 test room's Drive forms; no final gate is inferred. Prerequisites: T108, T113, T560, T573. Build identity: local

@@ -1,5 +1,7 @@
 # T562 — World map: entering without the long black hold; the objects' own vertex colours and glow
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project chat ("some glows and some world effects are still not 1:1
 and when going into the world map it loads for 2 seconds before fading in it should be instant as this is a ps2
 game"), handed over by the project's coordinator session. Gate: development of the world map program and the shared

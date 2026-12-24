@@ -1,9 +1,13 @@
 # T816 — The battle state holds while a limit runs (#163)
 
-- **ID:** T816
-- **Gate:** G-BATTLE, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 6)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T816 |
+| **Gate** | G-BATTLE, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 6) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\bs`, `bs2.txt`, `bs3` (FUN_1403ab6f0, FUN_1403d8ad0, FUN_1403c5bd0, FUN_1403c5440, FUN_1403d8a90, FUN_1403d83e0).
 

@@ -1,5 +1,7 @@
 # T074 — The test room on the exe's own pad and keyboard tables
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T073. User request: controller controls 1:1.
 
 ## Prerequisites / source

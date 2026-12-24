@@ -1,5 +1,7 @@
 # T417 — The lock-on reticle's side panel over medal and present carriers
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "yes keep going"). Issue #53 (the reticle's side panel). Gate: development of the lock-on HUD in the test room; no final gate is inferred.
 Prerequisites: T170, T382. Build identity: branch `issue-53-side-panel` from local `main` at `446cf1a` plus this change, rebased onto `main`, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

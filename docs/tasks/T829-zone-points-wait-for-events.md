@@ -1,10 +1,14 @@
 # T829 — Zone points stand still while an event is current; the Light Cycle riders spawn after the start event (#169)
 
-- **ID:** T829
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 13)
-- **Prerequisites:** T828, T638 (missions wait for the spawns)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125h`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T829 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 13) |
+| **Prerequisites** | T828, T638 (missions wait for the spawns) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125h` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - FUN_1403ff000 (`r13f`) and FUN_1403abc80 (`r13c`), with the references in `r13d.txt` and `r13e.txt`;

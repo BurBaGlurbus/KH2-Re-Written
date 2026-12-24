@@ -1,5 +1,7 @@
 # T1123 — `sheet_level` answers Sora's level; the other natives that answer 0 (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gate moves. Prerequisites: the enemy sheet traps
 (`enemy::traps::sheet`). Build identity: local `main` at `2c14fb87` plus this change, Rust 1.99.0 Windows MSVC, a

@@ -1,5 +1,7 @@
 # T272 — Group entities that appear around Sora or within a radius
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T270 (group pop-in and waves), T190 (the free-point
 search FUN_1403f3fa0 / FUN_1403f4080 translated for the scripts' `bg_get_random_pos`). Build identity: local `main`

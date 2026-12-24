@@ -1,5 +1,7 @@
 # T204 — Summons from the second deck
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-20, requested by burba in the project chat (follow-on to T202/T203:
 "then look at summons"; routines recovered with Ghidra MCP on the installed executable).
 Gate: development of the test room only; no final gameplay acceptance is inferred.

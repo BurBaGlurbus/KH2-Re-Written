@@ -1,5 +1,7 @@
 # T1153 — Gummi flight: the homing shot's ribbon is drawn, turned and kept in the rail's space (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the Gummi flight in the test room only; no gate moves. Prerequisites: T900-T903 (the flight's shots and their
 effects), T1149 (the goal's white flash). Build identity: local `main` at `239192bf` plus this change, Rust 1.99.0

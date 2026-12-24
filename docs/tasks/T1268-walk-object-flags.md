@@ -1,10 +1,14 @@
 # T1268: the story walk uses objects whose scripts set story flags (the Final Mix mushrooms)
 
-- ID: T1268
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1267
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 660aa629
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1268 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1267 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 660aa629 |
 
 ## Ask
 

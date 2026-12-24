@@ -1,5 +1,7 @@
 # T711 — Menus drawn as they are on ultrawide, in a black 16:9 frame
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba's correction to T710: widening to ultrawide must not change menus or HUDs at
 all, nor add a stretching effect. Gate: presentation only. Prerequisites: T708, T710. Build identity: local `main`
 after `800d94ff`, package 0.1.2. Source: the selected Steam KH2FM build, validated by each run; the install was

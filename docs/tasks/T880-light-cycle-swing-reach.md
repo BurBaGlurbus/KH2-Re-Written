@@ -1,10 +1,14 @@
 # T880 — Light Cycle: where Sora's swings reach, the left swing's stick, and an aimed-swing test aid (#169)
 
-- **ID:** T880
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 35)
-- **Prerequisites:** T540, T834, T836, T838, T840
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T880 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 35) |
+| **Prerequisites** | T540, T834, T836, T838, T840 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r35g.txt` (every instruction on +0xb50: FUN_1403b2340 writes it as a pair, FUN_1404034b0 and FUN_140403d70 move by it, FUN_140403550 and FUN_140403be0 test its sign).
 

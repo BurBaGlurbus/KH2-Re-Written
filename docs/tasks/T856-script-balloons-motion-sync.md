@@ -1,10 +1,14 @@
 # T856 — Script message balloons in the room; `message_is_end`; `obj_motion_sync` / `unsync` (#61)
 
-- **ID:** T856
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 27)
-- **Prerequisites:** T853 (the service gap list), the field tutorial window (T520)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125w`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T856 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 27) |
+| **Prerequisites** | T853 (the service gap list), the field tutorial window (T520) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125w` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r27a` (FUN_1403bb2d0), `r27b` (FUN_140393760, FUN_1403bb0e0);

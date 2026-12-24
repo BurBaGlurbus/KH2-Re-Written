@@ -1,5 +1,7 @@
 # T500 — Event opcodes, pre-rendered movies, the Theater, the ending and New Game's story start
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07/08, requested by burba in the project thread ("start working on the new github issues"; this thread took #177, #178, #179, #180 and #189). Gate: event playback, movies, title modes and story flow; no final gate is inferred.
 Prerequisites: T099 (the Roxas and Axel event), T364–T368 (#25 story signals), T072 (New Game dialog), T433 (one window). Build identity: branch `story-cutscenes` from local `main` (rebased on `58415b5a`), package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read (the movies included: the exe writes deciphered headers back into its movie files while playing; the rewrite never writes them).
 

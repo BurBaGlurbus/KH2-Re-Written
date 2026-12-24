@@ -1,10 +1,14 @@
 # T1308 — Opt-in compressed (BC3) upload of the map HD images
 
-- **ID:** T1308
-- **Gate:** none moved (opt-in rewrite load path; off by default, where no file choice, rule or pixel changes)
-- **Owner:** Claude (project thread, owner's approval 2026-12-15 via the project coordinator of the load-and-render review's "Trial compressed uploads on eligible static maps")
-- **Prerequisites:** T1304P (load and render review), T237 (map HD images are region crops), T024 (the CPU BC3 decode, `normalized_bc3_blocks`), T1066 (GPU memory)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `419b21d4` (before) and this change on it (after), release builds in a private tree of their own; the commit sits on `375b3cac` (T1306, T1307), whose borrowed-levels `mipped_region_image` only changed this change's fallback call
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1308 |
+| **Gate** | none moved (opt-in rewrite load path; off by default, where no file choice, rule or pixel changes) |
+| **Owner** | Claude (project thread, owner's approval 2026-12-15 via the project coordinator of the load-and-render review's "Trial compressed uploads on eligible static maps") |
+| **Prerequisites** | T1304P (load and render review), T237 (map HD images are region crops), T024 (the CPU BC3 decode, `normalized_bc3_blocks`), T1066 (GPU memory) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `419b21d4` (before) and this change on it (after), release builds in a private tree of their own; the commit sits on `375b3cac` (T1306, T1307), whose borrowed-levels `mipped_region_image` only changed this change's fallback call |
 
 Private evidence (outside the checkout): run folders (`summary.json`, `stderr.txt`, `run.jsonl`, captures) under `%USERPROFILE%\kh2-bc3-out\runs`; the timing build's patch is not kept in Git.
 

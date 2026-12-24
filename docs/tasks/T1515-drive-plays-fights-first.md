@@ -1,11 +1,14 @@
 # T1515: Test aid: the story drive plays a room's fight before it stands in for it (#221)
 
-- ID: T1515
-- Gate: P11 story progression (#221, item 3: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497 (played talks, gates, lock-on), T1511, T1514
-- Build/source identity: KH2RW from local main at 03f1f8cf plus this change (test build
-  `binG2`); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1515 |
+| **Gate** | P11 story progression (#221, item 3: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497 (played talks, gates, lock-on), T1511, T1514 |
+| **Build/source identity** | KH2RW from local main at 03f1f8cf plus this change (test build `binG2`); no exe reading in this task |
 
 ## What it is
 

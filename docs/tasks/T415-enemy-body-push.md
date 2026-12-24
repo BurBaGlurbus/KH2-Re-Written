@@ -1,5 +1,7 @@
 # T415 — Battle enemies push each other apart
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "yes keep going"). Issue #155 (body pushes, enemy against enemy). Gate: development of enemy movement in the test room; no final gate is inferred.
 Prerequisites: T260. Build identity: branch `issue-155-enemy-push` from local `main` at `370495b` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

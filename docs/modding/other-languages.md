@@ -1,4 +1,20 @@
-# Code mods in C and other languages
+<h1 align="center">Code mods in C and other languages</h1>
+
+<p align="center">
+  <b>What a module has to be, a C header for the whole host API, and a small mod in C.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
 
 A code mod is a WebAssembly module. The game does not care what language made it: it
 looks at what the module imports and exports, and nothing else. This page says what a

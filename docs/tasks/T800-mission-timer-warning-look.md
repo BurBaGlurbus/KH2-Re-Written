@@ -1,10 +1,14 @@
 # T800 — The mission timer's warning look (#174, #175)
 
-- **ID:** T800
-- **Gate:** G-HUD (mission widgets), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T554 (the mission timer and its readout), T615 (the stopwatch), T701 (the widgets' warning slots)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T800 |
+| **Gate** | G-HUD (mission widgets), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T554 (the mission timer and its readout), T615 (the stopwatch), T701 (the widgets' warning slots) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\` (the YS::MISSION_TIMER vtable dump) and the earlier decompiles in `research\decomp-guided-20261114\t701\d\vt\` (FUN_1403fa560, FUN_1403a4620, FUN_14018d830) and `research\duel-ui-20261029\out\d5`, `d7` (FUN_14017aef0, FUN_14018d0e0, FUN_14018d140, FUN_14018d1b0). Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\`.
 

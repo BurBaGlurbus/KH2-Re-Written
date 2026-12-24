@@ -1,5 +1,7 @@
 # T412 — A jump into a ceiling ends its rise
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues", then "keep working on them"). Issue #155 (the head bump, obj+0x120 bit 22). Gate: development of movement in the test room; no final gate is inferred.
 Prerequisites: T217, T219, T264. Build identity: branch `issue-155-head-bump` from local `main` at `ee8b869` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

@@ -1,5 +1,7 @@
 # T191 — The eight most recent hit effects stay, the displaced one fades (issue #107)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-18, requested by burba in the project chat (issue #107, found
 while tracing T185). Gate: development of the test room only; no final gameplay
 acceptance is inferred. Prerequisites: T150, T180, T185. Build identity: branch

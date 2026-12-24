@@ -1,5 +1,7 @@
 # T1112 — Bosses play the object cameras their scripts start (#156)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) in the test room only; no gameplay gate moves. Prerequisites: T722 (summons play their
 object cameras), the enemy script VM's camera services (1:157 / 1:164 recorded as `CameraStart`). Build identity:

@@ -1,5 +1,22 @@
-# kh2mod: the code mod SDK for Kingdom Hearts II Re:Written
+<h1 align="center">kh2mod: the code mod SDK for Kingdom Hearts II Re:Written</h1>
 
+<p align="center">
+  <b>Safe Rust bindings for host API v1.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../../docs/mods.md">Mods</a> ·
+  <a href="../../docs/modding/README.md">Modding</a> ·
+  <a href="../../docs/modding/tutorial.md">Tutorial</a> ·
+  <a href="../../docs/modding/cookbook.md">Cookbook</a> ·
+  <a href="../../docs/modding/api-reference.md">API reference</a> ·
+  <a href="../../docs/modding/testing.md">Testing</a> ·
+  <a href="../../docs/modding/publishing.md">Publishing</a> ·
+  <a href="../../docs/modding/MOD-TERMS.md">Terms</a>
+</p>
+
+> [!IMPORTANT]
 > **Terms for every code mod.** Publish your mod's source under an open-source license,
 > and keep it free: never sold, never paywalled, never paid early access. Post it
 > anywhere (GameBanana, Game Jolt, Nexus Mods, GitHub, ...). Never include another

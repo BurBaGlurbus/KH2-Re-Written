@@ -1,11 +1,14 @@
 # T1432: An event whose subtitle text is missing plays without it (#189)
 
-- ID: T1432
-- Gate: P11 story progression (#189), Stage C
-- Owner: Claude for burba (story thread, worktree story-189d)
-- Prerequisites: T1430
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d289f824 plus this change, worktree `story-189d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1432 |
+| **Gate** | P11 story progression (#189), Stage C |
+| **Owner** | Claude for burba (story thread, worktree story-189d) |
+| **Prerequisites** | T1430 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d289f824 plus this change, worktree `story-189d` |
 
 ## Question
 

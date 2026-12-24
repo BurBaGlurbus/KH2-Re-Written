@@ -1,10 +1,14 @@
 # T872 — Gummi flight: the enemies' shots and their guns' flashes drawn from `60gb_effect.bar` (#142)
 
-- **ID:** T872
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 34)
-- **Prerequisites:** T871
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T872 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 34) |
+| **Prerequisites** | T871 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126d` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r34a`, `r34b` (the shots' draw lists and their writers: FUN_14021f140 / FUN_14021f2a0 / FUN_14021f210 / FUN_14021e970 for kind 0x21, FUN_14021fad0 / FUN_14021fd40 for 0x22, FUN_140220c60 for 0x24);

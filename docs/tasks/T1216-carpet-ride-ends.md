@@ -1,5 +1,7 @@
 # T1216 — The Jafar fight's carpet ride ends in the next place (#194)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1216
 - Gate: Agrabah's carpet ride; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass: "keep working on github issues until they are all closed")

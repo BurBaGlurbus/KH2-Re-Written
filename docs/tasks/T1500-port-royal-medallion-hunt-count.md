@@ -1,12 +1,14 @@
 # T1500: Port Royal 2's medallion hunt needs three medallions (#221's open question)
 
-- ID: T1500
-- Gate: P11 story progression (#221, item 5: open questions against the exe)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T318 (mission scripts run in the VM), T1463 (the drive's flag stand-in), T1465
-  (where the question came up)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 to T1497 (test build `binZ`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1500 |
+| **Gate** | P11 story progression (#221, item 5: open questions against the exe) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T318 (mission scripts run in the VM), T1463 (the drive's flag stand-in), T1465 (where the question came up) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 to T1497 (test build `binZ`) |
 
 ## Question
 

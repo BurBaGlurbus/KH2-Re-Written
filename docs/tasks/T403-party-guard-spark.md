@@ -1,5 +1,7 @@
 # T403 — A party member's guard shows the attacker's own spark
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues"). Issue #67 (the party guard spark item). Gate: development of combat presentation in the test room; no final gate is inferred.
 Prerequisites: T186, T357. Build identity: branch `issue-67-guard` from local `main` at `01968ba` plus T401, T402 and this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

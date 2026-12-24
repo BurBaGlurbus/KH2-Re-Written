@@ -1,5 +1,7 @@
 # T540 — Space Paranoids: the Light Cycle race starts and runs
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08..09, requested by burba through the project thread (GitHub issue #169). Gate: Light Cycle race; no final gate is inferred.
 Prerequisites: T463 (the ride), T450 (minigame starter), T318 (mission scripts). Build identity: branch `gummi-lightcycle` from local `main` at `9a8e6333` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

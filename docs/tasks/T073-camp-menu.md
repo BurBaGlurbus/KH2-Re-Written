@@ -1,5 +1,7 @@
 # T073 — Camp (pause) menu top level in the test room; the exe's text layout
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (front-end scope). Starts from T072. User request: the pause menu 1:1, with sounds and controls.
 
 ## Prerequisites / source

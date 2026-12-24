@@ -1,12 +1,14 @@
 # T1506: A gate's signal and a world screen's answer are raised with argument 0, as the exe does (#221)
 
-- ID: T1506
-- Gate: P11 story progression (#221, item 1: one unbroken New Game run)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1497 (the drive takes gates by play), T1505
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); the exe read
-  with plain headless Ghidra (private, outside the checkout); KH2RW from local main at e1d714f5
-  plus this change (test build `binJ`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1506 |
+| **Gate** | P11 story progression (#221, item 1: one unbroken New Game run) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1497 (the drive takes gates by play), T1505 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); the exe read with plain headless Ghidra (private, outside the checkout); KH2RW from local main at e1d714f5 plus this change (test build `binJ`) |
 
 ## Fault
 

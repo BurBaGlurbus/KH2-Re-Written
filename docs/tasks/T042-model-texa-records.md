@@ -1,5 +1,7 @@
 # T042 — TEXA slot and frame graph records
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-08. Gates P02/P12/P13/P15 prerequisites. Previous T041 PROGRESS, starting clean `d016c0b` with verified external backup. Fidelity contract, milestones, unknowns, latest T041 and affected callers inspected; Ponytail/ECC retained. KH2FM only, Steam source read-only/quarantined; user reports never modded. No source writer, update, gameplay admission or publication.
 
 Build/source identity: candidate Steam build 15194255. PASS complete thirteen-file preflight/final hash, size, timestamp, path and role comparisons plus aggregate content identity; preflight matches T041's final source. Each actual probe freshly hashes the selected complete candidate. Exact source identities, data, names and personal paths remain private; source qualification remains quarantined. Rust/toolchain/dependencies remain locked with no new dependency. Existing T037 supplies independently qualified headers/sprite spans, storage/layout and routing prerequisites.

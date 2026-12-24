@@ -1,10 +1,14 @@
 # T1277: the story walk records what rooms offer on a second visit; the last battle's reset flag counted
 
-- ID: T1277
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1275, T1276
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 2e4deb77
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1277 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1275, T1276 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 2e4deb77 |
 
 ## Problem
 

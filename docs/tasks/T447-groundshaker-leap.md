@@ -1,5 +1,7 @@
 # T447 — Groundshaker's Leap: a made boss part plays its own motions
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("Groundshaker
 Leap"); follows T441 (where Leap was found gated on another object's range) and T446. Gate:
 combat and HUD (P19/P20 work); no gameplay gate moves. Prerequisites: T441, T442. Build: local

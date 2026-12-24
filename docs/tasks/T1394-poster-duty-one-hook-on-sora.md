@@ -1,11 +1,14 @@
 # T1394: Poster Duty counts one poster per leap (#189)
 
-- ID: T1394
-- Gate: P11 story progression (#189), Day 2 jobs (T1278's second resume item)
-- Owner: Claude for burba (story thread, worktree story-189)
-- Prerequisites: T1278, T1390
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW built
-  from local main at ee43beb5 plus T1390 to T1393 and this change, worktree `story-189`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1394 |
+| **Gate** | P11 story progression (#189), Day 2 jobs (T1278's second resume item) |
+| **Owner** | Claude for burba (story thread, worktree story-189) |
+| **Prerequisites** | T1278, T1390 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW built from local main at ee43beb5 plus T1390 to T1393 and this change, worktree `story-189` |
 
 ## Problem
 

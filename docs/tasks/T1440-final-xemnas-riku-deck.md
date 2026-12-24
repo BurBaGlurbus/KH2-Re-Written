@@ -1,10 +1,13 @@
 # T1440: Final Xemnas, Riku's side: the mode-12 deck, Attack and Dark Aura taken (#190)
 
-- Gate: #190 (boss reaction commands traced but never taken in a fight).
-- Owner: #190 thread 2026-12-19, through the project's coordinator.
-- Prerequisites: T1400 (Riku's side traced, blocked), T444 / T1060 (the laser crowd, Riku's Reflect 651).
-- Build/source identity: local main at 245af239 (worktree `wt/xemnas-riku-deck`); the installed Steam KH2FM PC
-  packages, selected source validated at each run. The install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (boss reaction commands traced but never taken in a fight). |
+| **Owner** | #190 thread 2026-12-19, through the project's coordinator. |
+| **Prerequisites** | T1400 (Riku's side traced, blocked), T444 / T1060 (the laser crowd, Riku's Reflect 651). |
+| **Build/source identity** | local main at 245af239 (worktree `wt/xemnas-riku-deck`); the installed Steam KH2FM PC packages, selected source validated at each run. The install was only read. |
 
 ## Question
 

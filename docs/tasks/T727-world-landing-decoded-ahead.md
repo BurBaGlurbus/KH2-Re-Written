@@ -1,5 +1,7 @@
 # T727 — A world decoded ahead from the world map's landing menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15, burba (through the project coordinator): "continue" after T725, whose open items
 named world entry from the world map. Gate: none advanced (load-time work). Prerequisites: the one-window host
 and its decode-ahead (T433), the world map's landing menu and field hand-over (#143), T725's Preload setting

@@ -1,5 +1,7 @@
 # T641 — Sora's ride apart from his push, the rider's edge refusal in the player solver, the start-up actions' flags
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator (batch A of burba's parallel issue threads). Issues #155 (the
 rest of FUN_1403b9090: Sora's ride, the members' rider branch, +0x7b8 bit 6, a run on a moving mesh) and #53 (the
 four actions built at start-up). Gate: development of object movement and the follow camera in the test room; no

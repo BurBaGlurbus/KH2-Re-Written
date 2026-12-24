@@ -1,10 +1,14 @@
 # T835 — Gummi flight: enemy shots fly and strike the ship; six more script calls (#142)
 
-- **ID:** T835
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 16)
-- **Prerequisites:** T833 (paths, gun timing)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125k`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T835 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 16) |
+| **Prerequisites** | T833 (paths, gun timing) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125k` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - gb::ENEMY_SHOT's table and methods (`r16a.txt`, `r16b`): the shared start FUN_14023e060, the step FUN_14023d8d0 (through FUN_14021ec90), the hit test FUN_14021ee20;

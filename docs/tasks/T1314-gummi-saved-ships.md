@@ -1,10 +1,13 @@
 # T1314: Saved Gummi ships fly from the save (#142)
 
-- Gate: #142 (Gummi Ship game mode), follows T1313.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1199 (ship select pages), T1256, T1313.
-- Build/source identity: local main after 41ac3342; installed Steam KH2FM PC exe, selected source validated at every
-  run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode), follows T1313. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1199 (ship select pages), T1256, T1313. |
+| **Build/source identity** | local main after 41ac3342; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

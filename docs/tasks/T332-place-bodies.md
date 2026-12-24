@@ -1,5 +1,7 @@
 # T332 — Rooms wear the place's bodies
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("yes do that": worlds switch costumes on their own). Gate: development
 of the field in the test room; no final gate is inferred. Prerequisites: T328 (`AreaSource::members`), T330, T331. Build identity:
 local `main` after `3586d7c` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was

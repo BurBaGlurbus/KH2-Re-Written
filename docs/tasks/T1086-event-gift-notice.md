@@ -1,5 +1,7 @@
 # T1086 — An area entry's gifts show their notice (#197)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the field's story entries in the test room; no final gameplay acceptance is inferred.
 Prerequisites: T558 (the entries' gifts), T334-T339 (the chests' windows). Build identity: local `main` at

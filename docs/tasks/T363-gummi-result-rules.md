@@ -1,5 +1,7 @@
 # T363 — Gummi result rules and tables
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread (the Gummi mode in pieces). Issue #142, piece 3 (the rules before any screen uses them). Gate: development of the Gummi rules; no final gate is inferred.
 Prerequisites: T362. Build identity: local `main` after T362 plus this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

@@ -1,5 +1,7 @@
 # T1124 — The field camera takes a limit view's field of view and roll, and eases them back (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the party limits and the field camera in the test room; no gate moves. Prerequisites: T1114 (the
 field camera comes back from a limit's last view). Build identity: local `main` at `8312a87d` plus this change, Rust

@@ -1,10 +1,14 @@
 # T832 — Gummi flight: G_EX200's object script runs on the field's interpreter (#142)
 
-- **ID:** T832
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 14)
-- **Prerequisites:** T826 (the stage script's zones, waves and enemies)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T832 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 14) |
+| **Prerequisites** | T826 (the stage script's zones, waves and enemies) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i` |
 
 Private evidence (outside the checkout):
 - in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`: the calls G_EX200 makes and what they call (`r14g`), the spawn block's copy FUN_1401e74b0 and the weapon routines FUN_1401f26a0 / FUN_1401f2380 / FUN_1401f0340 (`r14h`), the record readers FUN_140227270 / FUN_1402272b0 (`r13h`);

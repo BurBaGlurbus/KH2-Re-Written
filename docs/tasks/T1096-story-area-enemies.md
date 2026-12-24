@@ -1,5 +1,7 @@
 # T1096 — Story mode places the area's enemies (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room's story mode only; no gameplay gate moves. Prerequisites: T1041 (the Sandlot's
 first fight, which needed `KH2RW_AREA_ENEMIES=1`), T638 (area enemies). Build identity: local `main` at `66199e63`

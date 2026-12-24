@@ -1,5 +1,7 @@
 # T263 — Enemy motion blends: the executable's clock and the blended pose
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project thread ("start work on all enemy AI and animations 1:1
 using ghidra"). Gate: development of enemy animation in the test room; no final gate is inferred. Prerequisites:
 T133 (enemy script engine), T201 (the party's motion controller, which already follows FUN_1403c8a40), T262.

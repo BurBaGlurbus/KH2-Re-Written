@@ -1,5 +1,7 @@
 # T306 — Fighters' OBJ_INIT at the first update; the last untranslated natives; refusals gone
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Gate: development of enemy AI in the test room; no
 final gate is inferred. Prerequisites: T305. Build identity: local `main` after `43c9bd1` plus this change, package 0.1.2,
 release launcher with the `skate3` feature. Source: the selected Steam KH2FM build, validated each run; the install was

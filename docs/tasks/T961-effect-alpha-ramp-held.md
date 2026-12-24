@@ -1,10 +1,14 @@
 # T961 — An element's fade waits while its object is stopped (#156)
 
-- **ID:** T961
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (effects and crowds thread, 2026-11-27)
-- **Prerequisites:** T843, T960
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` off local main `5a0a5b3d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T961 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (effects and crowds thread, 2026-11-27) |
+| **Prerequisites** | T843, T960 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/effects-crowds` off local main `5a0a5b3d` |
 
 ## What the original does
 

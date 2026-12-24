@@ -1,5 +1,7 @@
 # T1179 — Pence's map of the wonders: the world screen for signal 0x65 (`tt_my.2ld`, #189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: Twilight Town's Day 5 (#189); no gate moves. Prerequisites: the world
 screens (T814, T1093, T1094), the story chain (T1169). Build identity: local `main` at `bb1e5918` plus this change,

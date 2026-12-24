@@ -1,5 +1,7 @@
 # T1100 — Space Paranoids' terminal: the Journal shortcut and the Light Cycle record (#196)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: menus (P19 work) in the test room only; no gameplay gate moves. Prerequisites: T453 (the world screens), T1094
 (the row screens' run recipe), the journal's Minigames page (its lists). Build identity: local `main` at `a8213cdb`

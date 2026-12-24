@@ -1,10 +1,14 @@
 # T812 — `obj_sysjump` carried out on Sora (the Surveillance Robot's Snag) (#186)
 
-- **ID:** T812
-- **Gate:** G-SCRIPT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 3)
-- **Prerequisites:** T620, T643 (the robot's grab and Sparkle Ray)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T812 |
+| **Gate** | G-SCRIPT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 3) |
+| **Prerequisites** | T620, T643 (the robot's grab and Sparkle Ray) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): FUN_14042cc30 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\sj\`; M_EX770's listing in `research\issues-pass-20261111b\t603\out\m_ex770.dis.txt` (words 0x87b-0x8b0). Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\hb17b*`.
 

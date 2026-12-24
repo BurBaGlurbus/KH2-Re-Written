@@ -1,4 +1,32 @@
-# Research tools index
+<h1 align="center">Research tools index</h1>
+
+<p align="center">
+  <b>What each script in this folder does, and which record relies on it.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="../docs/README.md">Documentation</a> ·
+  <a href="../docs/research/package-inspection.md">Packages</a> ·
+  <a href="../docs/research/image-inspection.md">Images</a> ·
+  <a href="../docs/research/model-inspection.md">Models</a> ·
+  <a href="../docs/research/managed-inspection.md">Managed code</a> ·
+  <a href="../docs/research/native-inspection.md">Native code</a> ·
+  <b>Tools</b>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Reference builders and oracles](#reference-builders-and-oracles)
+- [Managed code](#managed-code)
+- [Native (static and live) research](#native-static-and-live-research)
+- [Images and textures](#images-and-textures)
+- [Models and motion](#models-and-motion)
+- [Other](#other)
+- [Fixtures](#fixtures)
+
+</details>
 
 Scripts and helper sources used for the research recorded in `docs/`. The files stay in this folder; this index only groups them. "Cited by" lists the task record or note that names the file. A script with no citation is marked as such and needs review before anyone relies on it.
 
@@ -80,16 +108,11 @@ These tools read only what they are given and write only private output. Source-
 
 ## Other
 
-The `KH2RW room` developer program supports `--enemy-audit <new-private-report.json>`
-for sequential source-bound catalog/model/motion inspection and
-`--enemy-tour <new-empty-private-capture-directory>` for a bounded renderer check.
-Supply the usual selected Steam root, manifest and room configuration; every
-launch validates that source. Reports/captures stay outside Git and the install.
-These checks do not execute or qualify complete enemy combat scripts.
-The current enemy tour requires exact Shadow, Dusk, Mushroom IV and the retained
-raw-motion candidate; it fails instead of substituting a different model.
-For Dusk it selects source candidates from the claw, kick and walking-attack
-actions. It previews their animations without executing the combat callbacks.
+The `KH2RW room` developer program supports `--enemy-audit <new-private-report.json>` for sequential source-bound catalog/model/motion inspection and `--enemy-tour <new-empty-private-capture-directory>` for a bounded renderer check. Supply the usual selected Steam root, manifest and room configuration; every launch validates that source.
+
+Reports/captures stay outside Git and the install. These checks do not execute or qualify complete enemy combat scripts. The current enemy tour requires exact Shadow, Dusk, Mushroom IV and the retained raw-motion candidate; it fails instead of substituting a different model.
+
+For Dusk it selects source candidates from the claw, kick and walking-attack actions. It previews their animations without executing the combat callbacks.
 
 | File | Purpose | Cited by |
 |---|---|---|
@@ -98,7 +121,7 @@ actions. It previews their animations without executing the combat callbacks.
 | `Prepare-Release.ps1` | Sets the version, builds the launcher and writes `dist/KH2RW.Launcher.exe` with its `.sha256` for a GitHub release (docs/release/publishing.md); publishes nothing | T1520 |
 | `Cargo-Progress.ps1` | Progress bars for a Cargo build in a console window: one for each crate being compiled, one for the whole build; dot-sourced by `Build-Launcher.ps1` | T1494 |
 | `Build-Android.ps1` | Builds the Android test app into `target\android\KH2RW-Android.apk` (debug-signed, arm64); `-Sdk`, `-Dev`, `-Install`; see [docs/ANDROID.md](../docs/ANDROID.md) | T604 |
-| `New-TaskIndex.ps1` | Regenerates `docs/tasks/README.md` from the task records | none (documentation tool) |
+| `New-TaskIndex.ps1` | Adds new task records to `docs/tasks/README.md`; `-Refresh T123` rewrites a row | none (documentation tool) |
 
 ## Fixtures
 

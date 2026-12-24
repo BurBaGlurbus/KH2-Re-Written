@@ -1,5 +1,7 @@
 # T1111 — The Gummi mission select's counters start where the game starts them (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the Gummi menu in the world map program; no gate moves. Prerequisites: T371 (mission select).
 Build identity: local `main` at `cd5ad9ba` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in

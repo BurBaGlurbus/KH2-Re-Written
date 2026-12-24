@@ -1,5 +1,7 @@
 # T1188 — Field HUD against burba's original screenshot: navigation map and the debug line
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-05, requested by burba through the project's coordinator (two screenshots of the same Twilight
 Town room, the installed game with Roxas and the rewrite with Sora: "find differences and fix them"). Gate: development
 of the test room only; no gate moves. Prerequisites: T470 (the field HUD windows and the navigation map), T314 (the

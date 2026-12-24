@@ -1,10 +1,14 @@
 # T984 — Cutscenes: characters out of the bloom, the field track under events, sound kept in step (#177, #182)
 
-- **ID:** T984
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T980-T982, T291 (glow pass)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-fixes` off local main cd0d9c8f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T984 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T980-T982, T291 (glow pass) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-fixes` off local main cd0d9c8f |
 
 burba's report (2026-11-27), with a rewrite capture and a capture of the original at the same subtitle of hb05 event 402 (msg hb 12559, frame 986):
 - characters glow;

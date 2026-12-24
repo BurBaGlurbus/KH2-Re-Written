@@ -1,5 +1,7 @@
 # T402 — The attack ray reports its polygon to scripts
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues"). Issue #156 (the map hit record item, its attack-ray part). Gate: development of the enemy script engine in the test room; no final gate is inferred.
 Prerequisites: T222. Build identity: branch `issue-156-ray` from local `main` at `01968ba` plus T401 and this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

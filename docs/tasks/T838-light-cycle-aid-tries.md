@@ -1,10 +1,14 @@
 # T838 — Light Cycle: two refinements of the brake aid tried and dropped (#169)
 
-- **ID:** T838
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 17)
-- **Prerequisites:** T836 (`KH2RW_CYCLE_BRAKE`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125l` (no code change kept)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T838 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 17) |
+| **Prerequisites** | T836 (`KH2RW_CYCLE_BRAKE`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125l` (no code change kept) |
 
 Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\tr-m`, `tr-n` (compare `tr-k` from T836).
 

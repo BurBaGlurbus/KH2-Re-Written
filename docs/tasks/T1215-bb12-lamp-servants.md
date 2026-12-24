@@ -1,10 +1,14 @@
 # T1215: Beast's Castle BB12_GIMMICK plays through: the servants walk the room, light the three lamps, and a tour aid lifts them up the last steps
 
-- ID: T1215
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1214
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 9d7245a3
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1215 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1214 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 9d7245a3 |
 
 ## Problem
 

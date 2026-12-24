@@ -1,5 +1,7 @@
 # T572 — King Mickey's Pearl: the orb, its homing and bounces, MP at the trigger
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project thread ("work through more issues on the github"),
 briefed by the coordinator. Issue #187. Gate: development of the test room's Mickey turn; no final gate is inferred.
 Prerequisites: T480–T483, T501 (Mickey's roll, prompt, HP/MP, deck). Build identity: local `main` after `9aa794dd`,

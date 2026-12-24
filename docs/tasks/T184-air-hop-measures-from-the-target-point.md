@@ -1,5 +1,7 @@
 # T184 — The air hop's height and cap, measured as the executable does
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat (issue #99: the
 air combo should match the original). Gate: development of the test room only; no
 final gameplay acceptance is inferred. Prerequisites: T180, T181. Build identity:

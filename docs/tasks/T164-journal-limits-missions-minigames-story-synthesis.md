@@ -1,5 +1,7 @@
 # T164 — Jiminy's Journal: Limits, Missions, Minigames, Story and Synthesis Notes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #29). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T093 (journal pages and notices). Build identity:

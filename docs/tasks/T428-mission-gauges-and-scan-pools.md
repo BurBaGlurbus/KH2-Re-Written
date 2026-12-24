@@ -1,5 +1,7 @@
 # T428 — Mission gauges on the HUD, and the Scan gauge for every HP pool
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("yes do all of that": the remaining issues). Issue #53 (its popup-heights and secondary-HP-pool items). Gate: HUD and lock-on in the test room; no final gate is inferred.
 Prerequisites: T170, T317-T322 (missions in the script VM), T427. Build identity: branch `issue-53-lock-scan` from local `main` at `e0658a3` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

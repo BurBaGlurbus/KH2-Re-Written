@@ -1,12 +1,14 @@
 # T1513: The ending's clear sets its flags as every story flag is set (#221)
 
-- ID: T1513
-- Gate: P11 story progression (#221: one unbroken run from New Game to the walk's last step)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: the ending screen and its clear save; `Progress::set` (FUN_14039afc0 with the
-  flag scripts and tail); T1507 to T1512
-- Build/source identity: the Steam build the session validates; KH2RW from local main at
-  ece52e82 plus this change (test build `binE2`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1513 |
+| **Gate** | P11 story progression (#221: one unbroken run from New Game to the walk's last step) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | the ending screen and its clear save; `Progress::set` (FUN_14039afc0 with the flag scripts and tail); T1507 to T1512 |
+| **Build/source identity** | the Steam build the session validates; KH2RW from local main at ece52e82 plus this change (test build `binE2`) |
 
 ## Fault
 

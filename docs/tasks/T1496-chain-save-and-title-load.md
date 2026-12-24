@@ -1,11 +1,14 @@
 # T1496: [Test aid] The chain test saves the clear on the Ending screen and loads it from the title (#221)
 
-- ID: T1496
-- Gate: P11 story progression (#221, item 2: after-game save and load for real)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1466 (the chain's reload of the clear), T323-T329 (game saves), T500 (ending)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 and this change (test builds `binY`, `binZ`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1496 |
+| **Gate** | P11 story progression (#221, item 2: after-game save and load for real) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1466 (the chain's reload of the clear), T323-T329 (game saves), T500 (ending) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 and this change (test builds `binY`, `binZ`) |
 
 ## Question
 

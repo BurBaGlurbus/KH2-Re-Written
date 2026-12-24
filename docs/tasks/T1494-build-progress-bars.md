@@ -1,10 +1,14 @@
 # T1494 — Progress bars in build.bat
 
-- **ID:** T1494
-- **Gate:** none moved (build tooling; no game code changes)
-- **Owner:** Claude (project thread; the owner's request, 2026-12-20: "make a progress bar appear for each compiling thing on the build.bat")
-- **Prerequisites:** T126 (`tools/Build-Launcher.ps1`)
-- **Build/source identity:** local `main` at `c0056963` with this change (and other threads' uncommitted work in the checkout at build time); pinned toolchain 1.99.0. No game data read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1494 |
+| **Gate** | none moved (build tooling; no game code changes) |
+| **Owner** | Claude (project thread; the owner's request, 2026-12-20: "make a progress bar appear for each compiling thing on the build.bat") |
+| **Prerequisites** | T126 (`tools/Build-Launcher.ps1`) |
+| **Build/source identity** | local `main` at `c0056963` with this change (and other threads' uncommitted work in the checkout at build time); pinned toolchain 1.99.0. No game data read. |
 
 ## What changed
 

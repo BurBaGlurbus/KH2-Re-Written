@@ -1,5 +1,7 @@
 # T563 — World map: decoded ahead from a save point's menu; the rings under the worlds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, requested by burba in the project chat ("when going into the world map it loads for 2
 seconds before fading in it should be instant as this is a ps2 game"), continued at the coordinator's request after
 T562 (the save point's path and the rings under Hollow Bastion and Twilight Town). Gate: development of the one-window

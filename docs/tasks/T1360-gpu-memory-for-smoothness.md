@@ -1,10 +1,14 @@
 # T1360 — More GPU memory for smoother doors and battles
 
-- **ID:** T1360
-- **Gate:** none moved (memory and upload timing only; no file choice, rule or pixel changes)
-- **Owner:** Claude (project thread; the owner's answer, 2026-12-15, to T1320's two held items: "spend the extra graphics memory and keep the change for battles")
-- **Prerequisites:** T1320 (speed pass: the door and battle findings), T1066 (GPU memory blocks), T1306/T1307 (area read-ahead queue, door file opens), T725 (rooms next door read ahead)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `02e0d2af` (before) and this change on it (after), release builds with `perf-diag` in a private tree of their own (the commit sits on the later `main`, whose changes since do not touch these lines)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1360 |
+| **Gate** | none moved (memory and upload timing only; no file choice, rule or pixel changes) |
+| **Owner** | Claude (project thread; the owner's answer, 2026-12-15, to T1320's two held items: "spend the extra graphics memory and keep the change for battles") |
+| **Prerequisites** | T1320 (speed pass: the door and battle findings), T1066 (GPU memory blocks), T1306/T1307 (area read-ahead queue, door file opens), T725 (rooms next door read ahead) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `02e0d2af` (before) and this change on it (after), release builds with `perf-diag` in a private tree of their own (the commit sits on the later `main`, whose changes since do not touch these lines) |
 
 Private evidence (outside the checkout): run folders (`summary.json`, `stderr.txt`, `run.jsonl`, `perf/frames.csv`, captures) under `%USERPROFILE%\kh2-speed-1215\runs` (`dhead`, `d1360`, `pix1360`; T1320's `sblk4-8`, `sblk8-32` for the battle figures); the picture check's switch for room changes beside captures (`KH2RW_EXP_SOAK_ROOMS`) is not in Git.
 

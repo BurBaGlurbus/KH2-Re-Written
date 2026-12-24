@@ -1,5 +1,7 @@
 # T192 — First person: FUN_1403ba300's flag bits and what first person blocks
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-18, requested by burba in the project chat (follow-ups left open
 in T183). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T183, T190. Build identity: branch

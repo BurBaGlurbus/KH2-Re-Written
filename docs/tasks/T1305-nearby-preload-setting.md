@@ -1,10 +1,14 @@
 # T1305 — "Preload nearby rooms" is a setting of its own, apart from the startup sweep
 
-- **ID:** T1305
-- **Gate:** none moved (launcher setting and background read-ahead; no gameplay rule, pixel of play or loaded file changes)
-- **Owner:** Claude (project thread, owner's confirmation 2026-12-15 of item 3 of the load-and-render review, T1304P)
-- **Prerequisites:** T435 (launcher quick start and Preload setting), T725/T727 (read-ahead during play)
-- **Build/source identity:** rewrite on local `main`; no installed-game run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1305 |
+| **Gate** | none moved (launcher setting and background read-ahead; no gameplay rule, pixel of play or loaded file changes) |
+| **Owner** | Claude (project thread, owner's confirmation 2026-12-15 of item 3 of the load-and-render review, T1304P) |
+| **Prerequisites** | T435 (launcher quick start and Preload setting), T725/T727 (read-ahead during play) |
+| **Build/source identity** | rewrite on local `main`; no installed-game run |
 
 ## What was wrong
 

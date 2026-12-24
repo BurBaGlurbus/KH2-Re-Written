@@ -1,11 +1,14 @@
 # T1572 — A party's guests keep the enemies' new rules
 
-- ID: T1572
-- Gate: none of the roadmap's (the KH2 Multiplayer mod's party, MP-017)
-- Owner: Claude for burba (multiplayer thread)
-- Prerequisites: T1570, T1571; T1549 to T1565 of the enemies' thread
-- Build/source identity: KH2RW from local main at bd496905 joined with T1570 and T1571; the mod's
-  MP-017; no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1572 |
+| **Gate** | none of the roadmap's (the KH2 Multiplayer mod's party, MP-017) |
+| **Owner** | Claude for burba (multiplayer thread) |
+| **Prerequisites** | T1570, T1571; T1549 to T1565 of the enemies' thread |
+| **Build/source identity** | KH2RW from local main at bd496905 joined with T1570 and T1571; the mod's MP-017; no exe reading in this task |
 
 ## What it is
 

@@ -1,10 +1,14 @@
 # T1001 — Enemy bone codes 0x4001-0x4009: census and the weapon anchor
 
-- **ID:** T1001
-- **Gate:** G-COMBAT, no gate advanced
-- **Owner:** Claude (enemies thread, 2026-11-26)
-- **Prerequisites:** T598, T645
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemies-1000`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1001 |
+| **Gate** | G-COMBAT, no gate advanced |
+| **Owner** | Claude (enemies thread, 2026-11-26) |
+| **Prerequisites** | T598, T645 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemies-1000` |
 
 ## Question
 

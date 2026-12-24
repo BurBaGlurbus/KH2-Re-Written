@@ -1,5 +1,7 @@
 # T216 — Lens-flare and world-matrix effect programs; Sora's Keyblade in summon limits
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep working on it until
 there's nothing left to do", "keep going"), handed over by the project's coordinator session.
 Gate: development of the test room only; no final gameplay acceptance is inferred.

@@ -1,10 +1,14 @@
 # T874 — The engine's own control-off setters; Sora's +0x124 bit 21; the Scan gauge on a secondary HP pool in a run (#53)
 
-- **ID:** T874
-- **Gate:** G-LOCKON, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 35)
-- **Prerequisites:** T819, T428, T638
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T874 |
+| **Gate** | G-LOCKON, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 35) |
+| **Prerequisites** | T819, T428, T638 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r35a` (FUN_1403ad2d0 / FUN_1403acde0 / FUN_140401410 / FUN_140400da0 / FUN_140395650 / FUN_140395660);

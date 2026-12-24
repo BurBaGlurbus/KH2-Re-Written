@@ -1,5 +1,7 @@
 # T720 — Drive forms without a wait: kits built ahead, the swap held only while a member is being removed
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba (through the project coordinator): "there shouldnt be a long load time for drive
 forms". Reading taken: the time from pressing Drive to being in the form, without changing how the change looks.
 Gate: none advanced. Prerequisites: the Drive forms (T108, T113), the change task port (drivefx-01/02), the

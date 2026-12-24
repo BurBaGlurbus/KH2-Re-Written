@@ -1,5 +1,7 @@
 # T729 — Mods: a mods folder, a MODS row on the title and a screen to turn each mod on or off
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-18. burba asked in the project thread for "a comprehensive and easy, user friendly, modding
 system": download a folder, drag it into a mods folder, and a mods option on the main menu to enable and disable
 mods, with a logo, a description and a name. The coordinator briefed the details. Gate: none advanced; no game rule

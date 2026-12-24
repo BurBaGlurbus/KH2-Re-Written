@@ -1,5 +1,7 @@
 # T1070 — Two-skin enemy models load with their textures in battle
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-28, asked through the project coordinator on behalf of the cutscenes thread
 (T990 made `read_textures` read texture containers whose first word is -1, two skins; the enemy
 catalog still refused them). Gate: presentation of enemies (P19/P20 work); no gameplay gate

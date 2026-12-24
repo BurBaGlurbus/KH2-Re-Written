@@ -1,5 +1,7 @@
 # T1140 — Chests: a chest's item gets the same per-type steps as a purchase (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the field chests' item give in the test room only; no gate moves. Prerequisites: T338 (field chests), T1138 (the
 purchase steps). Build identity: local `main` at `92094f92` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag`

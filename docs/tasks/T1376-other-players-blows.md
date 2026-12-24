@@ -1,10 +1,14 @@
 # T1376 — Other players' blows strike this game's enemies
 
-- **ID:** T1376
-- **Gate:** none moved (mod hooks; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked)
-- **Prerequisites:** T1374 (other players as remote rivals), T1375 (their spells)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `539b4a5c` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1376 |
+| **Gate** | none moved (mod hooks; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to build what the party mode still lacked) |
+| **Prerequisites** | T1374 (other players as remote rivals), T1375 (their spells) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `539b4a5c` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game combat run `c1` (both rooms on the enemy combat tour; logs and captures), `run-field.sh` (`COMBAT=1`).
 

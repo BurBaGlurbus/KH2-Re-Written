@@ -1,5 +1,7 @@
 # T1177 — What the sound banks' layout tables hold: one PointSound per sound, no area layouts (#182)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: none (a census); no gate moves. Prerequisites: T472, T522, T823.
 Build identity: local `main` at `1aa36b11` plus this probe, Rust 1.99.0 Windows MSVC. Source: the selected Steam

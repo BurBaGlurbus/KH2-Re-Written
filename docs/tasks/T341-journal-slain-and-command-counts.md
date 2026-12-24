@@ -1,5 +1,7 @@
 # T341 — The Character Files' Slain counts and reaction rows, and what feeds them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("commit to local main and continue working on issues on guthub"). Issues
 #69 and #79 (parts). Gate: development of the Journal in the test room; no final gate is inferred. Prerequisites: T093, T164, T323. Build
 identity: local `main` after `150c951` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install

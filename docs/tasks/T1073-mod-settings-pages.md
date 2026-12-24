@@ -1,5 +1,7 @@
 # T1073 — Code mods' settings pages in the camp menu
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-28, requested by burba in the project thread (a Skating and an MW2 option in the field camp menu's Abilities screen, each with its own options); brief from the project's coordinator. Gate: none (a rewrite addition; the original has no mods); no gameplay gate moves. Prerequisites: code mods (T1064), mod format versions (T1071). Build: worktree branch `mod-settings-menu` from local `main` `985b7be7`, Rust toolchain pinned by the repo, Windows MSVC. Source: the selected install read through `ProbeSource` for the Keyblade list only; the menu runs used the test room's selected source.
 
 ## Changes

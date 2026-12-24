@@ -1,11 +1,14 @@
 # T1514: Test aid: the room-to-room walk holds the unattended stick (#221)
 
-- ID: T1514
-- Gate: P11 story progression (#221, item 2: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1512
-- Build/source identity: KH2RW from local main at 2487d4bb plus this change (test build
-  `binF2`); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1514 |
+| **Gate** | P11 story progression (#221, item 2: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1512 |
+| **Build/source identity** | KH2RW from local main at 2487d4bb plus this change (test build `binF2`); no exe reading in this task |
 
 ## Fault
 

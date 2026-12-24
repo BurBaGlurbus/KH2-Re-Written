@@ -1,5 +1,7 @@
 # T414 — A hit on a party member binds the victim element to them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("keep working on them", then "yes keep going"). Issues #155 and #67 (the follow-up T413 left open). Gate: development of combat presentation in the test room; no final gate is inferred.
 Prerequisites: T413. Build identity: branch `issue-155-member-victim` from local `main` at `14c3848` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

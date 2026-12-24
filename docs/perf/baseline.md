@@ -1,4 +1,28 @@
-# Performance baseline (T230)
+<h1 align="center">Performance baseline (T230)</h1>
+
+<p align="center">
+  <b>How fast the game ran before any optimization.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <b>Baseline</b> ·
+  <a href="results.md">Results</a> ·
+  <a href="load_and_render_review.md">Load and render review</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Setup](#setup)
+- [Scenes](#scenes)
+- [Numbers](#numbers)
+- [Where the time goes](#where-the-time-goes)
+- [Top bottlenecks](#top-bottlenecks)
+- [Frame-rate independence today](#frame-rate-independence-today)
+
+</details>
 
 Recorded 2026-10-25 on branch `perf/high-fps` from local `main` at `36c97bb`, before any optimization.
 Raw records (frame CSVs, run logs, Chrome traces) stay private in `%USERPROFILE%\kh2-perf-out\`; only

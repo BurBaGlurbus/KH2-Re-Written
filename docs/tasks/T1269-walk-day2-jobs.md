@@ -1,10 +1,14 @@
 # T1269: Twilight Town's Day 2 job totals on the story walk; no flag guessed
 
-- ID: T1269
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1268
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 666e991c
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1269 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1268 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 666e991c |
 
 ## Ask
 

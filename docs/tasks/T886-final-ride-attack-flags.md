@@ -1,10 +1,14 @@
 # T886 — Final ride: only the Megalaser's beam can kill; the second phase's deadlock (#171)
 
-- **ID:** T886
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 38)
-- **Prerequisites:** T884
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02 (no code change; a throwaway probe of 00battle.bin's `atkp` rows, not kept)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T886 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 38) |
+| **Prerequisites** | T884 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02 (no code change; a throwaway probe of 00battle.bin's `atkp` rows, not kept) |
 
 ## Findings
 

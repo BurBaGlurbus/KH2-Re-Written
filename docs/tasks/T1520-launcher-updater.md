@@ -1,11 +1,14 @@
 # T1520: The launcher updates itself from GitHub releases
 
-- ID: T1520
-- Gate: launcher / distribution; no gameplay gate
-- Owner: Claude, on the owner's request of 2026-12-22 (UTC)
-- Prerequisites: T435 (launcher menus), T118 (executable name)
-- Build/source identity: KH2RW 1.1.0 from local main at 4556ff22 plus this change; the original has no
-  such thing, so all of it is rewrite design
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1520 |
+| **Gate** | launcher / distribution; no gameplay gate |
+| **Owner** | Claude, on the owner's request of 2026-12-22 (UTC) |
+| **Prerequisites** | T435 (launcher menus), T118 (executable name) |
+| **Build/source identity** | KH2RW 1.1.0 from local main at 4556ff22 plus this change; the original has no such thing, so all of it is rewrite design |
 
 ## Change
 

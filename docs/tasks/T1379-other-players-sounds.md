@@ -1,10 +1,14 @@
 # T1379 — Other players' footsteps, swings, voices and dust
 
-- **ID:** T1379
-- **Gate:** none moved (presentation; no game rule changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to use Kingdom Hearts: Connected's own code for two Soras and polish the party mode)
-- **Prerequisites:** T1374
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `9858c0c4` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1379 |
+| **Gate** | none moved (presentation; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to use Kingdom Hearts: Connected's own code for two Soras and polish the party mode) |
+| **Prerequisites** | T1374 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `9858c0c4` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game run `g6` (`run-field.sh`, `GUESTAUTO=1 AUTOWHO=host`: the host walks and fights on the room's autoplay, the guest shows him), with a temporary log of his scans.
 

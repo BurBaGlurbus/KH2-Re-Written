@@ -1,11 +1,14 @@
 # T1434: A room's or event's 2D pictures are freed when it is left (#189)
 
-- ID: T1434
-- Gate: P11 story progression (#189), Stage C; one-window host (T433)
-- Owner: Claude for burba (story thread, worktree story-189d)
-- Prerequisites: T433, T1430, T1431
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 802e5465 plus this change, worktree `story-189d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1434 |
+| **Gate** | P11 story progression (#189), Stage C; one-window host (T433) |
+| **Owner** | Claude for burba (story thread, worktree story-189d) |
+| **Prerequisites** | T433, T1430, T1431 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 802e5465 plus this change, worktree `story-189d` |
 
 ## Question
 

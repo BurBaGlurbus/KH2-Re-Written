@@ -1,5 +1,7 @@
 # T541 — The Gummi Ship flies and fires
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08..09, requested by burba through the project thread (GitHub issue #142). Gate: development of the Gummi flight; no final gate is inferred.
 Prerequisites: T438 (rail, camera, stage map). Build identity: branch `gummi-lightcycle` from local `main` at `9a8e6333` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

@@ -1,10 +1,13 @@
 # T1311: camera 3 of a reaction command watches the target holder's actor (#190)
 
-- Gate: #190 (bosses' reaction commands), follows T436 and T439.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T436, T439, T441.
-- Build/source identity: local main after 9660750a; installed Steam KH2FM PC exe, selected source validated at
-  every run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (bosses' reaction commands), follows T436 and T439. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T436, T439, T441. |
+| **Build/source identity** | local main after 9660750a; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

@@ -1,5 +1,7 @@
 # T744 — Mythril Workshop, then KH2 Mod Studio: the Creator Kit window as a mod maker
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. burba, 21:57Z, project thread: "using this new markdown file make the Mythril Workshop a
 thing and make everything until done. use the already existing mod tool to upgrade. and still using the kh2mod
 file format", with the product concept "KH2 Modding Creator Tool" (kept outside Git, in the clone's

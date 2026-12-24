@@ -1,5 +1,7 @@
 # T233 — Movement physics matched bit for bit against the executable's own routines
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-25, requested by burba in the project chat (the byte-match feature, "Both, round-trip first":
 after BAR and saves, match movement-physics outputs against the original game). Gate: P18 (movement) development;
 no gate acceptance is inferred. Prerequisites: T231, the movement port in `player::actor_physics` (2026-10-09/10

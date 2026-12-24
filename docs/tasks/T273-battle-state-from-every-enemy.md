@@ -1,5 +1,7 @@
 # T273 — The battle state follows every enemy; battle objects are team 2
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T262, T270 (groups that pop in), the room's
 battle music and the party's battle flag (both already following FUN_1403ab6f0 for the room's own Shadow). Build

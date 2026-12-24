@@ -1,5 +1,7 @@
 # T347 — The chain between programs runs for real, under the launcher too
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work through issues and close them"). Issues #143, #79, #32. Gate: development of the
 save and world map hand-off; no final gate is inferred. Prerequisites: T323, T324, T344. Build identity: local `main` after `5cbd52b` plus this change,
 package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.

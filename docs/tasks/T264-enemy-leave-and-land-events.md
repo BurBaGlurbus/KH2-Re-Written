@@ -1,5 +1,7 @@
 # T264 — Leaving the ground and landing: the act and script events, the kept momentum
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project thread ("start work on all enemy AI and animations 1:1
 using ghidra"; "you can do it"). Gate: development of enemy AI in the test room; no final gate is inferred.
 Prerequisites: T217 (leaving the ground), T219 (map body), T262. Build identity: local `main` after `8bea096`,

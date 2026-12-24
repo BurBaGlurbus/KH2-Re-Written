@@ -1,11 +1,14 @@
 # T1430: Chained story runs hand over cleanly: skipped events end, late captures, the step aid once (#189)
 
-- ID: T1430
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189d)
-- Prerequisites: T1263 and later story census records, T1428, T1429
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d289f824 plus this change, worktree `story-189d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1430 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189d) |
+| **Prerequisites** | T1263 and later story census records, T1428, T1429 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d289f824 plus this change, worktree `story-189d` |
 
 ## Question
 

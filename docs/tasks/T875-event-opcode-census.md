@@ -1,10 +1,14 @@
 # T875 — Cutscenes: opcode census over every installed event; the decoded commands the player never acts on (#177)
 
-- **ID:** T875
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 35)
-- **Prerequisites:** T500
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e` (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T875 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 35) |
+| **Prerequisites** | T500 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126e` (no code change) |
 
 Run:
 - `cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest>`;

@@ -1,5 +1,7 @@
 # T1156 — A Blustery Rescue: a blown prop breaks another it runs into (#198)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the 100 Acre Wood minigames in the test room only; no gate moves. Prerequisites: T1148 (the props' knock
 slide). Build identity: local `main` at `50d9c937` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release

@@ -1,5 +1,7 @@
 # T115 — Sound effect audit: what the original plays and what the rewrite plays
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-12. Gate: P22 (front-end and field scope), audit only. User request (relayed by the coordinator): add all sound effects, walking through magic and battle, 1:1 with the original. This record is the first step: the audit. Combat files are not reworked (the "Drive forms and growth abilities" thread owns hit, voice, and swing effects); combat gaps are listed for routing.
 
 ## Evidence

@@ -1,10 +1,14 @@
 # T1306 — A door's index opens move off the door frame
 
-- **ID:** T1306
-- **Gate:** none moved (load scheduling only; no game rule, file choice or pixel changes)
-- **Owner:** Claude (project thread, owner's request 2026-12-15 via the project coordinator)
-- **Prerequisites:** T1304P (load and render review, section 6 "Get file opens off the door frame"); the door timing marks (`JobTimes`, another thread's T1305 work in the same file)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1306 |
+| **Gate** | none moved (load scheduling only; no game rule, file choice or pixel changes) |
+| **Owner** | Claude (project thread, owner's request 2026-12-15 via the project coordinator) |
+| **Prerequisites** | T1304P (load and render review, section 6 "Get file opens off the door frame"); the door timing marks (`JobTimes`, another thread's T1305 work in the same file) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` |
 
 Private evidence (outside the checkout): both runs' logs (`before.jsonl`, `after.jsonl`) in the session scratch folder `door`.
 

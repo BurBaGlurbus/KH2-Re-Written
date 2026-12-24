@@ -1,5 +1,7 @@
 # T029 — Bounded model headers and bone records
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-07. Gates P02/P07/P12/P13 prerequisites. Prerequisites: clean checkpoint `06de0ad81a4398032548990b627bfe65dfb6cf40`; fidelity contract/milestones/unknowns/latest T028 read; existing source-bound selection/storage readers, pinned public model layouts and toolchain. User authorization remains KH2FM only/local Steam/read-only inspection; user reports never modded. Ponytail/ECC retained. No source writer, target-code loading, source repair/update, gameplay session, publication or tool installation.
 
 Source/build: quarantined 13-file candidate, observed Steam build 15194255; Rust/Cargo 1.99.0 pinned. Complete preflight matches T028 and source-bound model admission rehashes all files. Final full scan agrees on every hash, size and nanosecond timestamp. User history and stable hashes do not qualify independent vendor integrity, edition/language/shared closure or supported gameplay input.

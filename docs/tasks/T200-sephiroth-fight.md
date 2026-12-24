@@ -1,5 +1,7 @@
 # T200 — The Sephiroth fight: meeting, fight and aftermath
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-18, requested by burba in the project chat ("a fully 1:1
 recreation of Sephiroth's boss fight ... all animations, effects, VFX, SFX, intro scene,
 reaction commands"). Gate: enemy AI and events (not passed; nothing here is inferred as a

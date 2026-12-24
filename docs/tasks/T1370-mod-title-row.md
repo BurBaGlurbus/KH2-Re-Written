@@ -1,10 +1,14 @@
 # T1370 — A code mod's own row on the title screen (host API 1.5)
 
-- **ID:** T1370
-- **Gate:** none moved (a mod hook and title presentation; no game rule changes)
-- **Owner:** Claude (project thread; the owner's ask, 2026-12-16: "the multiplayer button should be below load game just like the other buttons", for the KH2 Multiplayer code mod in the Kingdom Hearts: Connected repository)
-- **Prerequisites:** T1064 (code mods), T1076 (host API 1.3: every-screen ticks, the title's HUD), T381 (sandbox title rows), T1071 (mod format and API versions)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; rewrite branch `mod-title-entry` in a worktree of its own, made from local `main` `2c733cc7` (T1349). Local `main` past it (`3828d4a5`) did not build at the time (other changes in progress), and the main checkout has uncommitted code-mod work that takes host API 1.4, so this change takes 1.5 and leaves 1.4 to that work.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1370 |
+| **Gate** | none moved (a mod hook and title presentation; no game rule changes) |
+| **Owner** | Claude (project thread; the owner's ask, 2026-12-16: "the multiplayer button should be below load game just like the other buttons", for the KH2 Multiplayer code mod in the Kingdom Hearts: Connected repository) |
+| **Prerequisites** | T1064 (code mods), T1076 (host API 1.3: every-screen ticks, the title's HUD), T381 (sandbox title rows), T1071 (mod format and API versions) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; rewrite branch `mod-title-entry` in a worktree of its own, made from local `main` `2c733cc7` (T1349). Local `main` past it (`3828d4a5`) did not build at the time (other changes in progress), and the main checkout has uncommitted code-mod work that takes host API 1.4, so this change takes 1.5 and leaves 1.4 to that work. |
 
 Private evidence (outside the checkout): title runs and captures under `%SystemDrive%\kh2-codemods-scratch\mpmod\runs` (`n2`, `n4`, `n5`, `n6`), the test mod folder `%SystemDrive%\kh2-codemods-scratch\mpmod\mods`.
 

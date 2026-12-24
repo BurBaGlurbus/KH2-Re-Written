@@ -1,10 +1,13 @@
 # T1421: Gummi ship's bank and dodge roll follow the view mode (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: Gummi finish thread, 2026-12-19.
-- Prerequisites: T541 (the ship's move, dodge and bank), T1326 (the field's view modes), T1420 (scripted turns).
-- Build/source identity: worktree branch `gummi-finish` (after a52a0cd7); installed Steam KH2FM PC exe, selected
-  source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | Gummi finish thread, 2026-12-19. |
+| **Prerequisites** | T541 (the ship's move, dodge and bank), T1326 (the field's view modes), T1420 (scripted turns). |
+| **Build/source identity** | worktree branch `gummi-finish` (after a52a0cd7); installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

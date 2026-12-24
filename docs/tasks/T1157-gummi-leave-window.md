@@ -1,5 +1,7 @@
 # T1157 — The Gummi menu's World Map asks in the leave window first (#164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the world map's Gummi menu only; no gate moves. Prerequisites: the Gummi menu's top rows (#142 work). Build
 identity: local `main` at `bb2aace3` plus this change, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a

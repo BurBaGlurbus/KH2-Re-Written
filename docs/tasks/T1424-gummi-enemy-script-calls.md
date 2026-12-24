@@ -1,10 +1,13 @@
 # T1424: Gummi enemy scripts: a call census and ten more calls (#142)
 
-- Gate: #142 (Gummi Ship game mode: later routes' enemies).
-- Owner: Gummi finish thread, 2026-12-19.
-- Prerequisites: T540/T541 and the Gummi script records before it (`gummi::script`, `BUILT`).
-- Build/source identity: worktree branch `gummi-finish` (after 00dd12f0); installed Steam KH2FM PC exe, selected
-  source validated at each run; the install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode: later routes' enemies). |
+| **Owner** | Gummi finish thread, 2026-12-19. |
+| **Prerequisites** | T540/T541 and the Gummi script records before it (`gummi::script`, `BUILT`). |
+| **Build/source identity** | worktree branch `gummi-finish` (after 00dd12f0); installed Steam KH2FM PC exe, selected source validated at each run; the install was only read. |
 
 Private evidence (outside the checkout):
 - plain-Ghidra decompiles on this thread's project copy (`research\gummi-finish-20261219\out\sc1` .. `sc3`): the

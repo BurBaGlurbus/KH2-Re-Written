@@ -1,5 +1,7 @@
 # T255 — NEW! badges for abilities, Customize's magic and the Equip lists (issue #31, part)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue working"). Gate:
 development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T162
 (Items badges), T220 (party pages). Build identity: local `main` after `cd6d1fd`, package 0.1.2,

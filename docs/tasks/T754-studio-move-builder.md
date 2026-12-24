@@ -1,5 +1,7 @@
 # T754 — Mythril Studio: move builder (stage, timeline, presets, nodes) and the test room's move runner
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. Ask (owner, through the coordinator): take the basic functions and node styles of a
 skill builder of another game (a move is a timeline of nodes: Animation, Wait, Hitbox, Sound, Velocity, Visual...)
 into Mythril Studio's ability, attack and magic building: a 3D stage with preset effects dragged onto points,

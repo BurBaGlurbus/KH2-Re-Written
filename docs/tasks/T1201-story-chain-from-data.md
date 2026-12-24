@@ -1,5 +1,7 @@
 # T1201 — The whole story from the game's data: the story-chain walk, story-mode blocks, FUN_1403a46e0's rules in `Progress`
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("lets start work on putting all
 story events, missions and flags into the game, use ghidra and openkh and the report to get it all ported"). Gate:
 the story chain (#189, #25); no gate moves. Prerequisites: T344 (story events from the field), T500 (New Game start),

@@ -1,10 +1,14 @@
 # T802 — Scripts' system sounds and the sheet's munny (#61, #174)
 
-- **ID:** T802
-- **Gate:** G-SCRIPT (enemy and mission script natives), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T133 (the script engine), T554 / T615 (the Twilight Town jobs' missions)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T802 |
+| **Gate** | G-SCRIPT (enemy and mission script natives), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T133 (the script engine), T554 / T615 (the Twilight Town jobs' missions) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\d65` (FUN_14041e830, FUN_1401dd170, FUN_1401de0c0) and `out\d280`, `out\d281` (FUN_1404311e0, FUN_140302470); trap addresses from `research\enemy-ai-20261016\out\traps-all\trap-index.txt`; the job's script listing in `research\issues-pass-20261113\t615\msn\TT06_LETTER_02.dis.txt`. Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\`.
 

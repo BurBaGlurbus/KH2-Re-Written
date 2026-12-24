@@ -1,5 +1,7 @@
 # T411 — Sora's guard starts its own spark too
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues", then "keep working on them"). Issue #67 (FUN_1403d10c0's other direction). Gate: development of combat presentation in the test room; no final gate is inferred.
 Prerequisites: T357, T403. Build identity: branch `issue-67-guard-own` from local `main` at `9726b0f` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

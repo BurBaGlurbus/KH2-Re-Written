@@ -1,10 +1,14 @@
 # T1540 — Performance sweep of the whole code base
 
-- **ID:** T1540
-- **Gate:** none moved (speed only; one rule fix, listed below)
-- **Owner:** Claude (project thread; the owner's ask, "use subagents to look for any performance bugs and making things faster")
-- **Prerequisites:** T312/T316/T430/T431/T650 (earlier speed work), T427 (GPU skinning), T1066 (GPU memory), T1320 (parallel loads)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; rewrite on local `main` `86e22c3c` (before) and the same tree plus only these changes (after), release builds with `perf-diag` in a private tree. The commits sit on `0f98c89f`, whose changes since `86e22c3c` are missions and enemies, not speed
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1540 |
+| **Gate** | none moved (speed only; one rule fix, listed below) |
+| **Owner** | Claude (project thread; the owner's ask, "use subagents to look for any performance bugs and making things faster") |
+| **Prerequisites** | T312/T316/T430/T431/T650 (earlier speed work), T427 (GPU skinning), T1066 (GPU memory), T1320 (parallel loads) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; rewrite on local `main` `86e22c3c` (before) and the same tree plus only these changes (after), release builds with `perf-diag` in a private tree. The commits sit on `0f98c89f`, whose changes since `86e22c3c` are missions and enemies, not speed |
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-perf-20261222` (`runs` with logs, `frames.csv` and captures, `bench` with the made-up data timings, `run.ps1`, `sum.py`, `cap.py`).
 

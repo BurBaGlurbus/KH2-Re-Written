@@ -1,6 +1,21 @@
-# Developer tools
+<h1 align="center">Developer tools</h1>
 
-These need a selected Steam install and a private output directory outside Steam and Git. Nothing they write belongs in the repository.
+<p align="center">
+  <b>Command line programs for inspecting the installed game, for research only.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <a href="folder-guide.md">Folder guide</a> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
+
+> [!IMPORTANT]
+> These need a selected Steam install and a private output directory outside Steam and Git. Nothing they write belongs in the repository.
 
 ## Source identity
 
@@ -72,7 +87,11 @@ Selected message and font structure:
 cargo run -p data --bin message_probe --locked -- '<selected-install-root>' '<private-directory>/source-manifest.json' '<private-directory>/selection.json' '<private-directory>/new-message-report.json'
 ```
 
-The bounded selection names source identity and each index/ordinal/name hash plus a `message` or `font` research purpose. Message records retain encoded spans and hashes. Recognized localized RawBitmap records decode to indexed pixels, palettes and straight RGBA fingerprints. Glyph/Unicode mapping and in-game rendering remain unverified. An optional fifth argument names an existing private directory for new checkerboard font BMP previews, outside Steam and Git, with a 32 MiB aggregate cap. These are research assets and must not be distributed. See [T007 structure evidence](tasks/T007-message-font-structure.md), [T008 pixel evidence](tasks/T008-font-planes.md), and the [requested-tool prerequisite audit](research/tool-prerequisites.md).
+The bounded selection names source identity and each index/ordinal/name hash plus a `message` or `font` research purpose. Message records retain encoded spans and hashes. Recognized localized RawBitmap records decode to indexed pixels, palettes and straight RGBA fingerprints.
+
+Glyph/Unicode mapping and in-game rendering remain unverified. An optional fifth argument names an existing private directory for new checkerboard font BMP previews, outside Steam and Git, with a 32 MiB aggregate cap. These are research assets and must not be distributed.
+
+See [T007 structure evidence](tasks/T007-message-font-structure.md), [T008 pixel evidence](tasks/T008-font-planes.md), and the [requested-tool prerequisite audit](research/tool-prerequisites.md).
 
 ## Magic tour
 
@@ -80,7 +99,9 @@ The bounded selection names source identity and each index/ordinal/name hash plu
 & '.\KH2RW Launcher.exe' room '<selected-install-root>' '<manifest>' '<test-room-config>' --log '<new-log.jsonl>' --magic-tour '<new-empty-capture-dir>' [--magic-form 5]
 ```
 
-An unattended run: each spell on the ground and in the air, cast presses at several distances after an attack, a cast after two attacks (the finisher) and an attack after a cast, with Sora invincible and an enemy that stays in front. `--magic-form` casts in a Drive form (2 Wisdom, 4 Master, 5 Final). The log has `cast`, `cast_refused`, `spell_release`, `spell_effect` and `spell_effect_unsupported` events; captures follow each cast. After Sora's casts the tour orders Donald's four spells (`party_cast_order`, `party_cast`, `party_release`, `party_hit`, `party_heal`), lets the party AI cast on its own, and probes Magic Lock-On with the enemy 1400 ahead (`magic_lock_on`). Both outputs stay outside Git. See [T136](tasks/T136-magic-effects-and-combos.md).
+An unattended run: each spell on the ground and in the air, cast presses at several distances after an attack, a cast after two attacks (the finisher) and an attack after a cast, with Sora invincible and an enemy that stays in front. `--magic-form` casts in a Drive form (2 Wisdom, 4 Master, 5 Final).
+
+The log has `cast`, `cast_refused`, `spell_release`, `spell_effect` and `spell_effect_unsupported` events; captures follow each cast. After Sora's casts the tour orders Donald's four spells (`party_cast_order`, `party_cast`, `party_release`, `party_hit`, `party_heal`), lets the party AI cast on its own, and probes Magic Lock-On with the enemy 1400 ahead (`magic_lock_on`). Both outputs stay outside Git. See [T136](tasks/T136-magic-effects-and-combos.md).
 
 ## Research notes
 

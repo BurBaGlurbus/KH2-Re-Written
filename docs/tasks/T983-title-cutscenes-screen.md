@@ -1,10 +1,14 @@
 # T983 — Title: a Cutscenes row with in-engine scenes and the movies [rewrite design]
 
-- **ID:** T983
-- **Gate:** none (a rewrite-design screen, burba's request 2026-11-27)
-- **Owner:** Claude (cutscenes and sound thread)
-- **Prerequisites:** T500 (event player, movies, Theater), the sandbox title's Continue / Mods rows, the Mods screen's look
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-menu` off local main 28295058
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T983 |
+| **Gate** | none (a rewrite-design screen, burba's request 2026-11-27) |
+| **Owner** | Claude (cutscenes and sound thread) |
+| **Prerequisites** | T500 (event player, movies, Theater), the sandbox title's Continue / Mods rows, the Mods screen's look |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-menu` off local main 28295058 |
 
 Runs: `%USERPROFILE%\kh2-issues-out\cutsound-t980\` (`menu-a` .. `menu-d`, `mov-a`). Movie census: `list-44.txt` (`event_census --list 44`).
 

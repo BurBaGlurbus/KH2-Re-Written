@@ -1,5 +1,7 @@
 # T220 — Donald and Goofy in the camp: Customize, Abilities, Status, Items and Equip
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("finish all summons, limits, and
 party stuff until its 1:1"; "keep going"), with the coordinator session's brief: build the camp
 Customize page for Donald and Goofy (battle style, ability and item frequencies) and their

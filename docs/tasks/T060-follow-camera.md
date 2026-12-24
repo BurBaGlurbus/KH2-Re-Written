@@ -1,5 +1,7 @@
 # T060 — Default follow camera from the PC executable
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T059 (`afc77c6`). User goal: camera position should match the original.
 
 ## Prerequisites / source

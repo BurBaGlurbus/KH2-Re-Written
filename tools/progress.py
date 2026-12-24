@@ -158,13 +158,26 @@ def replace_block(readme, block):
 
 def report(data, summary):
     lines = [
-        "# KH2 Final Mix progress",
+        '<h1 align="center">KH2 Final Mix progress</h1>',
+        "",
+        '<p align="center">',
+        "  <b>What has been reviewed and accepted so far, gate by gate.</b>",
+        "</p>",
+        "",
+        '<p align="center">',
+        '  <a href="../../README.md">README</a> ·',
+        '  <a href="../README.md">Documentation</a> ·',
+        '  <a href="../CURRENT-STATE.md">Current state</a> ·',
+        '  <a href="../milestones.md">Roadmap</a> ·',
+        '  <a href="../unknowns.md">Open questions</a>',
+        "</p>",
         "",
         f"Baseline: {data['baseline']}.",
         "",
         overview(summary),
         "",
-        "A PASS counts one reviewed unit. All other statuses count zero. Unknown "
+        "> [!NOTE]",
+        "> A PASS counts one reviewed unit. All other statuses count zero. Unknown "
         "required units stay in the denominator; an incomplete inventory suppresses "
         "the overall percentage. Functions and behavior scenarios have separate "
         "denominators and are never averaged into a whole-game score.",

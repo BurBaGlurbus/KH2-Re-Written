@@ -1,5 +1,7 @@
 # T553 — Mission counts and the combo counter on screen
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-10, requested by burba in the project thread ("keep working", issues #174 and #175). Gate: development of the field HUD in the test room; no final gate is inferred.
 Prerequisites: T550 (counts and combo), T552 (Struggle orbs), the limit HUD's dk::COUNTER (`visual::limit_hud`). Build identity: branch `issues-struggle-orbs` from local `main` at `7fc843d6` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

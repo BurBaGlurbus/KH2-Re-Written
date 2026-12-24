@@ -1,5 +1,7 @@
 # T759 — Ability Builder, part 3: the Drive forms' and KH1 Sora's animations on Sora
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-21. Ask (owner's answers): after Sora, Roxas and Riku, "any animation that can be applied to
 the player character"; other skeletons fitted to Sora. Gate: none advanced; rewrite design. Prerequisites: T758.
 Build identity: branch `wip/creation-flow` from `f16b3b0c`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam

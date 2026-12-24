@@ -1,5 +1,7 @@
 # T427 — GPU skinning for enemies, the party and Sora
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("do it anyway", after the T316 estimate put the gain at about 0.7 ms of 7 ms a frame). Issue #37. Gate: frame cost in the test room; no final gate is inferred.
 Prerequisites: T316 (staging-belt mesh upload), T312. Build identity: branch `issue-37-gpu-skinning` from local `main` at `661ad16`, merged with `main` at `cbf43f8`, plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

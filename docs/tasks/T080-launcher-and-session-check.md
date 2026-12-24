@@ -1,5 +1,7 @@
 # T080 — One launcher and a byte-exact session check
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate: tooling (supports every play gate). Starts from T079.
 
 User request (2026-10-09): one central exe that opens the different tests; faster start-up, because hashing takes a long time.

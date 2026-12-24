@@ -1,10 +1,14 @@
 # T884 — Final ride: with a late-game Sora the tail breaks without forcing; the second phase stalls on the gauge (#171)
 
-- **ID:** T884
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 37)
-- **Prerequisites:** T581, T883
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126g`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T884 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 37) |
+| **Prerequisites** | T581, T883 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126g` |
 
 Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\ride-b.*` (T883, level 1) and `ride-c.*`. `ride-c` settings: `minigame-eh22.json`, `--boss-fight --autoplay`, `KH2RW_AREA_ENEMIES=1 KH2RW_RIDE_TOUR=1 KH2RW_TOUR_SORA_LEVEL=50`, no forced part breaks, 12000 ticks.
 

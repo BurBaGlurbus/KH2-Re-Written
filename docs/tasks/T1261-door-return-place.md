@@ -1,10 +1,14 @@
 # T1261: a door taken keeps its target for later "back to the door" jumps
 
-- ID: T1261
-- Gate: P11 story progression (#189), Light Cycle (#169)
-- Owner: Claude for burba
-- Prerequisites: T1259, T1260
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after e63f2613
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1261 |
+| **Gate** | P11 story progression (#189), Light Cycle (#169) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1259, T1260 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after e63f2613 |
 
 ## Problem
 

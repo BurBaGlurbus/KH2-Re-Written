@@ -1,10 +1,14 @@
 # T992 — Characters in rooms blink, and Sora's motions set his face (#177 follow-up)
 
-- **ID:** T992 (with T993, the same pass in the event player)
-- **Gate:** G-FIELD presentation, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T987, T990
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main f5d23d4f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T992 (with T993, the same pass in the event player) |
+| **Gate** | G-FIELD presentation, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T987, T990 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main f5d23d4f |
 
 burba (2026-11-28): "continue" (the four items T990 left). This is the fourth: no texture animation ran on a room's characters, so nobody blinked.
 

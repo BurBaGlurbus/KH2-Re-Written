@@ -1,5 +1,7 @@
 # T097 — Twilight Town areas, exits and townspeople
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-10. Gate P16/P21/P24 (rooms, streaming, actors). Starts from T090 and the movement branch (World::collide).
 
 ## Source

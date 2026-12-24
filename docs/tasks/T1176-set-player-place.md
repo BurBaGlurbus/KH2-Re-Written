@@ -1,5 +1,7 @@
 # T1176 — A spawn set's player entity also places the player (#194)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: Agrabah's carpet ride; no gate moves. Prerequisites: T1171. Build
 identity: local `main` at `4e7fc539` plus this change, Rust 1.99.0 Windows MSVC, a release build (another thread's

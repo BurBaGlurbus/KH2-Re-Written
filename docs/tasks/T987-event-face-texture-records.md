@@ -1,10 +1,14 @@
 # T987 — Cutscenes: a face record without an image shows the texture's own pixels; motion ranges ask for face animations (#177)
 
-- **ID:** T987
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T500 (TEXA playback), T986
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-eyes` off local main d4205439
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T987 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T500 (TEXA playback), T986 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-eyes` off local main d4205439 |
 
 burba (2026-11-27): Donald's and Goofy's eyes are sometimes not correct; they sit at their default position.
 

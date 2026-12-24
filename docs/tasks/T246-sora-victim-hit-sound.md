@@ -1,5 +1,7 @@
 # T246 — Sora's own victim hit sound (issue #100)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("tackle some issues in the
 github"). Gate: development of the test room only; no final gameplay acceptance is inferred.
 Prerequisites: T182 (the victim hit sound for enemies), T190. Build identity: local `main` at

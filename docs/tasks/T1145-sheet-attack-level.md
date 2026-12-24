@@ -1,5 +1,7 @@
 # T1145 — The sheet's attack level picks the ATKP rows of a boss's motion attacks (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the enemy script engine's sheet natives and the enemies' motion attacks in the test room only; no gate moves.
 Prerequisites: T1144. Build identity: local `main` at `8883e7fe` plus this change, Rust 1.99.0 Windows MSVC, a

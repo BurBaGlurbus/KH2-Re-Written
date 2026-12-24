@@ -1,5 +1,7 @@
 # T1180 — The talk and balloon windows' original look: dark text, window codes 0x06 / 0x08 / 0x13
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator, with two screenshots of the installed
 game (a balloon over a speaker's head in Twilight Town, and Olette's talk box beside the command menu). Gate: none
 moves. Prerequisites: field talk (T326, 82344cd), the field scripts' balloons (T452 era), the event balloons (T500).

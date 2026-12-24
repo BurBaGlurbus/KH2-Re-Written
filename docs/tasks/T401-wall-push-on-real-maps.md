@@ -1,5 +1,7 @@
 # T401 — The wall push works on real maps
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("fix issues on github until there's no issues"). Issue #164 (the `World::resolve_walls` item). Gate: development of map collision in the test room; no final gate is inferred.
 Prerequisites: T219, T346. Build identity: branch `issue-164-walls` from local `main` at `01968ba` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

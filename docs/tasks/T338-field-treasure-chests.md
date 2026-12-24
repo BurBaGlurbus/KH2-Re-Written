@@ -1,5 +1,7 @@
 # T338 — Field treasure chests
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("get more issues on github done"). Issues #67 and #79 (parts). Gate:
 development of the field in the test room; no final gate is inferred. Prerequisites: T211, T323, T337. Build identity: local `main` after
 `72f7c23` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain

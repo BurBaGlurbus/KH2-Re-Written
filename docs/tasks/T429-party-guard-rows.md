@@ -1,5 +1,7 @@
 # T429 — A party member's guard sparks from its own container
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("yes do all of that": the remaining issues). Issue #67 (the party members' own guard rows). Gate: combat effects in the test room; no final gate is inferred.
 Prerequisites: T403, T411. Build identity: branch `issue-67-guard-rows` from local `main` at `0de5c57` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

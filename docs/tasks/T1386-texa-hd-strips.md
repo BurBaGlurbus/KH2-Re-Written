@@ -1,5 +1,7 @@
 # T1386 — Animated texture patches draw from their remaster strips (#219)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-19, requested through the project's coordinator (GitHub issue #219: 26 TEXA patches in 17 models
 still drew the PS2 picture). Gate: development of model, field and event drawing; no gate moves. Prerequisites: T1193
 (strip found by the chunk's place in the file), T1191 (model HD keys). Build identity: local `main` at `ee43beb5` plus

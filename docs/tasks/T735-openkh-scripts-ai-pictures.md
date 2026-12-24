@@ -1,15 +1,10 @@
 # T735 — OpenKH mods: `areadatascript`, `bdscript`, `imgd` / `imgz` / `fac`; Lua stated as out of reach
 
-Owner Claude, 2026-11-19. Last part of burba's "make everything compatible so it works as easy as 1 2 3" (T732 to
-T734 before it), on branch `wt/openkh-mods`. Gate: none advanced; no game rule changes: game data is changed only
-by a mod the player turned on. Prerequisites: T734. Build identity: `wt/openkh-mods` at `a9c6ab20`, package
-0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only. Primary source: OpenKH at
-`41ac7b5fc542e92aa56b6b9b89973360877a5d96`: `OpenKh.Kh2/Ard/AreaDataScript.cs`; `OpenKh.Command.Bdxio`
-(`Antlr4/BdxScript.g4`, `Utils/BdxEncoder.cs`, `Utils/BdxAsciiModel.cs`, `Models/BdxHeader.cs`,
-`Models/BdxInstruction.cs`, `Models/BdxInstructionDescs.cs`); `OpenKh.Imaging/PngImage.cs`,
-`OpenKh.Kh2/{Imgd,Imgd.Create,Imgz}.cs`, `OpenKh.Kh2/Ps2.{Reform4,Reform8,Reform32,Repl,Utility}.cs`;
-`OpenKh.Patcher/PatcherProcessor.cs` (`PatchAreaDataScript`, `PatchBdscript`, `CreateImageImd`,
-`PatchImageImz`, the `fac` arm), `docs/tool/GUI.ModsManager/creatingMods.md`.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+Owner Claude, 2026-11-19. Last part of burba's "make everything compatible so it works as easy as 1 2 3" (T732 to T734 before it), on branch `wt/openkh-mods`. Gate: none advanced; no game rule changes: game data is changed only by a mod the player turned on. Prerequisites: T734. Build identity: `wt/openkh-mods` at `a9c6ab20`, package 0.1.2, Rust 1.99.0.
+
+Source: the owner's Steam KH2FM, read only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6b9b89973360877a5d96`: `OpenKh.Kh2/Ard/AreaDataScript.cs`; `OpenKh.Command.Bdxio` (`Antlr4/BdxScript.g4`, `Utils/BdxEncoder.cs`, `Utils/BdxAsciiModel.cs`, `Models/BdxHeader.cs`, `Models/BdxInstruction.cs`, `Models/BdxInstructionDescs.cs`); `OpenKh.Imaging/PngImage.cs`, `OpenKh.Kh2/{Imgd,Imgd.Create,Imgz}.cs`, `OpenKh.Kh2/Ps2.{Reform4,Reform8,Reform32,Repl,Utility}.cs`; `OpenKh.Patcher/PatcherProcessor.cs` (`PatchAreaDataScript`, `PatchBdscript`, `CreateImageImd`, `PatchImageImz`, the `fac` arm), `docs/tool/GUI.ModsManager/creatingMods.md`.
 
 Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-ard`, `dump-ard2`: the entries of 48 areas;
 `dump-obj`: 19 enemy models; `dump-files`, `dump-files3`: `70landing.bar`, `10font.bar`, `menu/us/title.2ld`).

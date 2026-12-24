@@ -1,10 +1,14 @@
 # T847 — The black-tint stop's map parts traced (#156)
 
-- **ID:** T847
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 22)
-- **Prerequisites:** T645 (the map effects' stop at a black tint)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125q` (no code change)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T847 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 22) |
+| **Prerequisites** | T645 (the map effects' stop at a black tint) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125q` (no code change) |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`: `r22a` (FUN_1401625f0, FUN_140162460), `r22b` (FUN_140170fe0, FUN_14016ecb0, FUN_14016f400, FUN_140171550), `r22c` (FUN_1401893f0, FUN_140189960).
 

@@ -1,5 +1,7 @@
 # T750 — OpenKH mods as published: 260 public mods read and loaded, the readers and loaders made to take them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba, project thread: "you can get mods from github to test and I want you to extend
 compatibility with openkh mods until it just works when u install". Read as: fetch a wide set of public OpenKH
 mods, find every kind of thing that stops one from working here, and close each kind in general (no fix tied to

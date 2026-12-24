@@ -1,5 +1,7 @@
 # T107 — Donald and Goofy in the test room: models, motions, following and ground attacks
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gates P18/P21 (test-room scope). Starts from `main` at d0e9ee2. User request: Donald and Goofy as party members, 1:1.
 
 ## Prerequisites / source

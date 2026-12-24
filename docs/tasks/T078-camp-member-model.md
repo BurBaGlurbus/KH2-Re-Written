@@ -1,5 +1,7 @@
 # T078 — Camp party frame member model (Tz::MenuObj)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22. Starts from T077. User request: pause menu 1:1.
 
 ## Prerequisites / source

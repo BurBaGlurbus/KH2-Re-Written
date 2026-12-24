@@ -1,10 +1,14 @@
 # T1450 — Party mode: guests lock onto the host's enemies
 
-- **ID:** T1450
-- **Gate:** none moved (code-mod host and presentation; [rewrite design] for a party the original does not have)
-- **Owner:** Claude (project thread; the owner's report, 2026-12-19: players who are not the host cannot lock onto enemies and enemies do not go after them, "like they are invisible")
-- **Prerequisites:** T1374, T1376, T1381
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `d289f824` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1450 |
+| **Gate** | none moved (code-mod host and presentation; [rewrite design] for a party the original does not have) |
+| **Owner** | Claude (project thread; the owner's report, 2026-12-19: players who are not the host cannot lock onto enemies and enemies do not go after them, "like they are invisible") |
+| **Prerequisites** | T1374, T1376, T1381 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `d289f824` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): two-game party runs `l1` to `l6` on one PC (`run-lock.sh`, a copy of `run-field.sh` with its own mods folders `party-lock-host` / `party-lock-guest`; mod build v0.6 as shipped), their logs and captures.
 

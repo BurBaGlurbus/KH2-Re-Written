@@ -1,10 +1,14 @@
 # T996 — Cutscenes: the room's chests and save points stand in a scene, and SeqHideObject (0x4D) hides them (#177)
 
-- **ID:** T996
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T989 (the room's hand-over save reaches the event)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-objects` off local main bc2099e7
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T996 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T989 (the room's hand-over save reaches the event) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-objects` off local main bc2099e7 |
 
 burba (2026-11-28): "do whats not built". 0x4D was decoded and not played: 32 records in 30 events, 29 of them hiding.
 

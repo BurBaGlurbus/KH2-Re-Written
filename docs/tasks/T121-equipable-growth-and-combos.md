@@ -1,5 +1,7 @@
 # T121 — Equipable Sora inventory, growth tiers and combo integration
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-13. Gates P12/P18/P19/P22/P25 in the development room; no complete gameplay gate passes. User request: make the learned abilities available to equip, add missing growth abilities and make combo modifiers follow the original rules. Prerequisites: T120 fresh REA identity/native evidence, the existing camp and growth ports, and the user's instruction to leave work uncommitted. Build/source identity: checkout HEAD `3aa251e` plus uncommitted T120/T121 work, package 0.1.1; selected KH2FM Steam candidate still reports build 15194255/English and remains quarantined. Private source/engine identities remain in T120's `source-manifest-01.json` and native receipts.
 
 ## Steps and evidence

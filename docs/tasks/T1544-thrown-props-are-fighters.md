@@ -1,12 +1,16 @@
 # T1544: thrown props move, strike and can be struck
 
-- ID: T1544
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1541, T1543
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73
-- State: built, and seen in the fight that shows it
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boat2` to `runs/boat6` (step 389); listings of F_WI400, F_WI410 and F_WI420
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1544 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1541, T1543 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 52efaa73 |
+| **State** | built, and seen in the fight that shows it |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boat2` to `runs/boat6` (step 389); listings of F_WI400, F_WI410 and F_WI420 |
 
 ## What was wrong
 

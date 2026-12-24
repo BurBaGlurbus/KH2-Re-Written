@@ -1,5 +1,7 @@
 # T105 — Variable-height jump and the Square button's combo abilities
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gates P18/P21 (test-room scope). Starts from `main` at `43685b3`. User request: review the third-party KH2 Combat Kit (`steferro78-HIV/kh2-combat-kit`, MIT) for integration, then, on the owner's "both", port the two gaps the review found.
 
 ## Review of the combat kit (no code taken)

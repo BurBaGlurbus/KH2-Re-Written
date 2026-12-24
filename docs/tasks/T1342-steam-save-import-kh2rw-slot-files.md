@@ -1,11 +1,13 @@
 # T1342: Steam PC saves dropped on the window; one KH2RW_NN file per slot; Load on the title
 
-- Gate: owner request 2026-12-15 (saves from the Steam PC version work in the rewrite: drag a save file in, the
-  file named after its Load Game slot, e.g. `KH2RW_05`; Load Game on the main menu). Related: #82.
-- Owner: Steam save import thread, 2026-12-15.
-- Prerequisites: T323-T329 (save capture/load, `save` crate container and slot list), T1189 (file menu art),
-  T381 (sandbox title), T1341 (atomic save writes).
-- Build/source identity: local main after 237d99e8; a real KHIIFM.png from the owner (private, not in Git).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request 2026-12-15 (saves from the Steam PC version work in the rewrite: drag a save file in, the file named after its Load Game slot, e.g. `KH2RW_05`; Load Game on the main menu). Related: #82. |
+| **Owner** | Steam save import thread, 2026-12-15. |
+| **Prerequisites** | T323-T329 (save capture/load, `save` crate container and slot list), T1189 (file menu art), T381 (sandbox title), T1341 (atomic save writes). |
+| **Build/source identity** | local main after 237d99e8; a real KHIIFM.png from the owner (private, not in Git). |
 
 ## What the original does (already in `save::container` / `save::slots`)
 

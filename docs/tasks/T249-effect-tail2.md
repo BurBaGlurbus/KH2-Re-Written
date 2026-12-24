@@ -1,5 +1,7 @@
 # T249 — Effect program pppKeShpTail2 (154) (issue #65, part)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba in the project chat ("continue with more
 issues"). Gate: development of the effect VM only; no final gameplay acceptance is inferred.
 Prerequisites: T150 (Tail2X), the effect census. Build identity: local `main` after `93c306e`,

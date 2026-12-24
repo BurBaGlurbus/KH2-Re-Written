@@ -1,5 +1,7 @@
 # T1172 — The Gummi flight's music (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
 keep going until there's no more issues"). Gate: the Gummi flight (#142); no gate moves. Prerequisites: T1170, the
 goal (T901, T1149). Build identity: local `main` at `58704ba2` plus this change, Rust 1.99.0 Windows MSVC, a release

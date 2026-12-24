@@ -1,5 +1,7 @@
 # T102 — Rank essential Rust rewrite work
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner: Codex. Date: 2026-10-10. Gate: planning support for P00–P31; no gate advancement.
 
 ## Prerequisites and identity

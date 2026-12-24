@@ -1,9 +1,13 @@
 # T1344: The sandbox title's Cutscenes row reads THEATER
 
-- Gate: none (rewrite design; the sandbox title's fourth row is the rewrite's own)
-- Owner: burba (asked 2026-12-16: "instead of cutscenes make it Theater")
-- Prerequisites: T983 (the Cutscenes row and screen)
-- Build/source identity: local main after `1871752b`; the selected install validated by the launcher at start, as every run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | none (rewrite design; the sandbox title's fourth row is the rewrite's own) |
+| **Owner** | burba (asked 2026-12-16: "instead of cutscenes make it Theater") |
+| **Prerequisites** | T983 (the Cutscenes row and screen) |
+| **Build/source identity** | local main after `1871752b`; the selected install validated by the launcher at start, as every run |
 
 ## What changed
 

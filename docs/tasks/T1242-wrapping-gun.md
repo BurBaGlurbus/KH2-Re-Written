@@ -1,10 +1,14 @@
 # T1242: Halloween Town's Wrapping Room (NM10_MS203): the wrapping gun
 
-- ID: T1242
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1240, T1239
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 6c9e516c
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1242 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1240, T1239 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 6c9e516c |
 
 ## Problem
 

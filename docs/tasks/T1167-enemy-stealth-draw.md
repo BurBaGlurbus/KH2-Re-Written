@@ -1,5 +1,7 @@
 # T1167 — Enemy stealth: `obj_set_stealth` hides a model's parts and draws them as a coloured see-through (#163, #61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("keep working through github issues").
 Gate: area bosses whose scripts use stealth (B_BB110, B_LK120, B_BB120, B_EX370); no gate moves. Prerequisites: the
 enemy script host (T262 onward), part colours (T305). Build identity: local `main` at `913a1f78` plus this change, Rust

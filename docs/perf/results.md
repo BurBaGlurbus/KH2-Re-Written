@@ -1,12 +1,50 @@
-# Performance: before and after (T236)
+<h1 align="center">Performance: before and after (T236)</h1>
 
-Measured 2026-10-25 on the same PC, scenes, window and settings as [the baseline](baseline.md): i7-9700F,
-RTX 2070 SUPER, 1280x720 windowed, render scale 100%, MSAA off, VSync off (`--uncapped`) unless noted.
-Both executables are `--release --features skate3,perf-diag` builds made the same hour: "before" from
-the baseline commit `16cec02` (an exported copy of that tree), "after" from local `main` at `1b92156`.
-The runs alternated before/after, three of each per scene; Roblox was open throughout, so single runs
-swing (one "after" room run averaged 93 FPS, the next two 207 and 195). The tables give the median of the
-three runs. Raw frame records stay private in `%USERPROFILE%\kh2-perf-out\fin-*`.
+<p align="center">
+  <b>What each round of optimization changed, measured on the same PC.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../README.md">Documentation</a> ·
+  <a href="baseline.md">Baseline</a> ·
+  <b>Results</b> ·
+  <a href="load_and_render_review.md">Load and render review</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Field play (ticks 0–1800)](#field-play-ticks-01800)
+- [Camp menu phase (tick 1810 on)](#camp-menu-phase-tick-1810-on)
+- [With VSync (100 Hz monitor), test room field phase, one run each](#with-vsync-100-hz-monitor-test-room-field-phase-one-run-each)
+- [Unchanged](#unchanged)
+- [Where the time went](#where-the-time-went)
+- [HD textures, memory and loads (T237)](#hd-textures-memory-and-loads-t237)
+- [A long session and the slow rooms (T298)](#a-long-session-and-the-slow-rooms-t298)
+- [A game that costs little (T312)](#a-game-that-costs-little-t312)
+- [Memory after a load, and the Steam game (T313)](#memory-after-a-load-and-the-steam-game-t313)
+- [Rendering refactor (T316)](#rendering-refactor-t316)
+- [The 1.0 baseline (T384)](#the-10-baseline-t384)
+- [The HUD canvas on the GPU (T420)](#the-hud-canvas-on-the-gpu-t420)
+- [Lighter effect renderer (T430)](#lighter-effect-renderer-t430)
+- [Lighter loads (T431)](#lighter-loads-t431)
+- [Enemy spawns (T432)](#enemy-spawns-t432)
+- [GPU skinning (T427)](#gpu-skinning-t427)
+- [Menu screen changes (T437)](#menu-screen-changes-t437)
+- [Readability refactor (T650)](#readability-refactor-t650)
+- [Lighter GPU frame (T713)](#lighter-gpu-frame-t713)
+- [GPU memory and thrown-away work (T1066)](#gpu-memory-and-thrown-away-work-t1066)
+- [Compressed map images, opt-in (T1308)](#compressed-map-images-opt-in-t1308)
+- [World map load on several threads (T1320)](#world-map-load-on-several-threads-t1320)
+- [More GPU memory for smoothness (T1360)](#more-gpu-memory-for-smoothness-t1360)
+- [Whole code base sweep (T1540)](#whole-code-base-sweep-t1540)
+
+</details>
+
+Measured 2026-10-25 on the same PC, scenes, window and settings as [the baseline](baseline.md): i7-9700F, RTX 2070 SUPER, 1280x720 windowed, render scale 100%, MSAA off, VSync off (`--uncapped`) unless noted. Both executables are `--release --features skate3,perf-diag` builds made the same hour: "before" from the baseline commit `16cec02` (an exported copy of that tree), "after" from local `main` at `1b92156`.
+
+The runs alternated before/after, three of each per scene; Roblox was open throughout, so single runs swing (one "after" room run averaged 93 FPS, the next two 207 and 195). The tables give the median of the three runs. Raw frame records stay private in `%USERPROFILE%\kh2-perf-out\fin-*`.
 
 ## Field play (ticks 0–1800)
 
@@ -57,12 +95,9 @@ once per tick (see the task record's deferred list).
 
 ## HD textures, memory and loads (T237)
 
-Measured 2026-10-26 on the same PC, scenes, window and settings, uncapped. "Before" is local `main` at
-`1b92156` (the end of T236 above), "after" is `8b2985a`, and "no 3D HD" is `8b2985a` with a temporary,
-uncommitted patch that keeps the models', maps', map objects' and effects' original textures (the HUD's
-HD images are required by the source check). Three alternating runs per build and scene; medians unless
-a range is given. Discord, a browser and other sessions were running; the no-HD batch ran later and was
-slower across the board, so its frame rates are not compared. Raw records stay private in the output folder outside the checkout (`f2-*`).
+Measured 2026-10-26 on the same PC, scenes, window and settings, uncapped. "Before" is local `main` at `1b92156` (the end of T236 above), "after" is `8b2985a`, and "no 3D HD" is `8b2985a` with a temporary, uncommitted patch that keeps the models', maps', map objects' and effects' original textures (the HUD's HD images are required by the source check).
+
+Three alternating runs per build and scene; medians unless a range is given. Discord, a browser and other sessions were running; the no-HD batch ran later and was slower across the board, so its frame rates are not compared. Raw records stay private in the output folder outside the checkout (`f2-*`).
 
 | | Test room before | after | no 3D HD | Twilight Town before | after | no 3D HD |
 |---|---|---|---|---|---|---|

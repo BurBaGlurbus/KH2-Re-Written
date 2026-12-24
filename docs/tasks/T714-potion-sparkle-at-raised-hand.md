@@ -1,5 +1,7 @@
 # T714 — The item-use sparkle starts at Sora's raised hand
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-14, burba: potions did not appear above Sora's head as in the original; they appeared in the
 middle, and the effect was not 1:1. Goal: place and play the item-use effects by the original's routine. Gate:
 presentation of item use (the heal rules are unchanged). Prerequisites: the battle item use in the test room

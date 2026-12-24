@@ -1,10 +1,14 @@
 # T1260: test aids that ride the Light Cycle's story missions unattended
 
-- ID: T1260
-- Gate: P11 story progression (#189), Light Cycle (#169)
-- Owner: Claude for burba
-- Prerequisites: T540, T834, T1258
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after d36fcc22
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1260 |
+| **Gate** | P11 story progression (#189), Light Cycle (#169) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T540, T834, T1258 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after d36fcc22 |
 
 ## Problem
 

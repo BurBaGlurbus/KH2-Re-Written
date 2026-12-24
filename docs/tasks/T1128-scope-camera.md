@@ -1,5 +1,7 @@
 # T1128 — Camera mode 7: Xigbar's scope view (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and the field camera in the test room only; no gate moves. Prerequisites: T1112 (fighters'
 object cameras), T1124 (the field camera's lens). Build identity: local `main` at `00e411eb` plus this change, Rust

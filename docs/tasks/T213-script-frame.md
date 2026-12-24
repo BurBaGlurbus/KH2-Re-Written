@@ -1,5 +1,7 @@
 # T213 — Script vectors in the engine's frame (the mirrored script world)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23, requested by burba in the project chat ("keep making this until
 there's nothing left to do"), as the first open item T209 left. Gate: enemy AI, combat and
 scripts (P19/P20 work; nothing here is inferred as a gate pass). Prerequisites: T206/T209

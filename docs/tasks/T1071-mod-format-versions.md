@@ -1,5 +1,7 @@
 # T1071 — Mod formats versioned: a mod made today keeps loading
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba in the project thread ("fully future proof all modding stuff in the repo: legacy mods like OpenKH mod compatibility, Mythril Studio mods, and code mods (CM)"), brief from the project's coordinator. Gate: none (a rewrite addition; the original has no mods); no gameplay gate moves. Prerequisites: the mods system (T729–T752), Mythril Studio (T744–T766), code mods (T1064). Build: worktree branch `mod-future-proofing` from local `main` `b756982e`, Rust 1.99.0 Windows MSVC; Mythril Studio on its own branch `mod-future-proofing` from its `main` `3477e93`. Source: none read; every check here uses synthetic samples, the owner's own built mods and the mods folder, read only.
 
 ## Changes

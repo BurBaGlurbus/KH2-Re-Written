@@ -1,5 +1,7 @@
 # T165 — Launcher: every test from an empty data folder
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #35). Gate: development only. Prerequisites: T109 (launcher quick start).
 Build identity: `main` at `c7aa907`, package 0.1.2, Rust 1.99.0 Windows MSVC.

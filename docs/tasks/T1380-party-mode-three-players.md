@@ -1,10 +1,14 @@
 # T1380 — Three-player party fixes: sends during loads, late ticks, missing poses
 
-- **ID:** T1380
-- **Gate:** none moved (code-mod host and presentation)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to polish the party mode)
-- **Prerequisites:** T1372, T1374, T1379
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `56edcda3` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1380 |
+| **Gate** | none moved (code-mod host and presentation) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to polish the party mode) |
+| **Prerequisites** | T1372, T1374, T1379 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `56edcda3` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): three-game runs `t3` to `t8` on one PC (`run-field.sh`, `THIRD=1`; host, `Guest_Riku`, `Guest_Kairi`), their logs and captures.
 

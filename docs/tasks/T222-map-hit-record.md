@@ -1,5 +1,7 @@
 # T222 — The map hit record of `bghit_check_line` and its getters
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-23 (T220 is the camp pages, #132; T221 the party battle styles, #134), requested by burba in the project chat ("keep making this until
 there's nothing left to do", then "keep going"), from T219's finding. Gate: enemy AI (P19/P20
 work; nothing here is inferred as a gate pass). Prerequisites: T219 (the collision-class line

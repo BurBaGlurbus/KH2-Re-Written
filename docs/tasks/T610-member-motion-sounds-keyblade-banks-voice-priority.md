@@ -1,5 +1,7 @@
 # T610 — Sound owners: the members' own motion sounds, each Keyblade's bank, the voice priority, the "stopped" terms
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's issue pass. Issue #182 (the list T592 left open).
 Gate: development of the test room's sound; no final gate is inferred. Prerequisites: T472, T522, T571, T592. Build
 identity: detached worktree from local `main` `b50a00fb`, package 0.1.2. Source: the selected Steam KH2FM build

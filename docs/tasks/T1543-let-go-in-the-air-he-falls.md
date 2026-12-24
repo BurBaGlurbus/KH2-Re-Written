@@ -1,13 +1,16 @@
 # T1543: let go in the air, Sora falls
 
-- ID: T1543
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1539, T1542
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after e852b1bb
-- State: built, and played in the fight that shows it, which is now won
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra19` step 291 (before),
-  `runs/hydra20` (after); the routines in `dec7`; the listing of the Hydra's script
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1543 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1539, T1542 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after e852b1bb |
+| **State** | built, and played in the fight that shows it, which is now won |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra19` step 291 (before), `runs/hydra20` (after); the routines in `dec7`; the listing of the Hydra's script |
 
 ## What was wrong
 

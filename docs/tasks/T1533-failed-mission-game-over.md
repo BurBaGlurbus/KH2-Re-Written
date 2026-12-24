@@ -1,14 +1,16 @@
 # T1533: A failed mission ends in the game over (#221)
 
-- ID: T1533
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T807 (the failure overlay), T1527 (the played fight that shows it)
-- Build/source identity: local main at 86e22c3c plus T1532 and this change; the supported Steam KH2
-  Final Mix exe for the reading
-- State: DONE 2026-12-23
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/main1` step 282 (before),
-  `runs/demyx1` and `runs/cont1` (after), the routines in `dec3`, the menu rows by `slct.py`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1533 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T807 (the failure overlay), T1527 (the played fight that shows it) |
+| **Build/source identity** | local main at 86e22c3c plus T1532 and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | DONE 2026-12-23 |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/main1` step 282 (before), `runs/demyx1` and `runs/cont1` (after), the routines in `dec3`, the menu rows by `slct.py` |
 
 ## Fault
 

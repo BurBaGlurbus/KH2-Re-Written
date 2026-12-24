@@ -1,5 +1,7 @@
 # T119 — Remove redundant local build outputs
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-13. Gate: P04 local development housekeeping; no gameplay gate. Prerequisites: T118 naming/build verification and the user's instruction to remove useless local executables and files consuming space. Build identity: `main` at `7ffb955` plus the uncommitted T118 changes, package 0.1.1. Source identity: no installed game files read or modified; no gameplay session started.
 
 ## Steps / evidence

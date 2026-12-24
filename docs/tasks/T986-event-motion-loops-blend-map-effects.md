@@ -1,10 +1,14 @@
 # T986 — Cutscenes: animation records loop and blend in; the map's own effects play (#177)
 
-- **ID:** T986
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T500, T984, T985
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-round2` off local main bb5e1631
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T986 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T500, T984, T985 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-round2` off local main bb5e1631 |
 
 burba's report (2026-11-27, with a rewrite capture of hb05 event 402 at "Riku and Kairi!", frame 524):
 - many cutscenes are still out of sync;

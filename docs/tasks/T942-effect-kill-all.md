@@ -1,10 +1,14 @@
 # T942 — `obj_effect_kill_all` empties the object's effect list (#61)
 
-- **ID:** T942
-- **Gate:** G-ENEMY / G-EFFECT, no gate advanced
-- **Owner:** Claude (enemy scripts thread, 2026-11-26)
-- **Prerequisites:** T885 (script effects keep their object), T861 (`obj_effect_unbind`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T942 |
+| **Gate** | G-ENEMY / G-EFFECT, no gate advanced |
+| **Owner** | Claude (enemy scripts thread, 2026-11-26) |
+| **Prerequisites** | T885 (script effects keep their object), T861 (`obj_effect_unbind`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemy-scripts-940` off local main 919db751 |
 
 Private evidence:
 - the trap decompiles `t1_349_14042d690.c`, `t1_169_14042d650.c`, `t0_051_14041e250.c` in `%LOCALAPPDATA%\KH2FinalRewrite\research\enemy-ai-20261016\out\traps-all\traps\`;

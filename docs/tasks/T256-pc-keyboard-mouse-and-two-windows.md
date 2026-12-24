@@ -1,5 +1,7 @@
 # T256 — The PC version's keyboard and mouse, and two windows on one PC
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-26, requested by burba ("import the pc versions kbam controls so its 1:1 and make it so
 testing 2 windows on the same computer they dont control each other at the same time so like 1 controller and 1
 keyboard"). Gate: none of the roadmap's for the two-window part (a rewrite option); the bindings and mouse-look

@@ -1,10 +1,14 @@
 # T1234: Space Paranoids' energy core (TR01_MS101) plays through with a tour aid that tries each core in turn
 
-- ID: T1234
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1233
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 08f8960b
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1234 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1233 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 08f8960b |
 
 ## Problem
 

@@ -1,5 +1,7 @@
 # T125 — Executable enemy AI, combat, lock-on and Scan
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-14 through 2026-10-15. Gates P10/P12/P15/P19/P21/P27
 development work; no final gameplay acceptance inferred. Prerequisites:
 fidelity contract, milestones, unknowns, T124, source enemy scripts and existing

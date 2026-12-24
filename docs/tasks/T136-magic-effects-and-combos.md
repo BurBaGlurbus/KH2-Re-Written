@@ -1,5 +1,7 @@
 # T136 — Magic: the spells' own effects, form variants and the combo check
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16. Gates P18/P21 (test-room scope). Starts from `main` at
 `1e60690` (package 0.1.2) and T092, T117, T121. User request: fix the magic system
 to match the original 1:1 — spells go through the combo system and have their own

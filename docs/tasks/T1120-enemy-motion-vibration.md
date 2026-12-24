@@ -1,5 +1,7 @@
 # T1120 — Enemies' motions shake the pad (frame event 31) (#163)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy presentation in the test room only; no gate moves. Prerequisites: T190 (controller vibration: the `vbrt`
 waves and Sora's frame event 31). Build identity: local `main` at `1a7fcee0` plus this change, Rust 1.99.0 Windows

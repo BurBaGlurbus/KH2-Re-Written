@@ -1,5 +1,7 @@
 # T356 — Effect programs 229 and 82, and who fills the user-control lists
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread ("work through issues and close them"). Issue #65. Gate: P22 (field and combat presentation), progress only. Prerequisites: T150. Build
 identity: local `main` after T355 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only
 project copy.

@@ -1,10 +1,14 @@
 # T1371V — Narrated field and menu walkthrough
 
-- **Owner** Codex, local working copy
-- **Gate** Field controls, travel and presentation regression checks only. No change to a gameplay or fidelity gate or the progress ledger.
-- **Prerequisites** T490 and T1361 skateboard logic, T960 effect binding, T1370 title composition, local launcher selections and a validated KH2FM PC session.
-- **Build and source** KH2RW 1.1.0 in the shared checkout, initially at `3828d4a5`, integrated with `abc83dd3`. Each game run used the existing selected Steam KH2FM folder and manifest with session validation. The install stayed read-only. Private captures and isolated rewrite saves stayed outside the checkout. The submitted recording shows the rewrite and gives the owner's preferences. It cannot establish original PC timing or behavior.
-- **Evidence** Paths below are relative to the private review directory containing `review.mp4` and `gate7.jsonl`. Each named run has a sibling `.jsonl` log, `.err` startup log and capture directory. The original recording is 469.79 s. The smaller viewing copy retained the audio and timeline. No reference media or save image is included here.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Owner** | Codex, local working copy |
+| **Gate** | Field controls, travel and presentation regression checks only. No change to a gameplay or fidelity gate or the progress ledger. |
+| **Prerequisites** | T490 and T1361 skateboard logic, T960 effect binding, T1370 title composition, local launcher selections and a validated KH2FM PC session. |
+| **Build and source** | KH2RW 1.1.0 in the shared checkout, initially at `3828d4a5`, integrated with `abc83dd3`. Each game run used the existing selected Steam KH2FM folder and manifest with session validation. The install stayed read-only. Private captures and isolated rewrite saves stayed outside the checkout. The submitted recording shows the rewrite and gives the owner's preferences. It cannot establish original PC timing or behavior. |
+| **Evidence** | Paths below are relative to the private review directory containing `review.mp4` and `gate7.jsonl`. Each named run has a sibling `.jsonl` log, `.err` startup log and capture directory. The original recording is 469.79 s. The smaller viewing copy retained the audio and timeline. No reference media or save image is included here. |
 
 ## Walkthrough and work
 

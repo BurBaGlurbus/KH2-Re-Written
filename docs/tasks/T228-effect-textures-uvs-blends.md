@@ -1,5 +1,7 @@
 # T228 — Effect textures, sprite coordinates, blends, depth-only draws, the heal effect's end and anchors
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-24, requested by burba in the project chat ("a lot of vfx textures are incorrect or
 incomplete, e.g. thunder shows a large white square, fire doesn't look like the original, a lot of vfx has
 square shapes, particles also have a lot of square shapes. Some effects like healing orbs last forever, and

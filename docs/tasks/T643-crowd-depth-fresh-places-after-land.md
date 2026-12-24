@@ -1,5 +1,7 @@
 # T643 — Crowds: the townspeople's depth state on the PC, fresh places for each make, the motion after the captor's land motion
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #186. Gate: battle and events
 (P19/P23 work); no gameplay gate moves. Prerequisites: T596, T603, T620 (the crowd shots, Sparkle Ray's land
 motion), T636 (the event player's scene frame). Build identity: detached worktree `kh2-pass3-b` from local `main`

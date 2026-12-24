@@ -1,10 +1,14 @@
 # T1272: BB12's servants and lamp 3, re-checked under the T1246 move rule
 
-- ID: T1272
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1215, T1245, T1246
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 84d9da24
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1272 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1215, T1245, T1246 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 84d9da24 |
 
 ## Question
 

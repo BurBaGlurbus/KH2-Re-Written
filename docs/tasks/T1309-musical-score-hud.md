@@ -1,9 +1,13 @@
 # T1309: the musicals' score HUD (#192)
 
-- Gate: #192 (Atlantica)
-- Owner: issues pass 2026-12-15
-- Prerequisites: T462, T1295, T1296
-- Build/source identity: local main after e3889a76; KH2FM Steam PC exe, selected source validated at every run
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #192 (Atlantica) |
+| **Owner** | issues pass 2026-12-15 |
+| **Prerequisites** | T462, T1295, T1296 |
+| **Build/source identity** | local main after e3889a76; KH2FM Steam PC exe, selected source validated at every run |
 
 ## Why
 

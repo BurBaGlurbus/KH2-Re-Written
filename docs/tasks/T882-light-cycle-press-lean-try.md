@@ -1,10 +1,14 @@
 # T882 — Light Cycle: leaning the stick only on the swing press, tried and dropped (#169)
 
-- **ID:** T882
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 36)
-- **Prerequisites:** T880
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126f` (no code change kept)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T882 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 36) |
+| **Prerequisites** | T880 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126f` (no code change kept) |
 
 Run: `%USERPROFILE%\kh2-issues-out\pass-20261125\cyc-e.*` (as T880's `cyc-c`, with the aid changed).
 

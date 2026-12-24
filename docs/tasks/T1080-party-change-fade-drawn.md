@@ -1,5 +1,7 @@
 # T1080 — The field party change's fade is drawn (#206)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-02, requested by burba through the project's coordinator ("work through github issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T702 (the
 party change, its 8-tick fade kept as a number but not drawn). Build identity: local `main` at `e8e9f719` plus

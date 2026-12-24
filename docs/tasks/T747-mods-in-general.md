@@ -1,5 +1,7 @@
 # T747 — Mods in general: a whole-folder checker, files a mod adds, HD pictures placed as the mod tools place them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba, project thread 11:30Z: "I dont want these specific mods to work i want all
 the mods to work natively". Read as: stop fixing one mod at a time; find and close the gaps that any mod can hit,
 and be able to say what is left. Branch `wt/openkh-mods`. Gate: none advanced; no game rule changes.

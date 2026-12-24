@@ -1,5 +1,7 @@
 # T437 — Menu screens open without a wait
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("going into the abilities or items menu doesn't go in it immediately, there's a delay then it shows up ... make sure all menus are responsive and fast like the original"). Gate: P30 performance engineering and camp fidelity; no gameplay gate moves. Prerequisites: T073–T088 (the camp), T255/T267 (badges), the layout player (`data::sprite_sequence`). Build: branch `perf/menu-open` from local `main` `53fb83e`, rebased onto `fadfcb1` (T434) and then `5c54619` (T435), package 0.1.2, release builds for the runs. Source: the selected Steam KH2FM build, validated at each run; the install was only read.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-menu-open-out\` (`before.jsonl` / `after.jsonl` run logs, their captures `before-cap` / `after-cap`, `hops.py`, `hops.txt`, `checks.txt`); the decompiled player routines are in the private research folder `menu-open-20261107`.

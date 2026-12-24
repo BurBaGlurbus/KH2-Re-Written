@@ -1,5 +1,7 @@
 # T436 — Enemies' reaction commands: what a press does on Sora's side
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07, requested by burba through the project coordinator ("start making all
 reaction commands on enemies first then bosses 1:1 using ghidra"). Gate: combat and HUD (P19/P20
 work); no gameplay gate moves. Prerequisites: T211 (the reaction command manager), T262–T322

@@ -1,5 +1,7 @@
 # T064 — Shadow Heartless, Keyblade hits, damage and reactions
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T063 (`b29a07b`). User goal: 1:1 parity. Direct translation of the executable is authorized; game assets stay out of Git.
 
 ## Prerequisites / source

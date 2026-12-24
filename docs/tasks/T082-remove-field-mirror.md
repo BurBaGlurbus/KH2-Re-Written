@@ -1,5 +1,7 @@
 # T082 — Remove the field's X mirror
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P05/P22 presentation. Starts from T081.
 
 User report (2026-10-09): "everything for models is reversed".

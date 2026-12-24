@@ -1,5 +1,7 @@
 # T736 — Creator Kit, first slice: a new attack from one recipe file
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. burba asked in the project thread: "I want to make the first in depth and detailed creator
 tool, and that is adding new attacks, magic and abilities, animation. I want it to be user friendly and easy to use
 and easy to attach an Ai too so they can code it easy". Gate: none advanced. The kit is rewrite design: it adds to the

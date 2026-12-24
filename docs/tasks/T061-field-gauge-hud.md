@@ -1,5 +1,7 @@
 # T061 — Sora's field gauge (HP ring, MP bar, Drive gauge)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T060 (`7421daf`). User goal: HUD should look exactly like the original. On 2026-10-09 the user allowed routines from the executable to be translated directly into Rust and committed; game assets stay out of Git and are read from the installed source at runtime.
 
 ## Prerequisites / source

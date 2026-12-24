@@ -1,12 +1,14 @@
 # T1279: Cutscene first, one window for every hand-over
 
-- ID: T1279
-- Gate: P11 story progression (#189), presentation
-- Owner: Claude for burba
-- Prerequisites: T433 (one window host), T1207-T1210 (New Game, story
-  entries)
-- Build/source identity: KH2FM Steam PC, the validated install (source
-  manifest 02); KH2RW from local main at 8ebc5885 plus this change
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1279 |
+| **Gate** | P11 story progression (#189), presentation |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T433 (one window host), T1207-T1210 (New Game, story entries) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 8ebc5885 plus this change |
 
 ## burba's reports
 

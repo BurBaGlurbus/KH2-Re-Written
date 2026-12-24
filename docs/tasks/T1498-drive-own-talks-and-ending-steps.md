@@ -1,11 +1,14 @@
 # T1498: [Test aid] The story drive waits only for its own talks, asks for a command longer, and passes the ending's unearned movies (#221)
 
-- ID: T1498
-- Gate: P11 story progression (#221, items 1 and 3)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1496, T1497
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at 369a0211 plus T1495 to T1497 and this change (test builds `binT`, `binF`)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1498 |
+| **Gate** | P11 story progression (#221, items 1 and 3) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1496, T1497 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at 369a0211 plus T1495 to T1497 and this change (test builds `binT`, `binF`) |
 
 ## Question
 

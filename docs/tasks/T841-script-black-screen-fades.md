@@ -1,10 +1,14 @@
 # T841 — Script calls 0:87 / 0:88: the black screen fades (#61); the shake and sound-slot traces (#61, #163)
 
-- **ID:** T841
-- **Gate:** G-ENEMY, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 19)
-- **Prerequisites:** T824 (the script service forwarding), the room's white fades (`boss::requests`)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125n`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T841 |
+| **Gate** | G-ENEMY, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 19) |
+| **Prerequisites** | T824 (the script service forwarding), the room's white fades (`boss::requests`) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125n` |
 
 Private evidence (outside the checkout):
 - the trap decompiles `research\enemy-ai-20261016\out\traps-all\traps\t0_087_14041de30.c`, `t0_088_14041de70.c`, `t0_031_*`, `t0_032_*`, `t6_000_14053db50.c`; the script survey `research\enemy-ai-20261016\survey-01.json`;

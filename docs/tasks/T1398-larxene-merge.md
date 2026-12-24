@@ -1,11 +1,13 @@
 # T1398: Larxene's Merge is offered, taken and thrown to its end (#190)
 
-- Gate: #190 (boss reaction commands traced but never taken in a fight).
-- Owner: #190 thread 2026-12-19, through the project's coordinator.
-- Prerequisites: T1397; the boss script VM, its object list lending (`enemy_script::lend_objects`), the act sweep tour
-  aid.
-- Build/source identity: local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages,
-  selected source validated at each run. The install was only read.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (boss reaction commands traced but never taken in a fight). |
+| **Owner** | #190 thread 2026-12-19, through the project's coordinator. |
+| **Prerequisites** | T1397; the boss script VM, its object list lending (`enemy_script::lend_objects`), the act sweep tour aid. |
+| **Build/source identity** | local main at ee43beb5 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages, selected source validated at each run. The install was only read. |
 
 ## Question
 

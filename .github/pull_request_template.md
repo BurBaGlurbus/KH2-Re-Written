@@ -14,11 +14,12 @@
 
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --all-targets --locked -- -D warnings`
-- [ ] `cargo test --locked`
 - [ ] `cargo build --locked`
 - [ ] `cargo run -p main --locked -- --frames 180`
+- [ ] `cargo test -p <package> --locked <test name>`: only the one or two tests that cover this change
 
-Mark any check not run as NOT RUN and give the reason.
+> [!NOTE]
+> Mark any check not run as NOT RUN and give the reason.
 
 ## Evidence
 

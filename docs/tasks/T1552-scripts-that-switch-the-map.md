@@ -1,12 +1,16 @@
 # T1552: scripts that switch the room's map
 
-- ID: T1552
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1545
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f
-- State: built, and seen in the fight that shows it
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/boatC`, `runs/peteB` (before), `runs/boatF` (after), step 392; routines in `dec8`; listing of N_EX760_BTL; collision of the room's map
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1552 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1545 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 755afe2f |
+| **State** | built, and seen in the fight that shows it |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/boatC`, `runs/peteB` (before), `runs/boatF` (after), step 392; routines in `dec8`; listing of N_EX760_BTL; collision of the room's map |
 
 ## What was wrong
 

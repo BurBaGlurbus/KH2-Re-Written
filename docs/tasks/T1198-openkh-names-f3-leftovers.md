@@ -1,5 +1,7 @@
 # T1198 — OpenKH name lists in the F3 menu and the logs; F3 leftovers: unused Keyblades, Free ability in every form, CAPTURE, FRIEND
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("build the remaining usable OpenKH
 items into KH2 Re:Written"). Gate: development aid in the test room; no gate moves and no game rule changes at their
 defaults. Prerequisites: T1196 (the F3 menu, `dev_names`, `openkh_objects.tsv`). Build identity: local `main` at

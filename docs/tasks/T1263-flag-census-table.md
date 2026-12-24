@@ -1,5 +1,7 @@
 # T1263 appendix: every story flag and world flag
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Made by `story_census --flag-table` on the validated install, joined with the
 private field runs (`field`). No developer names: flags by id.
 

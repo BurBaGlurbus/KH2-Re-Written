@@ -1,10 +1,14 @@
 # T1235: Hollow Bastion's missions play through; the HB22 switches need the door a player uses
 
-- ID: T1235
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1234
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 54217901
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1235 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1234 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 54217901 |
 
 ## Problem
 

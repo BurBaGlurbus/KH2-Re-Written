@@ -1,10 +1,14 @@
 # T995 — Cutscenes: the light rigs (0x4E) shade models that carry normals (#177)
 
-- **ID:** T995
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T984 (event actors on the fog material)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main 2c1e7364
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T995 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T984 (event actors on the fog material) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscene-rest` off local main 2c1e7364 |
 
 burba (2026-11-28): "continue". 0x4E was decoded and not played: 36 records, all in Port Royal's events.
 

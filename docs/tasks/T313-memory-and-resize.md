@@ -1,5 +1,7 @@
 # T313 — Fullscreen no longer quits; Task Manager's memory falls after a load; the Steam game measured
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-31, requested by burba in the project thread: "the ps2 had fucking 32 mb of ram and 4 mb of vram like bro it should not be taking this much. also full screening the game crashes". Gate: P30 performance engineering; no gameplay gate moves. Prerequisite: T312. Build: local `main`, `4b197aa` and `28eb6a1`, package 0.1.2, Rust 1.99.0 Windows MSVC. Source: the selected Steam KH2FM build, validated at each run; the install was only read, and the Steam game was run unmodified and closed afterwards.
 
 Numbers are in [the results](../perf/results.md#memory-after-a-load-and-the-steam-game-t313). Private evidence stays in an output folder outside the checkout (`n-*`, `cap-*`, `steam-*`, heap dumps).

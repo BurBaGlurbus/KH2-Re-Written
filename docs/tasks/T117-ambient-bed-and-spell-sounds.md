@@ -1,5 +1,7 @@
 # T117 — Room ambient bed and spell cast and release sounds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-12. Gate: P22 (field scope). Starts from `main` at da613bd and T116. User request: add every sound effect, walking through magic and battle, 1:1 with the original. Build: Steam build 15194255 through the session-validated source (`source-manifest-02`). Drive and combat files are not reworked.
 
 ## Evidence

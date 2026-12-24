@@ -1,10 +1,13 @@
 # T1343: Load Game's "Import save": a file picker and a list of the file's saves
 
-- Gate: owner request 2026-12-16 (in Load Game, an Import save option next to Delete save; it opens a folder to
-  find the save file, and opening it shows the saves in it). Follows T1342.
-- Owner: Steam save import thread, 2026-12-16.
-- Prerequisites: T1342 (`save::slot_files`, `save_import`, `KH2RW_NN` files), T1189 (file menu art), T724 (touch).
-- Build/source identity: local main after 195ca427; the owner's KHIIFM.png (private, not in Git).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request 2026-12-16 (in Load Game, an Import save option next to Delete save; it opens a folder to find the save file, and opening it shows the saves in it). Follows T1342. |
+| **Owner** | Steam save import thread, 2026-12-16. |
+| **Prerequisites** | T1342 (`save::slot_files`, `save_import`, `KH2RW_NN` files), T1189 (file menu art), T724 (touch). |
+| **Build/source identity** | local main after 195ca427; the owner's KHIIFM.png (private, not in Git). |
 
 ## What changed [rewrite design: the original has no import]
 

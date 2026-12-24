@@ -1,5 +1,7 @@
 # T118 — Launcher executable and game window names
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-13. Gate: launcher presentation / P03 tooling; no gameplay gate. Prerequisites: T089 launcher child-process flow, T109 quick start, latest record T117. Starts from `main` at `7ffb955`, package version 0.1.1, pinned Rust 1.99.0. User requests `KH2RW Launcher.exe` for both the executable and launcher window, and `Kingdom Hearts II Re:Written` followed by debug details for the game window.
 
 ## Source / implementation

@@ -1,5 +1,7 @@
 # T1089 — Field models keep their own vertex colours (#200)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: presentation only (no rule changes); no final gameplay acceptance is inferred. Prerequisites: T562 (the
 world map's shaded models), T768/T769 (vertex colours on the stored texel, the characters' light). Build identity:

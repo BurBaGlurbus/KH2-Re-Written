@@ -1,10 +1,14 @@
 # T1491 — Mods play the game's own motions and Sora's voice lines (host API 1.12); every party player is Sora, seats 2-4 recoloured
 
-- **ID:** T1491
-- **Gate:** none moved (mod hooks and a party look for the rewrite-design multiplayer mode; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-20: "instead of .mdl files. i want you to use animations from within the game and sound effects. moving during an emote should cancel the animation and sound, everyone else should be able to see this and hear this ... instead of having party memnbers be riku kaiari and roxas. make them all sora, but host is base sora and everyone else the same sora model but a different color pallet"; the mod side is `MP-009` in the KH2 Multiplayer mod's repository)
-- **Prerequisites:** T1490 (host API 1.10: `deck_party`, `other_pose`, posed bodies), T1374 (other players as real Soras), T1064 (code mods), the drive forms' kits (T720) and the battle voice tables (`drive_room::Voices`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `951f0875` with other threads' uncommitted work (a duel thread's host API 1.11 `duel_speed`/`duel_effect` among it), which is not part of this change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1491 |
+| **Gate** | none moved (mod hooks and a party look for the rewrite-design multiplayer mode; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-20: "instead of .mdl files. i want you to use animations from within the game and sound effects. moving during an emote should cancel the animation and sound, everyone else should be able to see this and hear this ... instead of having party memnbers be riku kaiari and roxas. make them all sora, but host is base sora and everyone else the same sora model but a different color pallet"; the mod side is `MP-009` in the KH2 Multiplayer mod's repository) |
+| **Prerequisites** | T1490 (host API 1.10: `deck_party`, `other_pose`, posed bodies), T1374 (other players as real Soras), T1064 (code mods), the drive forms' kits (T720) and the battle voice tables (`drive_room::Voices`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `951f0875` with other threads' uncommitted work (a duel thread's host API 1.11 `duel_speed`/`duel_effect` among it), which is not part of this change. |
 
 Private evidence (outside the checkout, the emotes scratch folder): the one-game runs `view1` (35 candidate motions), `view2`, `view3` (the 11 emotes, cancels), the four-game runs `four1`, `four2` (lost: the PC at 100 % from other builds, the mod ran past its tick budget on the title), `four3` and `lobby1`; the pose sheets of every candidate motion (`poses/`, drawn with a private copy of `pose_sheet` that also reads event motions); the clothes-mask comparisons (`runs/mask-compare.png`, `runs/mask-differ.png`); the stage script `stage_hunks.py`.
 

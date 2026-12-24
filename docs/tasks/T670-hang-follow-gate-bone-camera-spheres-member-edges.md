@@ -1,5 +1,7 @@
 # T670 — Mode 6's follow gate, camera spheres on skeleton bones, the members' knock-slide at edges
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, round 4 of batch A of burba's parallel issue threads (burba: "keep going"). Issues #53 (mode
 6's follow gate, dynamic camera-collision objects) and #155 (the members' own edge-refusal terms). Gate: development
 of the follow camera and object movement in the test room; no final gate is inferred. Prerequisites: T593 / T652
@@ -94,4 +96,6 @@ script group switches. #155: the members' controller as one solve a tick, an ene
 
 ## Carried onto main (2026-11-25)
 
-This record's change sat on branch `issues-a-53-155` (commit `c2be3d2c`) and was never merged. The 2026-11-25 issues pass carried it by hand onto main after the T650 splits. Two differences from the branch: main's T703 had already added `CameraInput::follow_closed` (unset until now) and the per-clip group test for camera spheres (`enemy_target::camera_spheres`, which follows script group switches), so this change only sets the gate from the room (`room_simulate.rs`) and lets skeleton-bone spheres through at load, leaving the group test to T703's per-clip check instead of the branch's default-groups filter. The unit tests were not carried (T706 removed the suite). Checks: fmt and clippy on `player` and `main` PASS; the same lk15 run as T660's carried note: 48 live camera spheres (50 for a few ticks; the branch counted 48) and 1 camera cut by them in 2000 ticks, no faults. The hb08 hang run and the gate shut in a run were NOT RUN.
+This record's change sat on branch `issues-a-53-155` (commit `c2be3d2c`) and was never merged. The 2026-11-25 issues pass carried it by hand onto main after the T650 splits. Two differences from the branch: main's T703 had already added `CameraInput::follow_closed` (unset until now) and the per-clip group test for camera spheres (`enemy_target::camera_spheres`, which follows script group switches), so this change only sets the gate from the room (`room_simulate.rs`) and lets skeleton-bone spheres through at load, leaving the group test to T703's per-clip check instead of the branch's default-groups filter.
+
+The unit tests were not carried (T706 removed the suite). Checks: fmt and clippy on `player` and `main` PASS; the same lk15 run as T660's carried note: 48 live camera spheres (50 for a few ticks; the branch counted 48) and 1 camera cut by them in 2000 ticks, no faults. The hb08 hang run and the gate shut in a run were NOT RUN.

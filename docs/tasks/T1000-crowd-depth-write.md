@@ -1,10 +1,14 @@
 # T1000 — Crowd members write depth (#186)
 
-- **ID:** T1000
-- **Gate:** G-EFFECT, no gate advanced
-- **Owner:** Claude (enemies thread, 2026-11-26)
-- **Prerequisites:** T501, T620, T643
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemies-1000` off local main `919db751`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1000 |
+| **Gate** | G-EFFECT, no gate advanced |
+| **Owner** | Claude (enemies thread, 2026-11-26) |
+| **Prerequisites** | T501, T620, T643 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/enemies-1000` off local main `919db751` |
 
 ## What the original does
 

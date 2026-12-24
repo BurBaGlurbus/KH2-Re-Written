@@ -1,13 +1,14 @@
 # T1501: Where Sora stands at hb05's arrival and in al14's carpet ride, against the exe (#221's open questions)
 
-- ID: T1501
-- Gate: P11 story progression (#221, item 5: open questions against the exe)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1457 (a room with no player at its entrance), T1464 (the carpet body as the
-  player spawn), the area and exit specs of the playable-room research (the spawn routines, traced
-  with plain Ghidra in October 2026; private)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); no rewrite
-  build is involved
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1501 |
+| **Gate** | P11 story progression (#221, item 5: open questions against the exe) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1457 (a room with no player at its entrance), T1464 (the carpet body as the player spawn), the area and exit specs of the playable-room research (the spawn routines, traced with plain Ghidra in October 2026; private) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); no rewrite build is involved |
 
 ## Question
 

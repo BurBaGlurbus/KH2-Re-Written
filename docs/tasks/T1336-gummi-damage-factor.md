@@ -1,9 +1,13 @@
 # T1336: Gummi ship attack and ability parts scale shot damage (#142)
 
-- Gate: #142 (Gummi Ship game mode).
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1314 (the flown ship's blueprint), T1330 (gun blocks), T1335 (bomb guns).
-- Build/source identity: local main after 6b8333ba; installed Steam KH2FM PC exe, selected source validated at the runs.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode). |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1314 (the flown ship's blueprint), T1330 (gun blocks), T1335 (bomb guns). |
+| **Build/source identity** | local main after 6b8333ba; installed Steam KH2FM PC exe, selected source validated at the runs. |
 
 ## What the executable does
 

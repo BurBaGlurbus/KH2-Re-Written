@@ -1,10 +1,14 @@
 # T866 — Gummi flight: the prizes fly, home on the ship and are collected (medals, heals, se997 #71 / #72) (#142)
 
-- **ID:** T866
-- **Gate:** G-GUMMI, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 32)
-- **Prerequisites:** T865 (the trace), T860
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126b`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T866 |
+| **Gate** | G-GUMMI, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 32) |
+| **Prerequisites** | T865 (the trace), T860 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126b` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - `r32a` (the view helpers FUN_1401e9f80 / 9f20 / 9a30 / 9bd0 / 9330, FUN_140225f40);

@@ -1,12 +1,16 @@
 # T1558: battle row 0 is a row like any other, so Silver Rocks can be hurt
 
-- ID: T1558
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T1391, T1527
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after d28fca2a
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list9b` (step 491, before), `runs/list10` (after); the script listing in `lst`; routines in `dec8`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1558 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T1391, T1527 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after d28fca2a |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list9b` (step 491, before), `runs/list10` (after); the script listing in `lst`; routines in `dec8` |
 
 ## What was wrong
 

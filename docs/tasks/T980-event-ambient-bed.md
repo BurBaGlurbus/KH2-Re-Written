@@ -1,10 +1,14 @@
 # T980 — Cutscenes: the area's ambient bed plays under events; recaps and movies fade it; 0x42 sorted (#177, #182)
 
-- **ID:** T980
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-27)
-- **Prerequisites:** T500, T881, T117 (room ambient bed)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound` off local main 5a0a5b3d
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T980 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-27) |
+| **Prerequisites** | T500, T881, T117 (room ambient bed) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/cutscenes-sound` off local main 5a0a5b3d |
 
 Private evidence (outside the checkout): `%LOCALAPPDATA%\KH2FinalRewrite\research\cutsound-t980\out\` (`refs-*.txt`, decompiles `d1`..`d6`, disassembly `dda80.txt\1401dda80.asm`, `data1.txt`). Runs: `%USERPROFILE%\kh2-issues-out\cutsound-t980\` (`run-amb.sh`; `amb-lm04`, `amb-recap`, `amb-movie`).
 

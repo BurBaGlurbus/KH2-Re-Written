@@ -1,5 +1,7 @@
 # T1134 — Enemy services: the HUD's layers and the command manager's input (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: enemy AI (G-ENEMY) and the field HUD in the test room only; no gate moves. Prerequisites: T1133 (the command
 manager's state in `reaction_command::State`). Build identity: local `main` at `301972c5` plus this change, Rust

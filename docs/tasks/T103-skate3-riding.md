@@ -1,5 +1,7 @@
 # T103 — Skate 3 riding on J
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: none (owner-requested exception, as T101). Prerequisites: T101 (disc admission), the owner's Skate 3 ISO.
 
 ## Source and build identity

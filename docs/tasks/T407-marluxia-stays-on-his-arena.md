@@ -1,5 +1,7 @@
 # T407 — Marluxia and Sora stay on Marluxia's arena; the fight clears
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread (through the coordinator: "fix the boss fight bug for Marluxia in room hb38"). Gate: development of boss fights in the field; no final gate is inferred. Prerequisites: T260 (body push), T383, T404, T405 (the tour's placement by a boss), T415. Build identity: branch `t405-marluxia-floor` rebased on local `main` at `b9fee60` plus this change, package 0.1.2, release. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra output from T260's private decompilation; no new Ghidra run.
 
 Private evidence (outside the checkout): T404's tours `mar-e150`, `s-marluxia` under `%USERPROFILE%\kh2-1.0-out\runs\`; this task's tours `m1` to `m4` under `%USERPROFILE%\kh2-marluxia-out\runs\`; Marluxia's script listing `N_CM000_BTL.lst` in `research\enemy-1to1-20261027\runs-20261031\tools\lst`; FUN_1403b9090 and FUN_1403ba970 in `research\drive-magic-20261026\g\range\`. A throwaway probe, not kept, printed the root curves of N_CM000_BTL.mset slots 232, 252, 253 and 254.

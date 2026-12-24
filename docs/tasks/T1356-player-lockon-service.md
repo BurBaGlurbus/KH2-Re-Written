@@ -1,11 +1,13 @@
 # T1356: `trap_player_lockon` (#210)
 
-- Gate: #210; enemy and mission script services (T1351, T1355).
-- Owner: issues pass 2026-12-16, round 2.
-- Prerequisites: the lock-on holder (`player::targeting::StableHolder`, `test_room::enemy_target`), the manual lock's
-  0x9e (T1040).
-- Build/source identity: local main after 2d6b92c2; installed Steam KH2FM PC exe, selected source validated at each
-  run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #210; enemy and mission script services (T1351, T1355). |
+| **Owner** | issues pass 2026-12-16, round 2. |
+| **Prerequisites** | the lock-on holder (`player::targeting::StableHolder`, `test_room::enemy_target`), the manual lock's 0x9e (T1040). |
+| **Build/source identity** | local main after 2d6b92c2; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

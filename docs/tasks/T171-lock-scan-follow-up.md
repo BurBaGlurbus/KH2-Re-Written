@@ -1,5 +1,7 @@
 # T171 — Lock-on camera, Scan gauge and reticle: the follow-up items
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-17, requested by burba in the project chat (GitHub issue
 #53, which holds the old #54 to #59). Gate: development test room only; no
 final gameplay gate inferred. Prerequisites: T170 (the mode 2 camera, the
@@ -120,28 +122,11 @@ T170 folder `lock-scan-01/`. The installed source stayed read-only.
 
 ## Checks and verdict
 
-PASS `cargo fmt --all --check`, warnings-denied locked workspace/all-targets
-Clippy, locked workspace tests, locked workspace build and the 180-frame smoke
-(existing default controller-mapping warning); the numbers are in the PR.
-New unit tests: 8 in `follow_camera` (sphere entry, skip-and-stop, nearest
-entry, clip with and without a polygon, field-camera cut, zoom gate in both
-modes, follow needs the right stick idle, recenter beats turn), 3 in
-`lock_on` (panel and hide flag, outro on release and same-class retarget), 1
-in `controller` (camera chords), 1 in `enemy_combat` (sphere pose), 1 in
-`enemy_target` (gauge re-created on auto <-> manual).
-PASS the three-actor combat tour on the installed source (private
-`kh2-lockscan-out/tour1`): verdict pass, 14 damaging contacts to enemies and
-3 to Sora, Scan hidden then equipped, manual lock held and released; the
-captures were inspected and match the T170 run (blue manual reticle on the
-held Shadow, the small Scan label at the top right). The tour has no actor
-with kind-18 spheres, a side-panel flag or a zoom lock, so the new camera and
-reticle branches are covered by unit tests only.
-NOT RUN: a physical controller, the installed/rewrite side-by-side capture,
-any scene that shows a dynamic sphere, the side panel or the zoom lock.
-The decompiles are private, single-pass and audited only by two read-only
-agent passes (model output, re-checked against the decompile where acted on),
-so coverage counts do not change and no complete function or 1:1 unit is
-marked PASS.
+PASS `cargo fmt --all --check`, warnings-denied locked workspace/all-targets Clippy, locked workspace tests, locked workspace build and the 180-frame smoke (existing default controller-mapping warning); the numbers are in the PR. New unit tests: 8 in `follow_camera` (sphere entry, skip-and-stop, nearest entry, clip with and without a polygon, field-camera cut, zoom gate in both modes, follow needs the right stick idle, recenter beats turn), 3 in `lock_on` (panel and hide flag, outro on release and same-class retarget), 1 in `controller` (camera chords), 1 in `enemy_combat` (sphere pose), 1 in `enemy_target` (gauge re-created on auto <-> manual).
+
+PASS the three-actor combat tour on the installed source (private `kh2-lockscan-out/tour1`): verdict pass, 14 damaging contacts to enemies and 3 to Sora, Scan hidden then equipped, manual lock held and released; the captures were inspected and match the T170 run (blue manual reticle on the held Shadow, the small Scan label at the top right). The tour has no actor with kind-18 spheres, a side-panel flag or a zoom lock, so the new camera and reticle branches are covered by unit tests only.
+
+NOT RUN: a physical controller, the installed/rewrite side-by-side capture, any scene that shows a dynamic sphere, the side panel or the zoom lock. The decompiles are private, single-pass and audited only by two read-only agent passes (model output, re-checked against the decompile where acted on), so coverage counts do not change and no complete function or 1:1 unit is marked PASS.
 
 Verdict: PARTIAL. Issue #53's open items: the dynamic spheres, the zoom gate,
 the reticle panel/hide flag and release outro, the HUD pop-up question and the

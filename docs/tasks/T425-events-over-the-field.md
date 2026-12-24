@@ -1,5 +1,7 @@
 # T425 — Events over a running field play, and their end raises nothing
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("yes do all of that", keeping #25 open to finish it). Issue #25 (events over a running field). Gate: development of the story in the test room; no final gate is inferred.
 Prerequisites: T424. Build identity: branch `issue-25-over-field` from local `main` at `d94d3d7` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

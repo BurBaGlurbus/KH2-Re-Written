@@ -1,5 +1,7 @@
 # T1085 — The guest limits' props are drawn and run their own scripts (#191)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T721 (the guest
 limits, the `Props` stand-in), T1081 (Simba's limit). Build identity: local `main` at `3a588e2b` plus this

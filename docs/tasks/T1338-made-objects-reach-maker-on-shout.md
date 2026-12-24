@@ -1,9 +1,13 @@
 # T1338: Made objects reach their maker while its shouts are delivered
 
-- Gate: enemies and bosses 1:1 (Space Paranoids tr09: F_TR050 and the F_TR150s it makes).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1336 (attach routine in the attaching script; the roster sweep recorded there).
-- Build/source identity: local main after T1337; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (Space Paranoids tr09: F_TR050 and the F_TR150s it makes). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1336 (attach routine in the attaching script; the roster sweep recorded there). |
+| **Build/source identity** | local main after T1337; installed Steam KH2FM PC exe. |
 
 ## Found
 

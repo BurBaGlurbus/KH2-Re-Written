@@ -1,5 +1,7 @@
 # T228 — Plain builds leave out the Skate 3 crates; one executable; the image viewer row works
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-24, requested by burba in the project chat ("building for skate 3 should
 include things that need skate 3 so longer compile time, but without it should in theory be
 faster please fix this", then "get rid of all the other exes that show up when compiling the

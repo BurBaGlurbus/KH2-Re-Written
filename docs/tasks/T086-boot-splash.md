@@ -1,5 +1,7 @@
 # T086 — Boot sequence: the scene-8 splash on every launch, plus the studio splash
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (front-end scope). Starts from T071. User request: make the title sequence 1:1 (the Square Enix logo and the copyright screen were missing) and add one splash of the user's own, "GLURBUS STUDIOS".
 
 ## Prerequisites / source

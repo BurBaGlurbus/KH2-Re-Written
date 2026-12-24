@@ -1,5 +1,7 @@
 # T424 — An event with no jump gives the field back and raises 0x4c
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06, requested by burba in the project thread ("yes do all of that", keeping #25 open to finish it). Issue #25 (events with no jump). Gate: development of the story in the test room; no final gate is inferred.
 Prerequisites: T364-T368, T423. Build identity: branch `issue-25-no-jump` from local `main` at `8c9cffe` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read.
 

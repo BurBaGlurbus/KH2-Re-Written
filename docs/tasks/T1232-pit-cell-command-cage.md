@@ -1,10 +1,14 @@
 # T1232: the Pit Cell (TR00 Freeze) frees Sora after its clear, and Hollow Bastion's edge missions (HB16_MS404B/C) hold the command cage
 
-- ID: T1232
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213, T1217, T1218, T1230
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after e792da94
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1232 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213, T1217, T1218, T1230 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after e792da94 |
 
 ## Problem
 

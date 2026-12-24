@@ -1,10 +1,14 @@
 # T1490 — A code mod's own command in the deck's Party row, and other players posed by a mod (host API 1.10)
 
-- **ID:** T1490
-- **Gate:** none moved (mod hooks for a rewrite-design multiplayer feature; no rule of the original changes)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-19, "yes start and dont stop", on the project's brief for emotes in the KH2 Multiplayer code mod: the second command deck's Party command becomes Emote; its record is `MP-008` in that mod's repository)
-- **Prerequisites:** T1374 (other players as real Soras, host API 1.7), T1455 (host API 1.9), T202-T204 (the second command deck), the code mods' `player_set_pose` (T1064)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `98f4eabd` with that checkout's uncommitted work of other threads (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1490 |
+| **Gate** | none moved (mod hooks for a rewrite-design multiplayer feature; no rule of the original changes) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-19, "yes start and dont stop", on the project's brief for emotes in the KH2 Multiplayer code mod: the second command deck's Party command becomes Emote; its record is `MP-008` in that mod's repository) |
+| **Prerequisites** | T1374 (other players as real Soras, host API 1.7), T1455 (host API 1.9), T202-T204 (the second command deck), the code mods' `player_set_pose` (T1064) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `98f4eabd` with that checkout's uncommitted work of other threads (not part of this change). |
 
 Private evidence (private storage outside the checkout, the emotes scratch folder): the one-game runs `solo1` (the arena test room) and `solo2` (Twilight Town), the two-game runs `emo1` to `emo3` (logs, room logs, captures), the deck run `deck1`, the test mods folders `mods-solo`, `mods-host`, `mods-guest`, `mods-deck`, the scripts `run-solo.sh`, `run-field.sh`, `run-emotes.sh` and `run-deck.sh` and the exe they ran.
 

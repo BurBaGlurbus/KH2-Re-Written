@@ -1,5 +1,7 @@
 # T1092 — Agrabah's field carpet: a blow while riding is CARPETBLOW (#194)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T490 (the field
 carpet's ride and `minigame::agrabah::carpet`'s CARPETBLOW move), the player's blow (FUN_1403d2fe0 case 4). Build

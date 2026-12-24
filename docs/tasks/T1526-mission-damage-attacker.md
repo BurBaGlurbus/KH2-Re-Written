@@ -1,11 +1,14 @@
 # T1526: A mission's script knows who hit Sora (#221)
 
-- ID: T1526
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1525 (the full story run whose logs show the fault)
-- Build/source identity: KH2RW from local main at 3943e5ab plus this change (and other threads'
-  uncommitted work in the same checkout); the supported Steam KH2 Final Mix exe for the reading
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1526 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1525 (the full story run whose logs show the fault) |
+| **Build/source identity** | KH2RW from local main at 3943e5ab plus this change (and other threads' uncommitted work in the same checkout); the supported Steam KH2 Final Mix exe for the reading |
 
 ## Fault
 

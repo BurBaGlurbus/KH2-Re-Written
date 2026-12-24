@@ -1,5 +1,7 @@
 # T353 — Sora takes a script's jump, so the grab and the partner command run
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work through issues and close them"). Issue #138. Gate: development of reaction commands in the test room; no
 final gate is inferred. Prerequisites: T211, T339. Build identity: local `main` after T352 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run;
 the install was only read. Plain Ghidra 12.1.4 headless on read-only project copies.

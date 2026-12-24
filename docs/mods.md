@@ -1,4 +1,32 @@
-# Mods
+<h1 align="center">Mods</h1>
+
+<p align="center">
+  <b>Install a mod, make one, or bring one over from OpenKH.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <b>Mods</b> ·
+  <a href="modding/README.md">Modding</a> ·
+  <a href="modding/tutorial.md">Tutorial</a> ·
+  <a href="modding/cookbook.md">Cookbook</a> ·
+  <a href="modding/api-reference.md">API reference</a> ·
+  <a href="modding/testing.md">Testing</a> ·
+  <a href="modding/publishing.md">Publishing</a> ·
+  <a href="modding/MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Install a mod](#install-a-mod)
+- [Make a mod](#make-a-mod)
+- [OpenKH mods](#openkh-mods)
+- [PC patches (`.kh2pcpatch`)](#pc-patches-kh2pcpatch)
+- [What the first launch makes](#what-the-first-launch-makes)
+- [For developers](#for-developers)
+
+</details>
 
 A mod is one file ending in `.kh2mod`. Drop it into the game's `mods` folder and it is installed: there is nothing to unpack. The title screen's **MODS** row lists every mod with its logo, name and description, and turns each one on or off.
 
@@ -58,11 +86,16 @@ A mod whose `mod.json` cannot be read any more (a typo while you edit it) is kep
 
 Most mods are data only: pictures, models, sounds, text and tables.
 
-A **code mod** also carries a program (`mod.wasm`, WebAssembly; see [modding/](modding/README.md)). The game runs it in a sandbox: it can read the controller and keyboard, Sora's state, the camera, the room's walls and floors, the room's enemies and the game's events; it can lock and move Sora, pose him, take the camera, draw on the screen, hide the game's HUD and play its own sounds, but only the groups its Mods screen entry lists. It can keep files in its own cache folder (512 MB unless it asks for more, up to 8 GB), and read files you chose for it on the Mods screen, read-only. It cannot read or write any other file, use the network, start a program, or see the clock. A code mod that crashes, takes too long or uses too much memory is turned off for that session and the game goes on. The game cannot judge whether a mod's own game play is to your taste or tell whether it was sold: use mods from people you trust, and read the [terms](modding/MOD-TERMS.md) code mods are made under.
+A **code mod** also carries a program (`mod.wasm`, WebAssembly; see [modding/](modding/README.md)). The game runs it in a sandbox: it can read the controller and keyboard, Sora's state, the camera, the room's walls and floors, the room's enemies and the game's events; it can lock and move Sora, pose him, take the camera, draw on the screen, hide the game's HUD and play its own sounds, but only the groups its Mods screen entry lists.
+
+It can keep files in its own cache folder (512 MB unless it asks for more, up to 8 GB), and read files you chose for it on the Mods screen, read-only. It cannot read or write any other file, use the network, start a program, or see the clock. A code mod that crashes, takes too long or uses too much memory is turned off for that session and the game goes on.
+
+The game cannot judge whether a mod's own game play is to your taste or tell whether it was sold: use mods from people you trust, and read the [terms](modding/MOD-TERMS.md) code mods are made under.
 
 Nothing else in a mod is ever run: a DLL or a Lua script in a mod does nothing here.
 
-Your installed copy of Kingdom Hearts is never changed. The game reads a mod's files in place of its own while the mod is On, and reads its own again once it is Off. Saves and settings are not touched.
+> [!NOTE]
+> Your installed copy of Kingdom Hearts is never changed. The game reads a mod's files in place of its own while the mod is On, and reads its own again once it is Off. Saves and settings are not touched.
 
 ## Make a mod
 
@@ -267,7 +300,11 @@ So a mod that swaps files (models, textures, sounds, whole archives or entries i
 
 ### Lua mods do not work here
 
-Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). The Mods screen marks a mod that is nothing but Lua scripts or DLLs with **Lua** in place of On or Off, and says "Lua only, does nothing in Re:Written" beside it; a mod with files as well says how many of its changes are Lua. They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), as a [code mod](modding/README.md), or asked for as a feature of this game.
+Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). The Mods screen marks a mod that is nothing but Lua scripts or DLLs with **Lua** in place of On or Off, and says "Lua only, does nothing in Re:Written" beside it; a mod with files as well says how many of its changes are Lua.
+
+They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it.
+
+Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), as a [code mod](modding/README.md), or asked for as a feature of this game.
 
 Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 

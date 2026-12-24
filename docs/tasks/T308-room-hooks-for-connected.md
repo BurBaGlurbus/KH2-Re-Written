@@ -1,5 +1,7 @@
 # T308 — The room opens up: a library, hooks and extra state for Kingdom Hearts: Connected
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread. Multiplayer and everything from KH3 move out of this repository into Kingdom Hearts: Connected. Gate: none of the roadmap's; single player must not change. Prerequisites: the enemy and KH3 threads stopped at 87dc536. Source: Steam KH2FM build as before, only read.
 
 This is the engine half. The duel code still sits in this crate, on the new hooks, until the new project runs alone; a later record removes it.

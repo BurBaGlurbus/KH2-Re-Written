@@ -1,5 +1,7 @@
 # T101 — Skate 3 skateboard on J (disc admission)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: none (owner-requested side feature outside the KH2FM roadmap). Prerequisites: the test room (T088 and later), the launcher.
 
 ## Request and scope

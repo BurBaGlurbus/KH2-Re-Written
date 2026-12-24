@@ -1,10 +1,14 @@
 # T1307 — Read-ahead keeps maps still queued; one copy of a map's HD pictures; door timing marks
 
-- **ID:** T1307
-- **Gate:** none moved (load scheduling, upload packing and diagnostics; no game rule, file choice or pixel changes)
-- **Owner:** Claude (project thread, owner's request 2026-12-15 via the project coordinator: the review's first and last items)
-- **Prerequisites:** T1304P (load and render review, sections 3, 7 and 13), T725 (area read-ahead), T1305 (nearby preload setting), T1306 (index opens on the worker, which adopted this task's `JobTimes`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` (working copy of 2026-12-15, before T1306)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1307 |
+| **Gate** | none moved (load scheduling, upload packing and diagnostics; no game rule, file choice or pixel changes) |
+| **Owner** | Claude (project thread, owner's request 2026-12-15 via the project coordinator: the review's first and last items) |
+| **Prerequisites** | T1304P (load and render review, sections 3, 7 and 13), T725 (area read-ahead), T1305 (nearby preload setting), T1306 (index opens on the worker, which adopted this task's `JobTimes`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` (working copy of 2026-12-15, before T1306) |
 
 Private evidence (outside the checkout): the four runs' logs, stderr and summaries, the before/after builds and the run script, in the pass's folder `kh2-doorload`.
 

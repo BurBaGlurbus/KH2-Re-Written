@@ -1,5 +1,7 @@
 # T593 — Camera mode 6 (the ledge hang), the zoom lock's writer, the lock manager's hide flag
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-11, briefed by the coordinator for burba's issue pass. Issue #53. Gate: development of the
 test room's camera; no final gate is inferred. Prerequisites: T170, T171, T510, T570 (camera modes 2, 5, 8, the
 zoom lock test, the camera rows), T462 (merman), T490 (the field carpet). Build identity: detached worktree from

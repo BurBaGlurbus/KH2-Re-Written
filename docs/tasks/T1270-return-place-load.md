@@ -1,10 +1,14 @@
 # T1270: the "go back" place after a load or a direct jump (research)
 
-- ID: T1270
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1261
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after c80daca8
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1270 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1261 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after c80daca8 |
 
 ## Question
 

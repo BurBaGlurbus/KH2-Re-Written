@@ -1,5 +1,7 @@
 # T1087 — The Coliseum rounds' prizes are made, drawn and fly to Sora (#197)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room only; no final gameplay acceptance is inferred. Prerequisites: T550-T558 (the
 cup rounds and their scoring, `boss::colosseum_kill`), T709 (the prizes' flight), the Struggle orbs (their list

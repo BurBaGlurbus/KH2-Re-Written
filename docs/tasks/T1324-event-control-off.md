@@ -1,9 +1,13 @@
 # T1324: Scripts turn control off for an event, and Luxord keeps it off past one
 
-- Gate: enemies and bosses 1:1 (enemy script services the rewrite dropped).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1321; the control-off bits of `enemy::world` and `current_event`.
-- Build/source identity: local main after 495602fd; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (enemy script services the rewrite dropped). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1321; the control-off bits of `enemy::world` and `current_event`. |
+| **Build/source identity** | local main after 495602fd; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

@@ -1,5 +1,7 @@
 # T227 — Effects bound to a battle actor's bones
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-24 (T225 and T226 are claimed by #135 / #141), requested by burba in the
 project chat ("keep making this until there's nothing left to do"), from T224's [I] note. Gate:
 VFX (P19/P20 work; nothing here is inferred as a gate pass). Prerequisites: T224. Build identity:

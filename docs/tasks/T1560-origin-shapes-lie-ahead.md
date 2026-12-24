@@ -1,12 +1,16 @@
 # T1560: a shape on an object's origin lies ahead of it, not behind
 
-- ID: T1560
-- Gate: story fights one by one (T1527), issue #221
-- Owner: story-fights thread
-- Prerequisites: T320, T1001, T1527
-- Build identity: Steam KH2 Final Mix PC (validated source), rewrite on local main after 33ea4920
-- State: done
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/list13` (step 603, before), `runs/list14/g2/r0` (after); routines in `dec8`; the object's tables in `objs`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1560 |
+| **Gate** | story fights one by one (T1527), issue #221 |
+| **Owner** | story-fights thread |
+| **Prerequisites** | T320, T1001, T1527 |
+| **Build identity** | Steam KH2 Final Mix PC (validated source), rewrite on local main after 33ea4920 |
+| **State** | done |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/list13` (step 603, before), `runs/list14/g2/r0` (after); routines in `dec8`; the object's tables in `objs` |
 
 ## What was wrong
 

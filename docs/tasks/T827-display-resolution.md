@@ -1,10 +1,14 @@
 # T827 — Game Settings: Display Resolution (#188)
 
-- **ID:** T827
-- **Gate:** G-SETTINGS, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 11); burba asked for the row (2026-11-25)
-- **Prerequisites:** T521 (the Game Settings overlay), T804 (held keys, the Voices row)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125f`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T827 |
+| **Gate** | G-SETTINGS, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 11); burba asked for the row (2026-11-25) |
+| **Prerequisites** | T521 (the Game Settings overlay), T804 (held keys, the Voices row) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125f` |
 
 Private evidence (outside the checkout), in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\`:
 - CResolution's constructors, its destructor and its update FUN_140518290 (`r11n`, `r11o`; vtable 0x1405ff198 from `research\issues-20261102\g\vft.txt`);

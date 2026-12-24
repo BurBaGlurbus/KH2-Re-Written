@@ -1,5 +1,7 @@
 # T262 — Every ordinary enemy fights on its own object script
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project thread ("start work on all enemy AI and animations 1:1
 using ghidra", then "go ahead"). Gate: development of enemy AI in the test room; no final gate is inferred.
 Prerequisites: T125 (the battle actor host), T133 and T190 (the object-script engine and its services), T206 and

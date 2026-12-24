@@ -1,4 +1,20 @@
-# Publishing a code mod
+<h1 align="center">Publishing a code mod</h1>
+
+<p align="center">
+  <b>Packing a mod, the terms, and where to post it.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <a href="tutorial.md">Tutorial</a> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <b>Publishing</b> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
 
 ## The terms, first
 

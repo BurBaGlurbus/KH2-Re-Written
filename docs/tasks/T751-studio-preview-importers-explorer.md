@@ -1,5 +1,7 @@
 # T751 — KH2 Mod Studio: live 3D preview, model and animation importers, asset Explorer, UI cleanup
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-20. burba's ask (17:53Z/17:55Z, project thread): a model importer, UI cleanup without squished
 screens, a 3D previewer while editing, an Explorer of all KH2 assets (effects and the rest) to put new things
 together, and model and animation import from `.blend`, `.fbx`, `.glb`. Gate: none advanced; rewrite design.

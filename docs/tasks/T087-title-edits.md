@@ -1,5 +1,7 @@
 # T087 — Owner's title edits: shorter copyright hold, "Final Re:WRITE" banner
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (front-end scope). Starts from T086. User request: make the copyright screen a little shorter, and change the logo's "Final Mix" to "Final Re:WRITE" in the same style. Both are **deliberate, non-original changes** asked for by the project owner.
 
 ## Prerequisites / source

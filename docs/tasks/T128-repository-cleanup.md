@@ -1,5 +1,7 @@
 # T128 — Remove disposable compilation outputs
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-15. Gate P04 repository/build hygiene only. Prerequisites:
 fidelity contract, milestones, unknowns, T127 and the user's instruction to
 remove unnecessary repository and compilation bloat. Build identity: HEAD

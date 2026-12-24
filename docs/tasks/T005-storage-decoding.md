@@ -1,5 +1,7 @@
 # T005 — bounded original and HD storage compatibility samples
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-03 local / 2026-10-04 UTC. P05/P07 inspection; P12 storage layer lead only. Prerequisites: T003 code `8ac17e8`, pinned OpenKH `7a3b945c538d32c6a285128c98aefba093f52ceb`, private candidate manifest. Authority remains the user's full roadmap instruction and P00 source-inspection fallback. Source stays quarantined/unqualified; no supported gameplay profile is claimed.
 
 Implementation: `original::read_original` bounds indexed/package ranges and stored/decompressed sizes to 32 MiB, applies the public OpenKH prefix transform for tags above -2, and validates zlib stream completion/checksum/exact declared output length for nonnegative tags. Output allocation has one extra byte to detect understated lengths. No unbounded stream inflation is used. Transform/constants are adapted with Apache-2.0 attribution and upstream NOTICE retained; no Steam/platform checks are changed. flate2 1.1.10 is pinned with its Rust backend; cached API/source and license metadata inspected, five resolved dependencies added (269 Windows packages total).

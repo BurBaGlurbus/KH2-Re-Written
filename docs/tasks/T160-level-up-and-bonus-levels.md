@@ -1,5 +1,7 @@
 # T160 — Sora's level-up panels, level-up effect and bonus levels
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #18). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T096 (EXP, prizes), T108/T113 (form level-up panels,

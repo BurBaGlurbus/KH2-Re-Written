@@ -1,13 +1,13 @@
 # T1283: the debug menu as a window, with Quick pins and Tools
 
-- Gate: owner request 2026-12-13 (redo the F3 debug menu: names, layout,
-  animation, a quick page, one-click enemy spawns, keyboard and mouse, a
-  real window, no pause by default, a Settings page). Not part of the
-  original game; no gameplay gate moves.
-- Owner: debug menu thread, 2026-12-13.
-- Prerequisites: the old F3 menu (T121 onward), T420 HUD canvas.
-- Build/source identity: installed Steam KH2FM PC build, selected-source
-  validated at the run (source manifest 02, arena config 07).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | owner request 2026-12-13 (redo the F3 debug menu: names, layout, animation, a quick page, one-click enemy spawns, keyboard and mouse, a real window, no pause by default, a Settings page). Not part of the original game; no gameplay gate moves. |
+| **Owner** | debug menu thread, 2026-12-13. |
+| **Prerequisites** | the old F3 menu (T121 onward), T420 HUD canvas. |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at the run (source manifest 02, arena config 07). |
 
 ## What changed
 

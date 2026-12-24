@@ -1,5 +1,7 @@
 # T1150 — Taking a reaction command raises mission signal 0x1f; Day 2's TT02_MS201 runs (#189)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the test room's story mode only; no gameplay gate moves. Prerequisites: T1146 (TT14_MS110), T1147,
 the reaction commands (T211) and the save point (`reaction_command`). Build identity: local `main` at `0e0dac7f` plus

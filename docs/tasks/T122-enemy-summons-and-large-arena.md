@@ -1,5 +1,7 @@
 # T122 — Source-bound enemy summons and expanded animation test arena
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, started 2026-10-13, continued 2026-10-14. Gates P10/P12/P13 development inspection, supporting
 P15/P19/P21/P27; no final gameplay gate passes. User request: use REA and Ghidra
 to implement every Heartless/Nobody, their spawn/attack/idle animations, and a

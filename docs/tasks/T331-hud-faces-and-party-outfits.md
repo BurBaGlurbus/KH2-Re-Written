@@ -1,5 +1,7 @@
 # T331 — HUD faces follow the body; Donald's and Goofy's outfits
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("changing forms or customes should update soras hud icon, make
 sure the different outfits for donald and goofy are also made"). Gate: development aid in the test room, plus the HUD face on a real
 Drive; no final gate is inferred. Prerequisites: T330. Build identity: local `main` after `7b0fdd2` plus this change, package 0.1.2.

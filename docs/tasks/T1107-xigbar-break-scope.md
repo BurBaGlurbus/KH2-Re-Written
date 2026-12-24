@@ -1,5 +1,7 @@
 # T1107 — Xigbar's Break (491) and 598 come in his scope act (#190)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: combat (P19 work); no gameplay gate moves. Prerequisites: T445 (Warp Snipe's return shot), T1063. Build
 identity: local `main` at `9799c555`, Rust 1.99.0 Windows MSVC, a `perf-diag` release build in a target folder

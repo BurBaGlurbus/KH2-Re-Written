@@ -1,10 +1,13 @@
 # T1331: The enemy variants no tour had run, each run in its own room
 
-- Gate: enemies and bosses 1:1 (coverage of the roster; no gate moves).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1321-T1329; the area enemy tour (`--enemy-combat-tour`, `KH2RW_AREA_ENEMIES=1`).
-- Build/source identity: local main at e78884fc (release build of the private tree); installed Steam KH2FM PC exe,
-  selected-source validated at each run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (coverage of the roster; no gate moves). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1321-T1329; the area enemy tour (`--enemy-combat-tour`, `KH2RW_AREA_ENEMIES=1`). |
+| **Build/source identity** | local main at e78884fc (release build of the private tree); installed Steam KH2FM PC exe, selected-source validated at each run. |
 
 ## Steps
 

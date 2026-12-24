@@ -1,5 +1,7 @@
 # T1131 — Gummi flight: the rank during the flight and the HUD's rank-up (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: Gummi flight rules and presentation only; no gate moves. Prerequisites: T1130 (the flight HUD's gauge),
 `gummi::rules` (rank steps, rank.bin kinds), `data::gummi_table::read_rank`. Build identity: local `main` at

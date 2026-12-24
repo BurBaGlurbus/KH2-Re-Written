@@ -1,10 +1,14 @@
 # T828 — Light Cycle: the rider's start motion on the original's timing (#169)
 
-- **ID:** T828
-- **Gate:** G-MINIGAME, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 12)
-- **Prerequisites:** T540, T820
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125g`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T828 |
+| **Gate** | G-MINIGAME, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 12) |
+| **Prerequisites** | T540, T820 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125g` |
 
 Private evidence (outside the checkout): the rider script's listing (`M_EX600_LC_ATK`, disassembled into the session scratchpad from `research\enemy-1to1-20261027\runs-20261030\bdx\`); FUN_140421940 in `%LOCALAPPDATA%\KH2FinalRewrite\research\issues-pass-20261125\t174\out\r10h\`. Runs: `%USERPROFILE%\kh2-issues-out\pass-20261125\tr-c` (before), `tr-d` (after).
 

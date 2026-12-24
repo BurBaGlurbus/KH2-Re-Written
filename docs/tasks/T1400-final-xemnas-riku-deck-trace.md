@@ -1,10 +1,13 @@
 # T1400: Final Xemnas, Riku's side: Attack, Dark Aura and Rescue traced (#190)
 
-- Gate: #190 (boss reaction commands traced but never taken in a fight).
-- Owner: #190 thread 2026-12-19, through the project's coordinator.
-- Prerequisites: T382 (final Xemnas's two copies), T444 / T1060 (the laser crowd, Riku's Reflect 651).
-- Build/source identity: local main at ee43beb5 plus T1396-T1399 (worktree `wt/issue-190`); the installed Steam KH2FM
-  PC packages, selected source validated at each run. The install was only read. No code change.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #190 (boss reaction commands traced but never taken in a fight). |
+| **Owner** | #190 thread 2026-12-19, through the project's coordinator. |
+| **Prerequisites** | T382 (final Xemnas's two copies), T444 / T1060 (the laser crowd, Riku's Reflect 651). |
+| **Build/source identity** | local main at ee43beb5 plus T1396-T1399 (worktree `wt/issue-190`); the installed Steam KH2FM PC packages, selected source validated at each run. The install was only read. No code change. |
 
 ## Question
 

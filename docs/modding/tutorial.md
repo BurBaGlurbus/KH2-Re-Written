@@ -1,10 +1,41 @@
-# Your first code mod
+<h1 align="center">Your first code mod</h1>
+
+<p align="center">
+  <b>From nothing installed to a .kh2mod you can give to players, in about 20 minutes.</b>
+</p>
+
+<p align="center">
+  <a href="../../README.md">README</a> ·
+  <a href="../mods.md">Mods</a> ·
+  <a href="README.md">Modding</a> ·
+  <b>Tutorial</b> ·
+  <a href="cookbook.md">Cookbook</a> ·
+  <a href="api-reference.md">API reference</a> ·
+  <a href="testing.md">Testing</a> ·
+  <a href="publishing.md">Publishing</a> ·
+  <a href="MOD-TERMS.md">Terms</a>
+</p>
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [1. Install Rust and the WebAssembly target](#1-install-rust-and-the-webassembly-target)
+- [2. Get the modding kit](#2-get-the-modding-kit)
+- [3. Make your mod from the template](#3-make-your-mod-from-the-template)
+- [4. Build and pack](#4-build-and-pack)
+- [5. Try it in the game](#5-try-it-in-the-game)
+- [6. Change it](#6-change-it)
+- [7. Give it a logo, and publish](#7-give-it-a-logo-and-publish)
+- [A file the player supplies (`needs`)](#a-file-the-player-supplies-needs)
+
+</details>
 
 From nothing installed to a `.kh2mod` you can give to players. About 20 minutes. The
 commands are for Windows PowerShell; Linux and macOS steps are noted.
 
-Before you publish anything, read the [terms](MOD-TERMS.md): code mods are open source
-and free, always.
+> [!IMPORTANT]
+> Before you publish anything, read the [terms](MOD-TERMS.md): code mods are open source
+> and free, always.
 
 ## 1. Install Rust and the WebAssembly target
 

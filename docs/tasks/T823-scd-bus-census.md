@@ -1,10 +1,14 @@
 # T823 — The install's sound banks by bus; bus-1 sound effects keep playing under a menu (#182)
 
-- **ID:** T823
-- **Gate:** G-AUDIO, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 9)
-- **Prerequisites:** T815 (bus 1 and the menus' pause)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T823 |
+| **Gate** | G-AUDIO, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 9) |
+| **Prerequisites** | T815 (bus 1 and the menus' pause) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125d` |
 
 Private evidence: T815's (FUN_140138e80 and the music stream list DAT_140713470).
 

@@ -1,10 +1,14 @@
 # T1383 — Code mods make files at run time (host API 1.8), for the Mirage Arena hub
 
-- **ID:** T1383
-- **Gate:** none moved ([rewrite design]: code mod plumbing; the arena itself is another game's area, built by the KH2 Multiplayer mod in its own repository, never in this one)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-17: the multiplayer mod gets Birth by Sleep's Mirage Arena in the middle of the world map as its hub, with a person to talk to that opens a match menu, practice waves of Heartless and a dummy to train on)
-- **Prerequisites:** T1064 (code mods), T1370 (title row), T1372 (session travel), T1374 (host API 1.7), the made-world system (`creator`, `data::worlds`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `38f48e21` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1383 |
+| **Gate** | none moved ([rewrite design]: code mod plumbing; the arena itself is another game's area, built by the KH2 Multiplayer mod in its own repository, never in this one) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-17: the multiplayer mod gets Birth by Sleep's Mirage Arena in the middle of the world map as its hub, with a person to talk to that opens a match menu, practice waves of Heartless and a dummy to train on) |
+| **Prerequisites** | T1064 (code mods), T1370 (title row), T1372 (session travel), T1374 (host API 1.7), the made-world system (`creator`, `data::worlds`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `38f48e21` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): the arena's probe output, the made world's files and timings, the compatibility check's output and the run's logs and captures.
 

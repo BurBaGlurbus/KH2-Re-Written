@@ -1,10 +1,14 @@
 # T881 — Cutscenes: the 17 unplayed command kinds sorted; SeqFollowPlayer (0x4A) played (#177)
 
-- **ID:** T881
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 36)
-- **Prerequisites:** T500, T875
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126f`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T881 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 36) |
+| **Prerequisites** | T500, T875 |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261126f` |
 
 Private evidence (outside the checkout):
 - `%LOCALAPPDATA%\KH2FinalRewrite\research\story-20261107\opcodes\opcodes-spec.md` and `out\switch\1402cb5d0_FUN_1402cb5d0.c` (the player switch);

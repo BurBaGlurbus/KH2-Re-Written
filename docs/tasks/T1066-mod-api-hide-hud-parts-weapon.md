@@ -1,5 +1,7 @@
 # T1066 — Code mod API: hide HUD parts, hide the Keyblade, name the Keyblade
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-27, requested by burba for the Skate 3 riding mod: the
 command menu hidden while skating and Sora's own Keyblade as the board. Brief from the
 project's coordinator session.

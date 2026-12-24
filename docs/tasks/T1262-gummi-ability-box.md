@@ -1,5 +1,7 @@
 # T1262: Ship select's ability box (#142, #164)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1262
 - Gate: the Gummi menu's screens; no gate moves
 - Owner: Claude for burba, 2026-12-11 (issues pass; after T1257)

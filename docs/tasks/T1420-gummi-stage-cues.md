@@ -1,10 +1,13 @@
 # T1420: Gummi stage cues: scripted view turns, alerts, fades and voice lines (#142)
 
-- Gate: #142 (Gummi Ship game mode), with #164's Gummi items.
-- Owner: Gummi finish thread, 2026-12-19.
-- Prerequisites: T1326 (the field and its view modes), T826 (the stage script's zones), T1172 (the flight's sound).
-- Build/source identity: worktree branch `gummi-finish` off local main ee43beb5; installed Steam KH2FM PC exe, selected
-  source validated at each run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode), with #164's Gummi items. |
+| **Owner** | Gummi finish thread, 2026-12-19. |
+| **Prerequisites** | T1326 (the field and its view modes), T826 (the stage script's zones), T1172 (the flight's sound). |
+| **Build/source identity** | worktree branch `gummi-finish` off local main ee43beb5; installed Steam KH2FM PC exe, selected source validated at each run. |
 
 ## What the executable does
 

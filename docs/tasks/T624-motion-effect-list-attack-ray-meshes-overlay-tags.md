@@ -1,5 +1,7 @@
 # T624 — The motion's switched-off effects, effects ending with an actor's next motion, the map effects at a black tint, the attack ray through object meshes, the overlays' callback tags
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. Issue #156 (the enemy script engine's
 Sephiroth leftovers). Gate: development of the enemy script engine, effects and hits in the test room; no final gate is
 inferred. Prerequisites: T206 / T209 (boss framework, overlays), T222 / T402 (map hit record, attack ray), T224 / T598

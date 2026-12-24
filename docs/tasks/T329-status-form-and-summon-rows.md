@@ -1,11 +1,13 @@
-# T329 â€” The camp's Status lists the forms and Summons
+# T329 — The camp's Status lists the forms and Summons
+
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
 
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work on issues on the github"). Issue #161 (part). Gate:
 development of the camp in the test room; no final gate is inferred. Prerequisites: T255, T323, T327. Build identity: local `main`
 after `180a3af` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only
 read.
 
-Private evidence (outside the checkout): `research\playable-room-20261008\camp-04\status-config-spec.md` Â§2.2 to Â§2.5,
+Private evidence (outside the checkout): `research\playable-room-20261008\camp-04\status-config-spec.md` §2.2 to §2.5,
 `research\issues-20261031\g\c1\`, `c2.txt`, `c3\` (FUN_140369520, FUN_14036aba0, FUN_14036ab00, FUN_14036a260, FUN_1403e87f0,
 FUN_1403e88f0, FUN_1403e8a00, FUN_14040d680, FUN_140353f10 and the tables at 0x1405bbf88..0x1405bc0c0); runs `c7`, `c8` under
 `%USERPROFILE%\kh2-issues-out\s79\`.

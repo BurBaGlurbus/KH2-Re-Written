@@ -1,5 +1,7 @@
 # T326 — Townspeople's motions on the executable's clock; white outlined talk text; colour codes
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread. Gate: development of field NPCs and message windows in the
 test room; no final gate is inferred. Prerequisites: the npc-01 and dialogue-01 research. Build identity: local `main` after
 `1972788` plus this change, release launcher with the `skate3` feature, built from a private export because other sessions' uncommitted

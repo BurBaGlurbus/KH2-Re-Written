@@ -1,10 +1,14 @@
 # T876 — Mythril Studio: Master Attack Sequence, a created attack's place in a combo
 
-- **ID:** T876
-- **Gate:** none (Creator Kit / Mythril Studio, rewrite design); no gate advanced
-- **Owner:** Claude (Mythril Studio thread, 2026-11-26), for burba
-- **Prerequisites:** T755 (variants and gates), T766 (Mythril Studio's own repository)
-- **Build/source identity:** Steam KH2FM, the owner's install as the launcher settings find it; rewrite working tree on local `main` after 291dd1cd (uncommitted); Mythril Studio working tree after 3477e93 (uncommitted)
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T876 |
+| **Gate** | none (Creator Kit / Mythril Studio, rewrite design); no gate advanced |
+| **Owner** | Claude (Mythril Studio thread, 2026-11-26), for burba |
+| **Prerequisites** | T755 (variants and gates), T766 (Mythril Studio's own repository) |
+| **Build/source identity** | Steam KH2FM, the owner's install as the launcher settings find it; rewrite working tree on local `main` after 291dd1cd (uncommitted); Mythril Studio working tree after 3477e93 (uncommitted) |
 
 ## What
 

@@ -1,5 +1,7 @@
 # T062 — Field command menu and 16:9 HUD anchoring
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gates P18/P21 (test-room scope). Starts from T061 (`09f2c76`). User goal: the HUD should look exactly like the original. Direct translation of the executable's routines into Rust is authorized; game assets stay out of Git.
 
 ## Prerequisites / source

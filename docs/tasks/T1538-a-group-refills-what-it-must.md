@@ -1,14 +1,16 @@
 # T1538: A spawn group makes again what it must after it dies (#221)
 
-- ID: T1538
-- Gate: P11 story progression (#221)
-- Owner: Claude for burba (story thread)
-- Prerequisites: T1527 (the played fight that shows it), T1536, T1537
-- Build/source identity: local main at e852b1bb plus T1536, T1537 and this change; the supported
-  Steam KH2 Final Mix exe for the reading
-- State: built and played in the one fight that shows it
-- Evidence: private story folder (`kh2-story-rescue-20261222`): `runs/hydra8` (before), `runs/hydra9`
-  (after); the room's spawn points in `room`; the routines in `dec6`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1538 |
+| **Gate** | P11 story progression (#221) |
+| **Owner** | Claude for burba (story thread) |
+| **Prerequisites** | T1527 (the played fight that shows it), T1536, T1537 |
+| **Build/source identity** | local main at e852b1bb plus T1536, T1537 and this change; the supported Steam KH2 Final Mix exe for the reading |
+| **State** | built and played in the one fight that shows it |
+| **Evidence** | private story folder (`kh2-story-rescue-20261222`): `runs/hydra8` (before), `runs/hydra9` (after); the room's spawn points in `room`; the routines in `dec6` |
 
 ## Fault
 

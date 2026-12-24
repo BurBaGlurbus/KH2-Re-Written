@@ -1,11 +1,14 @@
 # T1511: Test aid: the story drive walks out a door for an entry any door answers (#221)
 
-- ID: T1511
-- Gate: P11 story progression (#221, item 2: steps played instead of stood in)
-- Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1502 (the drive walks through a door that has its own signal), T1510
-- Build/source identity: KH2RW from local main at cfbadf9d plus this change (test build
-  `binA2`); no exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1511 |
+| **Gate** | P11 story progression (#221, item 2: steps played instead of stood in) |
+| **Owner** | Claude for burba (story thread, worktree story-221a) |
+| **Prerequisites** | T1502 (the drive walks through a door that has its own signal), T1510 |
+| **Build/source identity** | KH2RW from local main at cfbadf9d plus this change (test build `binA2`); no exe reading in this task |
 
 ## Fault
 

@@ -1,10 +1,14 @@
 # T1249: the fight-skip aid waits for the room to settle and for events to end
 
-- ID: T1249
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1211, T1213
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 7fc1e3eb
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1249 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1211, T1213 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 7fc1e3eb |
 
 ## Problem
 

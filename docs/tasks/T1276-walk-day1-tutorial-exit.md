@@ -1,10 +1,14 @@
 # T1276: Day 1's tutorials end through their mission exit on the walk (105_END_L)
 
-- ID: T1276
-- Gate: P11 story progression (#189)
-- Owner: Claude for burba
-- Prerequisites: T1040, T1275
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 3f225c8f
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1276 |
+| **Gate** | P11 story progression (#189) |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1040, T1275 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 3f225c8f |
 
 ## Problem
 

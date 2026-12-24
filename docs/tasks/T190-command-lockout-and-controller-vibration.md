@@ -1,5 +1,7 @@
 # T190 — Frame triggers 16 and 31: the command lockout and controller vibration (issue #100)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-18, requested by burba in the project chat (issue #100, the
 frame triggers left open from T180). Gate: development of the test room only; no
 final gameplay acceptance is inferred. Prerequisites: T094, T136, T180. Build

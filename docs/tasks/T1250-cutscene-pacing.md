@@ -1,5 +1,7 @@
 # T1250: Cutscenes drawn at the display's rate, as Mythril Studio plays them
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1250
 - Gate: the event player's presentation; no gate moves
 - Owner: Claude for burba, 2026-12-10 ("cutscenes play better on mythril studio than on the rewrite, go get the

@@ -1,4 +1,18 @@
-# Finding and adding files
+<h1 align="center">Finding and adding files</h1>
+
+<p align="center">
+  <b>Which file to open for the change you want to make.</b>
+</p>
+
+<p align="center">
+  <a href="../README.md">README</a> ·
+  <a href="README.md">Documentation</a> ·
+  <b>Folder guide</b> ·
+  <a href="CURRENT-STATE.md">Current state</a> ·
+  <a href="milestones.md">Roadmap</a> ·
+  <a href="controls.md">Controls</a> ·
+  <a href="mods.md">Mods</a>
+</p>
 
 Start with the part of the game you want to change. These folders name what the
 code does, so you do not need the task history to find it. This guide covers
@@ -99,23 +113,55 @@ Use these current names after `cargo ... -p`:
 | `main/`, `visual/`, `game/` (before T130) | `source/main/`, `source/visual/`, `source/game/` |
 | `source/` validator folder (before T130) | `validation/` (package and executable `validation`) |
 
-File renames (T130, same pattern as the display renames): `data/src/effect.rs` to
-`object_effect.rs`, `named.rs` to `path_lookup.rs`, `original.rs` to
-`original_payload.rs`, `plain.rs` to `unencrypted_payload.rs`, `replacement.rs` to
-`replacement_payload.rs`, `sequence.rs` to `sprite_sequence.rs`, `layout.rs` to
-`menu_layout.rs`, `event.rs` to `event_script.rs`, `preferences.rs` to `party_records.rs`,
-`probe.rs` to `probe_source.rs`; `visual` `command.rs` to `field_command_menu.rs`,
-`layout.rs` to `menu_screen.rs`, `sprite.rs` to `sprite_player.rs`, `fog.rs` to
-`area_fog.rs`; `main` `test_room/kit.rs` to `character_kit.rs`; player `physics.rs` to
-`actor_physics.rs`, `party.rs` to `party_members.rs`, `prize.rs` to `enemy_prizes.rs`,
-`wisdom.rs` to `wisdom_form.rs`, `limitform.rs` to `limit_form.rs`, `camera.rs` to
-`follow_camera.rs`; event `camera.rs` to `event_camera.rs`. Format and hardware names
-(BAR, ARD, PTYA, SCD, OGG, VIF, VPU, TEXA, OBJENTRY) are kept as file names.
+<details>
+<summary><b>File renames (T130, same pattern as the display renames)</b></summary>
 
-Display module renames: `camp` to `pause_menu`, `pad` to `controller`, `bobs` to
-`scenery`, `footstep` to `footsteps`, `newgame` to `new_game`, `levelup` to `level_up`,
-`title_edits` to `title_banner`, `layout2d` to `layout`, `sprite2d` to `sprite`,
-and `ui2d` to `overlay` (including its shader).
+| Where | Old file | New file |
+|---|---|---|
+| `data` | `data/src/effect.rs` | `object_effect.rs` |
+| `data` | `named.rs` | `path_lookup.rs` |
+| `data` | `original.rs` | `original_payload.rs` |
+| `data` | `plain.rs` | `unencrypted_payload.rs` |
+| `data` | `replacement.rs` | `replacement_payload.rs` |
+| `data` | `sequence.rs` | `sprite_sequence.rs` |
+| `data` | `layout.rs` | `menu_layout.rs` |
+| `data` | `event.rs` | `event_script.rs` |
+| `data` | `preferences.rs` | `party_records.rs` |
+| `data` | `probe.rs` | `probe_source.rs` |
+| `visual` | `command.rs` | `field_command_menu.rs` |
+| `visual` | `layout.rs` | `menu_screen.rs` |
+| `visual` | `sprite.rs` | `sprite_player.rs` |
+| `visual` | `fog.rs` | `area_fog.rs` |
+| `main` | `test_room/kit.rs` | `character_kit.rs` |
+| `player` | `physics.rs` | `actor_physics.rs` |
+| `player` | `party.rs` | `party_members.rs` |
+| `player` | `prize.rs` | `enemy_prizes.rs` |
+| `player` | `wisdom.rs` | `wisdom_form.rs` |
+| `player` | `limitform.rs` | `limit_form.rs` |
+| `player` | `camera.rs` | `follow_camera.rs` |
+| `event` | `camera.rs` | `event_camera.rs` |
+
+Format and hardware names (BAR, ARD, PTYA, SCD, OGG, VIF, VPU, TEXA, OBJENTRY) are kept as file names.
+
+</details>
+
+<details>
+<summary><b>Display module renames</b></summary>
+
+| Old module | New module |
+|---|---|
+| `camp` | `pause_menu` |
+| `pad` | `controller` |
+| `bobs` | `scenery` |
+| `footstep` | `footsteps` |
+| `newgame` | `new_game` |
+| `levelup` | `level_up` |
+| `title_edits` | `title_banner` |
+| `layout2d` | `layout` |
+| `sprite2d` | `sprite` |
+| `ui2d` | `overlay` (including its shader) |
+
+</details>
 
 The old `cargo run -p windows_shell --locked -- --frames 180` is now
 `cargo run -p main --locked -- --frames 180`. Launch with

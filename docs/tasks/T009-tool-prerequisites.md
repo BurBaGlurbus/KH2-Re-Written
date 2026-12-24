@@ -1,5 +1,7 @@
 # T009 — prerequisite audit of requested research aids
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-07. P02/P05/P10 preparatory evidence. Prerequisites: existing `5b2a763` foundation, user instruction to use nine public repositories and subsequent instruction to check prerequisites before pursuing. Previous goal status-only turn: NO PROGRESS; this turn revalidated the current checkout and took safe source/tool checks. The earlier continuing code task T008 is documented separately; no full gate is passed.
 
 Source identity is the unchanged private 13-file candidate commitment. PASS: fresh full scan agrees with previous identity. PASS: independent PE header observations via MSVC dumpbin, .NET PEReader/metadata reader and the exact pinned universal-modder `pe_info` function. The first provisional header receipt incorrectly labelled the image native-only despite a nonzero CLR directory; independent checks contradicted that label and the private receipt was corrected before choosing an engine. It is mixed native/managed: 1,816 TypeDefs, 597 MethodDefs, markers 441 IL / 152 Native / 4 Runtime. None is a native function-coverage or behavior claim.

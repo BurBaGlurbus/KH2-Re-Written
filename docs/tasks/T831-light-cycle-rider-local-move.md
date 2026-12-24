@@ -1,10 +1,14 @@
 # T831 — Light Cycle riders: the script's local move read in the object's own axes (#169)
 
-- **ID:** T831
-- **Gate:** G-AREA, no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25, round 14)
-- **Prerequisites:** T829 (the riders spawn after the start event)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T831 |
+| **Gate** | G-AREA, no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25, round 14) |
+| **Prerequisites** | T829 (the riders spawn after the start event) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125i` |
 
 Private evidence (outside the checkout):
 - FUN_140421940 (trap 1:269), in `%LOCALAPPDATA%\KH2FinalRewrite\research\byte-match-20261025\ghidra\ai-traps\`;

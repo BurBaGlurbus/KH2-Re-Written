@@ -1,10 +1,14 @@
 # T1204: Story signal senders (world exit, medal pick-up)
 
-- ID: T1204
-- Gate: P11 story progression (#189), stage 3 of the story port
-- Owner: Claude for burba
-- Prerequisites: T1201 (story walk), T1202 (F3 Story chain page)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); local main after 5e0c4ccc
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1204 |
+| **Gate** | P11 story progression (#189), stage 3 of the story port |
+| **Owner** | Claude for burba |
+| **Prerequisites** | T1201 (story walk), T1202 (F3 Story chain page) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); local main after 5e0c4ccc |
 
 ## Audit
 

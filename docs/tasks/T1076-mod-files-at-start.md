@@ -1,13 +1,14 @@
 # T1076: a code mod's files asked for as the game starts
 
-- **ID:** T1076
-- **Gate:** none (modding kit and launcher; no gameplay gate moves)
-- **Owner:** Claude, for burba (project thread, 2026-11-29)
-- **Prerequisites:** T1064 (code mods and their `needs`), T435/T725 (the launcher's quick
-  start on the 1.5+2.5 menus, and its old Skate 3 step removed in T767)
-- **Build / source identity:** branch `claude/project-thread-1m2yyv` from local main
-  `8a4ab14b`; the selected KH2FM source validated by the launcher's folder check as
-  always.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1076 |
+| **Gate** | none (modding kit and launcher; no gameplay gate moves) |
+| **Owner** | Claude, for burba (project thread, 2026-11-29) |
+| **Prerequisites** | T1064 (code mods and their `needs`), T435/T725 (the launcher's quick start on the 1.5+2.5 menus, and its old Skate 3 step removed in T767) |
+| **Build / source identity** | branch `claude/project-thread-1m2yyv` from local main `8a4ab14b`; the selected KH2FM source validated by the launcher's folder check as always. |
 
 ## Why
 

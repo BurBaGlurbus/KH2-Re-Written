@@ -1,5 +1,7 @@
 # T070 — Field talk: message window, text and Axel as a test NPC
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-09. Gate P22 (test-room scope). Starts from T069. User request: rebuild the dialogue system 1:1 with a test NPC Axel, with animations.
 
 ## Prerequisites / source

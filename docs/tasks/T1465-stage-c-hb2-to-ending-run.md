@@ -1,12 +1,14 @@
 # T1465: Stage C run record: Hollow Bastion 2 to the ending (#189)
 
-- ID: T1465
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189f)
-- Prerequisites: T1452 (Stage C part 3, Disney Castle to Halloween Town, steps 351-545)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at b5269890 plus T1453, T1454, T1457-T1464 (test builds `binK` to `binS`),
-  worktree `story-189f`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1465 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189f) |
+| **Prerequisites** | T1452 (Stage C part 3, Disney Castle to Halloween Town, steps 351-545) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at b5269890 plus T1453, T1454, T1457-T1464 (test builds `binK` to `binS`), worktree `story-189f` |
 
 ## Question
 

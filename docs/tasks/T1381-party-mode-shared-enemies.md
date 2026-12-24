@@ -1,10 +1,14 @@
 # T1381 — Party mode: one set of enemies, run by the host's game
 
-- **ID:** T1381
-- **Gate:** none moved (code-mod host and presentation; [rewrite design] for a party the original does not have)
-- **Owner:** Claude (project thread; the owner's order, 2026-12-16, to polish the party mode and use KH Connected's code for the Soras meeting each other; shared enemies were the recommended answer to an open question, built while it waits)
-- **Prerequisites:** T1374, T1376, T1380
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f96fbee2` with other threads' uncommitted work (not part of this change).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1381 |
+| **Gate** | none moved (code-mod host and presentation; [rewrite design] for a party the original does not have) |
+| **Owner** | Claude (project thread; the owner's order, 2026-12-16, to polish the party mode and use KH Connected's code for the Soras meeting each other; shared enemies were the recommended answer to an open question, built while it waits) |
+| **Prerequisites** | T1374, T1376, T1380 |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run; local `main` `f96fbee2` with other threads' uncommitted work (not part of this change). |
 
 Private evidence (private storage outside the checkout): party runs `e7`, `e9` (two games) and `h1` to `h12` (three games) on one PC (`run-field.sh`; host, `Guest_Riku`, `Guest_Kairi`), their logs and captures.
 

@@ -1,9 +1,13 @@
 # T1327: The Jafar fight's carpet is the placed carpet object, kept under Sora by its idle mode
 
-- Gate: enemies and bosses 1:1 (Jafar, B_AL020).
-- Owner: enemies 1:1 thread 2026-12-15.
-- Prerequisites: T1176 (Sora on the carpet in al05), the carpet ride (`carpet_room`).
-- Build/source identity: local main after b3eb4751; installed Steam KH2FM PC exe.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | enemies and bosses 1:1 (Jafar, B_AL020). |
+| **Owner** | enemies 1:1 thread 2026-12-15. |
+| **Prerequisites** | T1176 (Sora on the carpet in al05), the carpet ride (`carpet_room`). |
+| **Build/source identity** | local main after b3eb4751; installed Steam KH2FM PC exe. |
 
 ## What the executable does
 

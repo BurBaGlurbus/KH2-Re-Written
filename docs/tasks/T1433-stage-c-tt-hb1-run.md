@@ -1,11 +1,14 @@
 # T1433: Stage C run record: New Game through Twilight Town and Hollow Bastion 1 (#189)
 
-- ID: T1433
-- Gate: P11 story progression (#189), Stage C (continuous story runs)
-- Owner: Claude for burba (story thread, worktree story-189d)
-- Prerequisites: T1263 and later census records, T1430, T1431, T1432, T1434
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d289f824 plus T1430-T1432 (test builds `binC`/`binE`), worktree `story-189d`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1433 |
+| **Gate** | P11 story progression (#189), Stage C (continuous story runs) |
+| **Owner** | Claude for burba (story thread, worktree story-189d) |
+| **Prerequisites** | T1263 and later census records, T1430, T1431, T1432, T1434 |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d289f824 plus T1430-T1432 (test builds `binC`/`binE`), worktree `story-189d` |
 
 ## Question
 

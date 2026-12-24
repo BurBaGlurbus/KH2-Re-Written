@@ -1,10 +1,13 @@
 # T1316: Ship select's stats box (#142)
 
-- Gate: #142 (Gummi Ship game mode), #164 follow-ups.
-- Owner: issues pass 2026-12-15.
-- Prerequisites: T1256 (ship select), T1262 (ability box), T1280 (Teeny window).
-- Build/source identity: local main after 5550737b; installed Steam KH2FM PC exe, selected source validated at every
-  run (source manifest 02).
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #142 (Gummi Ship game mode), #164 follow-ups. |
+| **Owner** | issues pass 2026-12-15. |
+| **Prerequisites** | T1256 (ship select), T1262 (ability box), T1280 (Teeny window). |
+| **Build/source identity** | local main after 5550737b; installed Steam KH2FM PC exe, selected source validated at every run (source manifest 02). |
 
 ## Why
 

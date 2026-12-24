@@ -1,5 +1,7 @@
 # T123 — Remaining enemy motion and model boundaries
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex, 2026-10-14. Gates P10/P12/P13 inspection prerequisites for
 P15/P19/P21/P27; no final gate advances. Prerequisites: fidelity contract,
 milestones, unknowns and T122. User authorization: continue the local KH2FM

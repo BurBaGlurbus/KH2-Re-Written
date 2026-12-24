@@ -1,11 +1,14 @@
 # T1570 — A party's fights, falls and losses, the same in every player's game
 
-- ID: T1570
-- Gate: none of the roadmap's (the KH2 Multiplayer mod's party, MP-016)
-- Owner: Claude for burba (multiplayer thread)
-- Prerequisites: T1517, T1518, T1519, T1529
-- Build/source identity: KH2RW from local main at 755afe2f plus this change; the mod's MP-016; no
-  exe reading in this task
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1570 |
+| **Gate** | none of the roadmap's (the KH2 Multiplayer mod's party, MP-016) |
+| **Owner** | Claude for burba (multiplayer thread) |
+| **Prerequisites** | T1517, T1518, T1519, T1529 |
+| **Build/source identity** | KH2RW from local main at 755afe2f plus this change; the mod's MP-016; no exe reading in this task |
 
 ## What it is
 

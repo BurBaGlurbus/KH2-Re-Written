@@ -1,5 +1,7 @@
 # T267 — The camp's Journal row NEW! badge
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-27, requested by burba in the project thread ("work on some github issues"). Issue #161, first
 item. Gate: development of the camp's top level; no final gate is inferred. Prerequisites: T255 (camp top-level
 badges), T164 / journal pages (their seen marks). Build identity: local `main` after `820f55d`, package 0.1.2. Source:

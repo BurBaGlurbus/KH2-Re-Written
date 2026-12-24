@@ -1,5 +1,7 @@
 # T1113 — The Gummi ship's hit effect and sound (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: development of the Gummi flight only; no gate moves. Prerequisites: T871 (the flight's effect player), T902
 (a hit's medal value), the 2026-11-26 Gummi handoff (element 1 named). Build identity: local `main` at `2e396b35` plus

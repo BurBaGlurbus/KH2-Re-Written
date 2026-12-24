@@ -1,5 +1,7 @@
 # T652 — Camera mode 6 anchors on Sora's HEAD shape; the lk15 tick-2280 move was the tour's
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, round 2 of batch A of burba's parallel issue threads (burba: "continue"). Issues #53 (mode
 6's anchor and follow gate) and #155 (the members' ride, a run with a member on a moving mesh, the lk15 tick-2280
 move). Gate: development of the follow camera and object movement in the test room; no final gate is inferred.

@@ -1,5 +1,7 @@
 # T1219 — Gummi treasures in flight, the goal's prizes and the found list (#142)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 - ID: T1219
 - Gate: the Gummi flight's treasures; no gate moves
 - Owner: Claude for burba, 2026-12-10 (issues pass: "keep working on github issues until they are all closed")

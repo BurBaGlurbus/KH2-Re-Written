@@ -1,5 +1,7 @@
 # T163 — Twilight Town townspeople: pop-in and pop-out fade, and the push
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project chat (GitHub issue
 #24). Gate: development of the test room only; no final gameplay acceptance is
 inferred. Prerequisites: T097 (Twilight Town). Build identity: `main` at

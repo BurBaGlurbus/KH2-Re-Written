@@ -1,10 +1,14 @@
 # T999 — Cutscenes: a scene that takes the room over has no save points (#177)
 
-- **ID:** T999
-- **Gate:** G-EVENT, no gate advanced
-- **Owner:** Claude (cutscenes and sound thread, 2026-11-28)
-- **Prerequisites:** T996 (the room's chests and save points in a scene)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/scene-hide` off local main bb5a2220
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T999 |
+| **Gate** | G-EVENT, no gate advanced |
+| **Owner** | Claude (cutscenes and sound thread, 2026-11-28) |
+| **Prerequisites** | T996 (the room's chests and save points in a scene) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `wt/scene-hide` off local main bb5a2220 |
 
 burba (2026-11-28), on T996: "some scenes hide that stuff and i think most do". T996 read the object loop only and concluded that every room object stays in a scene unless a 0x4D record hides it. That missed what the event's start does to the room.
 

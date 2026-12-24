@@ -1,5 +1,7 @@
 # T460 — Halloween Town, Christmas Town and Space Paranoids: which player class the exe builds
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-07/08, requested by burba through the project thread (GitHub issue #168). Gate: player class choice; no final gate is inferred.
 Prerequisites: T328 (world parties from `memt`), T330/T332 (world bodies). Build identity: local `main` at `6d3175e` plus this change, package 0.1.2. Source: the selected Steam KH2FM build 15194255, validated each run; the install was only read.
 

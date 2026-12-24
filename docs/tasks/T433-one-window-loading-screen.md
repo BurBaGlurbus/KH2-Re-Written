@@ -1,5 +1,7 @@
 # T433 — One window for every part, with the original's loading screen
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-06/07, requested by burba through the project coordinator ("use ghidra to make the loading screen be used when loading thigns, i dont want the exe to close then launch a new part of the rewrite i want an inbetween state AND i want it to be fast loading into stuff"). Gate: P30 performance engineering and presentation; no gameplay gate moves. Prerequisites: T100 (one launcher), T324/T328 (world hand-overs), T381 (sandbox title → map), T431 (lighter source reads). Build: branch `feat/in-game-loading` from local `main` `89a6d68`, rebased onto `e0658a3` to land (measured on `cbf43f8`); package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build, validated at each part's start; the install was only read.
 
 Private evidence (outside the checkout): `%USERPROFILE%\kh2-loading-out\` (`chain.sh`, `survey.sh`, `probe.sh`, `trace.py`, `runs\*` traces, logs and captures, `loading-shot.png`); exe research `%LOCALAPPDATA%\KH2FinalRewrite\research\loading-20261106\loading-spec.md` with its decompiles (plain headless Ghidra 12.1.4).

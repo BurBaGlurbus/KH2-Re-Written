@@ -1,5 +1,7 @@
 # T1142 — Space Paranoids: the data clusters (`PRIZE_TR`) scripts drop, Sora takes and a boss draws in (#61)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: the enemy script engine's services and the field prizes in the test room only; no gate moves. Prerequisites:
 T321 (the prizes' flight), T701 (the mission gauges), T550 (the Struggle/Coliseum prize list). Build identity: local

@@ -1,5 +1,7 @@
 # T745 — `.kh2pcpatch` patches (KHPCPatchManager) in the mods folder
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-19. (Committed as 55c63bea under the number T744, which the Creator Kit branch also took; renumbered.) burba, project thread 22:16Z: "i tired putting in a openkh mod and it didnt find it so i
 want you to give this file and i want you to make support for it", with `HD Original Title Screen Steam
 Release.kh2pcpatch` (a Nexus Mods download, a KHPCPatchManager patch, not an OpenKH mod). Branch

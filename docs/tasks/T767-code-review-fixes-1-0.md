@@ -1,5 +1,7 @@
 # T767 — Code review fixes, version 1.0, Skate 3 removed
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-24. Ask (owner, in the project thread): "fix all of the issues in the report, make sure game
 is 1.0 version in codebase, and completely get rid of the skate 3 stuff in the rewrite, as if it was never there".
 The report is the private 2026-11-25 code quality review (ignored `.local` folder; not in Git). Gate: none advanced;

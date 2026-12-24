@@ -1,5 +1,7 @@
 # T375 — The owner's tolerance and the external effector lists
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread. burba decided (2026-11-02, relayed by the coordinator) that rounding-level differences from the PS2's float maths count as matched. Issue #72. Gate: motion evaluation against the PS2 reference evaluator; no final gate is inferred.
 Prerequisites: T372. Build identity: local `main` after T374 plus this change, package 0.1.2. Source: the selected Steam KH2FM build; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

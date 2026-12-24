@@ -1,5 +1,7 @@
 # T131 — Move data, effect, audio and extras under source
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-16, requested by burba in the project thread. Gate P04
 repository organization only. Prerequisites: T129 and T130. Build identity:
 starts from `main` at `e19e943`, branch `restructure/source-audio-data-effect-extras`,

@@ -1,9 +1,13 @@
 # T1349: Summons gain EXP and level up (#211)
 
-- Gate: #211; summons (T206, T722).
-- Owner: issues pass 2026-12-16.
-- Prerequisites: the summon drain (`Gauge::drain_frame`), the Status screen's Summon row (`status_forms`).
-- Build/source identity: local main after ff99a53c; installed Steam KH2FM PC exe, selected source validated at the run.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | #211; summons (T206, T722). |
+| **Owner** | issues pass 2026-12-16. |
+| **Prerequisites** | the summon drain (`Gauge::drain_frame`), the Status screen's Summon row (`status_forms`). |
+| **Build/source identity** | local main after ff99a53c; installed Steam KH2FM PC exe, selected source validated at the run. |
 
 ## What the executable does
 

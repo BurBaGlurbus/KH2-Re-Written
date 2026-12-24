@@ -1,10 +1,14 @@
 # T801 — The mission counts' warning look (#174, #175)
 
-- **ID:** T801
-- **Gate:** G-HUD (mission widgets), no gate advanced
-- **Owner:** Claude (issues pass 2026-11-25)
-- **Prerequisites:** T701 (the counts' and combo counter's warning bits and sounds), T800 (the timer's look)
-- **Build/source identity:** Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T801 |
+| **Gate** | G-HUD (mission widgets), no gate advanced |
+| **Owner** | Claude (issues pass 2026-11-25) |
+| **Prerequisites** | T701 (the counts' and combo counter's warning bits and sounds), T800 (the timer's look) |
+| **Build/source identity** | Steam KH2FM, build 15194255, source manifest 02; rewrite at branch `issues-pass-20261125` |
 
 Private evidence (outside the checkout): the decompiles of FUN_14018bd60, FUN_14018bd90 and FUN_14018c4a0 in `%LOCALAPPDATA%\KH2FinalRewrite\research\playable-room-20261008\tt-world-01\draw-03\g\rngmgr\`, FUN_1403fa4c0 in `research\coliseum-rounds-20261110\d\r7\`, FUN_1403f9da0 in `research\issues-pass-20261125\t174\out\vt\`.
 

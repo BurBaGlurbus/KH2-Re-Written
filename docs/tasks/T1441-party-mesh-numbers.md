@@ -1,12 +1,14 @@
 # T1441: Party bodies stay on their own members after a loaded save reorders the party (talk crash)
 
-- ID: T1441
-- Gate: owner bug report (a player's crash in the 1.1.0 build); no roadmap gate advances
-- Owner: Claude for burba (worktree `fix/panic-talk-crash`)
-- Prerequisites: T325 (party table), T427 (GPU skinning), T1342 (Steam save import)
-- Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); KH2RW from
-  local main at d289f824 plus this change. The report named ee43beb54e73 plus local changes; the
-  code involved is the same there.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1441 |
+| **Gate** | owner bug report (a player's crash in the 1.1.0 build); no roadmap gate advances |
+| **Owner** | Claude for burba (worktree `fix/panic-talk-crash`) |
+| **Prerequisites** | T325 (party table), T427 (GPU skinning), T1342 (Steam save import) |
+| **Build/source identity** | KH2FM Steam PC, the validated install (source manifest 02); KH2RW from local main at d289f824 plus this change. The report named ee43beb54e73 plus local changes; the code involved is the same there. |
 
 ## Report
 

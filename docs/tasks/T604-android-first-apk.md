@@ -1,5 +1,7 @@
 # T604 — Android: survey, plan and a first test APK (built, not run)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-12, briefed by the coordinator for burba's Android port (Samsung Galaxy A36). Gate: none; this is
 platform work outside the gameplay gates, and no gate moves. Prerequisites: T333 (Linux port, the precedent), T313,
 T384, T420, T427, T431 (the memory, CPU and load numbers the plan uses). Build identity: local `main` from `f13e3443`,

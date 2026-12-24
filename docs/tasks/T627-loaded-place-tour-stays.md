@@ -1,5 +1,7 @@
 # T627 — A loaded save's place keeps the room config's "stay": the "arrival run" into an exit was the tour's walk
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-13, briefed by the coordinator for burba's issue pass. No open issue fits (searched the open
 list). Gate: development of area changes and saves in the test room; no gameplay gate moves. Prerequisites: T623
 (the runs that found it, `jump_to_field` and `--load-image`), T323-T329 (saves). Build identity: detached worktree

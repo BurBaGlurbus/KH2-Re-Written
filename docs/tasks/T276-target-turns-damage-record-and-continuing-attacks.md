@@ -1,5 +1,7 @@
 # T276 — Enemies turn toward their target, read the damage record, continue attacks, and make objects in OBJ_INIT
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-28, requested by burba in the project thread ("keep working dont idle"). Gate: development of
 enemy AI in the test room; no final gate is inferred. Prerequisites: T133 (the engine's motion events), T262 / T263
 (every type 4 / 21 enemy on its script), T274. Build identity: local `main` after `e81c14c`, package 0.1.2, release

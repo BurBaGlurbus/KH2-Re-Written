@@ -1,5 +1,7 @@
 # T371 — The Gummi menu's mission select (2D)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-02, requested by burba in the project thread; the coordinator asked for the 2D screens as separate verified commits. Issue #142. Gate: development of the Gummi menu in the world map program; no final gate is inferred.
 Prerequisites: T370. Build identity: local `main` after T370 plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 

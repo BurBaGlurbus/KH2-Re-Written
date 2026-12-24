@@ -1,5 +1,7 @@
 # T1161 — OpenGL draws the game (linear compositing path)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 **Reverted 2026-12-04** (commit `d61c6dd2`): burba asked for OpenGL to be removed entirely. The code below is
 gone, the OpenGL choice left the Graphics API setting and wgpu's OpenGL backend is no longer built in (see T1160,
 "OpenGL removed"). This record is kept for what it found.

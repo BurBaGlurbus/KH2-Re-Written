@@ -1,5 +1,7 @@
 # T762 — Ability Builder: animation clips cut, moved, stacked and faded; a clip's own settings
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-21. Ask (owner, in the project thread): "it wont let me reduce the animation length via the
 time line shortening, i should be able to add animations on top and after other animations and a fade in and out
 option to smoothly overlay them at the end, also clicking on a node should show its property settings on the

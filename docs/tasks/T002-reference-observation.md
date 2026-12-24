@@ -1,5 +1,7 @@
 # T002 — normally launched Steam reference
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Codex; reference observed 2026-10-04 UTC / 2026-10-03 local. Gates P03/P09 prerequisite only. User launched the installed KH2FM through Steam after direct startup failed. Candidate source identity remains the privately bound T001/T003 manifest, unqualified; rewrite inspection commit `8ac17e8`.
 
 PASS: a KH2FM executable-owned window is running and visibly presents an English credits video. The window was initially minimized and was restored using Computer Use. This resolves the earlier absence/crash as a current reference-access blocker; it does not explain the direct-launch failure or qualify the edition.

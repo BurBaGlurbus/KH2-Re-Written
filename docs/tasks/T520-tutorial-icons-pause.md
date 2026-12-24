@@ -1,5 +1,7 @@
 # T520 — Tutorial windows: button icons, the held play clock, Start's bare pause, the cutscene windows
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-08, requested by burba in the project thread (GitHub issue #184). Gate: field tutorials; no final gate is inferred.
 Prerequisites: T471 (field tutorials), T140 (the pause-definition list), T500 (event opcodes). Build identity: local `main` from `1b0a5ffc` plus this change, package 0.1.2. Source: the selected Steam KH2FM build (Steam build 15194255); the install was only read.
 

@@ -1,5 +1,7 @@
 # T730 — Mods as `.kh2mod` files read in place; the first launch makes its folders and files
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-18. burba wrote in the project thread, while T729 was being built: "instead of a folder i
 want it to be a new fileformat called .kh2mod which is basicalkly would be an exported zip whihc u just drag in and
 it just reads", and "make it so some folders generate when the launcher is first opened, like settings json, and

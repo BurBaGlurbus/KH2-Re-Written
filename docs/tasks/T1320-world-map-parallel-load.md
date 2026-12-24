@@ -1,10 +1,14 @@
 # T1320 — Whole-game speed pass: world map load on several threads
 
-- **ID:** T1320
-- **Gate:** none moved (load-time work only; no file choice, rule or pixel changes)
-- **Owner:** Claude (project thread; the owner's ask, via the project coordinator, "make the game 10x optimized and faster", read as a measured whole-game pass)
-- **Prerequisites:** T1066 (GPU memory and thrown-away work), T1306/T1307 (preload queue, door file opens), T1308 (opt-in BC3 maps), T431 (load reads), T650 (`visual::par`)
-- **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `e3889a76` (before) and the changes on it (after), release builds with `perf-diag` in a private tree of their own; the commits sit on `59c9415b`, whose changes since `e3889a76` do not touch these files
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1320 |
+| **Gate** | none moved (load-time work only; no file choice, rule or pixel changes) |
+| **Owner** | Claude (project thread; the owner's ask, via the project coordinator, "make the game 10x optimized and faster", read as a measured whole-game pass) |
+| **Prerequisites** | T1066 (GPU memory and thrown-away work), T1306/T1307 (preload queue, door file opens), T1308 (opt-in BC3 maps), T431 (load reads), T650 (`visual::par`) |
+| **Build/source identity** | installed Steam KH2FM PC build, selected-source validated at each run (source manifest 02); rewrite on local `main` `e3889a76` (before) and the changes on it (after), release builds with `perf-diag` in a private tree of their own; the commits sit on `59c9415b`, whose changes since `e3889a76` do not touch these files |
 
 Private evidence (outside the checkout): run folders (`summary.json`, `stderr.txt`, `perf/frames.csv`, captures) and Chrome traces under `%USERPROFILE%\kh2-speed-1215\runs`; bench and analysis scripts (`bench.ps1`, `capdiff.py`, `blocks.py`, `hitch.py`, `stress.py`) beside them. The timing lines and allocator patches used for measuring are not in Git.
 

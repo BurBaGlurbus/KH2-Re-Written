@@ -1,5 +1,7 @@
 # T351 — The world map's small details: the flag tail, faces on the widgets, the trigger-8 fade
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-01, requested by burba in the project thread ("work through issues and close them"). Issue #162. Gate: development of the world map and the story
 state; no final gate is inferred. Prerequisites: T324, T328, T335, T343, T344. Build identity: local `main` after T350 plus this change, package 0.1.2. Source: the selected
 Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.

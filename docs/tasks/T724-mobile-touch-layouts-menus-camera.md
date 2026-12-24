@@ -1,5 +1,7 @@
 # T724 — Phone controls: Easy and Emulator layouts, taps in menus, camera speeds, phone-only settings
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-11-15. burba asked in the project thread to "make the mobile ui and controls way more adept and
 better, make use of touch for certain things like clicking on things, ez layout or emulator layout, camera speed
 settings, make sure these settings are only on mobile"; the coordinator briefed the details. Gate: none advanced; no

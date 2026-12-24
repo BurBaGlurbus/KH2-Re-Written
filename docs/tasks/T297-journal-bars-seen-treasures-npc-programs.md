@@ -1,5 +1,7 @@
 # T297 — Journal scroll bars and treasure seen bits; the townspeople's other programs
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues", then "continue").
 Issues #69, #161, #24. Gate: development of the pause menu and the townspeople; no final gate is inferred. Prerequisites: T164
 (Journal pages), T267 (the Journal row's badge), T163 (townspeople push and fade). Build identity: local `main` after `c637b9a`,

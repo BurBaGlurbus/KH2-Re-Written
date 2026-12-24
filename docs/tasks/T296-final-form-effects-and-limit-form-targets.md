@@ -1,5 +1,7 @@
 # T296 — Final Form's effects in their places, Limit Form's limits against real targets
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project chat ("some of final forms attack effects are really weird
 and are not in the right places, limit forms limits dont act correctly like the original"). Gate: development of the test
 room's combat and effects; no final gate is inferred. Prerequisites: T113, T210, T218, T225, T261. Build identity: local

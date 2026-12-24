@@ -1,5 +1,7 @@
 # T295 — The refraction pass: programs 145 and 160, and the ribbon's frame-buffer strip
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-30, requested by burba in the project thread ("start working on the github issues and getting them
 out of the way"). Issues #148 and #63. Gate: development of the effect renderer; no final gate is inferred. Prerequisites: T226
 (the effect VM's side, draft PR #141, brought over here), T229 (the scene blends in gamma space), T291 (the render pass and the

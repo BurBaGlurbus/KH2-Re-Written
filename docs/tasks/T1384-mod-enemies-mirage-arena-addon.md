@@ -1,9 +1,13 @@
 # T1384: a mod's enemies that the enemy loader refused (Mirage Arena Addon)
 
-- **Gate:** mods (OpenKH compatibility); no gameplay gate advanced.
-- **Owner:** Claude (thread "Mirage Arena hub", for burba).
-- **Prerequisites:** T731-T752 (OpenKH mods), T1383 (host API 1.8, mod spawns' serial range).
-- **Build/source identity:** local main after 1644651a; the selected install of 1.5+2.5 validated at each run (`source-manifest-02.json`). The mod tested: Kité's Mirage Arena Addon, a public OpenKH mod (GitHub Kite2810/Mirage-Arena-Addon-KH2FM_PC_Global at b218fe1), kept outside the checkout in private scratch storage. None of its files are in Git.
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **Gate** | mods (OpenKH compatibility); no gameplay gate advanced. |
+| **Owner** | Claude (thread "Mirage Arena hub", for burba). |
+| **Prerequisites** | T731-T752 (OpenKH mods), T1383 (host API 1.8, mod spawns' serial range). |
+| **Build/source identity** | local main after 1644651a; the selected install of 1.5+2.5 validated at each run (`source-manifest-02.json`). The mod tested: Kité's Mirage Arena Addon, a public OpenKH mod (GitHub Kite2810/Mirage-Arena-Addon-KH2FM_PC_Global at b218fe1), kept outside the checkout in private scratch storage. None of its files are in Git. |
 
 ## What changed
 

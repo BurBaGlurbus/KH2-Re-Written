@@ -1,5 +1,7 @@
 # T104 — Settings pages in the camp's Config (graphics, sound, other)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-10-11. Gate: none (a rebuild convenience, not an exe rule). Starts from the camp Config screen (T079 / camp-04 §3) and T100.
 
 ## Request

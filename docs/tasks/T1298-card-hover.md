@@ -1,10 +1,14 @@
 # T1298 — Luxord's card hovers above the floor (#61)
 
-- **ID:** T1298
-- **Gate:** G-BOSS, no gate advanced
-- **Owner:** Claude (issues pass 2026-12-14, round 3)
-- **Prerequisites:** T1291 (the capture form, dice and card), T1294 (its time)
-- **Build/source identity:** Steam KH2FM, build 15194255; rewrite on local `main`
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1298 |
+| **Gate** | G-BOSS, no gate advanced |
+| **Owner** | Claude (issues pass 2026-12-14, round 3) |
+| **Prerequisites** | T1291 (the capture form, dice and card), T1294 (its time) |
+| **Build/source identity** | Steam KH2FM, build 15194255; rewrite on local `main` |
 
 Private evidence (outside the checkout): the issues pass's research folder `out\g91` (FUN_1403b7ad0, FUN_14053b520) and the earlier decompiles of FUN_14053b7f0 and FUN_140540470. The run log is in the pass's run folder (`lux20`).
 

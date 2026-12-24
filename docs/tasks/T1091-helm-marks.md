@@ -1,5 +1,7 @@
 # T1091 — Port Royal's helm: the ship marker, NEW marks, done marks and gloves on their places (#196)
 
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
 Owner Claude, 2026-12-03, requested by burba through the project's coordinator ("keep working on issues").
 Gate: presentation in the test room only; no final gameplay acceptance is inferred. Prerequisites: T453 (the world
 screens, the helm's list and pictures). Build identity: local `main` at `d5ac5b65` plus this change, Rust 1.99.0
