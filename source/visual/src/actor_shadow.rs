@@ -26,8 +26,8 @@
 //!   tested, not written (FUN_1401af5c0, FUN_14018faf0).
 //!
 //! Here the silhouettes share one 1024² atlas (16 cells of 256), the nearest
-//! 16 shadows drawing; the map triangles are taken from the room's opaque
-//! chunks; the softening is four bilinear taps at the copies' offsets.
+//! 16 shadows drawing. Opaque surfaces and the blended extensions of
+//! walkable floors sample the same atlas after their respective draws.
 use crate::glow::{Glow, keep_alpha};
 use crate::skin::SkinPose;
 use bevy::{
@@ -278,7 +278,7 @@ impl Grid {
 pub struct ShadowReceivers {
     /// Each drawn chunk: its entity (for its visibility and place) and its
     /// triangles in the chunk's space.
-    chunks: Vec<(Entity, Grid)>,
+    chunks: Vec<(Entity, Grid, bool)>,
     floors: Grid,
 }
 
@@ -294,7 +294,30 @@ impl ShadowReceivers {
                 grid.add([a, b, c]);
             }
         }
-        self.chunks.push((entity, grid));
+        self.chunks.push((entity, grid, false));
+    }
+
+    /// The same floor texture can continue in a blended draw as its vertex
+    /// alpha changes. Only take flat panels at the walkable surface, not
+    /// the floating overlays, water or walls that also use the alpha pass.
+    pub fn add_blended_floor(&mut self, entity: Entity, positions: &[[f32; 3]]) {
+        let mut grid = Grid::default();
+        for t in positions.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(Vec3::from_array);
+            if a.y != b.y || a.y != c.y || (b - a).cross(c - a).y.abs() <= f32::EPSILON {
+                continue;
+            }
+            let centre = (a + b + c) / 3.;
+            if self
+                .ground_below(centre)
+                .is_some_and(|y| (y - a.y).abs() <= 1e-4)
+            {
+                grid.add([a, b, c]);
+            }
+        }
+        if !grid.triangles.is_empty() {
+            self.chunks.push((entity, grid, true));
+        }
     }
 
     /// A floor the ground ray can hit (scene space).
@@ -344,6 +367,7 @@ struct Frame {
     /// (first vertex, vertex count, scissor x, y, width, height).
     draws: Vec<[u32; 6]>,
     receivers: Vec<Receiver>,
+    blended: Vec<Receiver>,
 }
 
 impl Frame {
@@ -352,6 +376,7 @@ impl Frame {
             silhouettes: Vec::new(),
             draws: Vec::new(),
             receivers: Vec::new(),
+            blended: Vec::new(),
         }
     }
 }
@@ -416,7 +441,7 @@ fn gather(
         Cost::Gather,
         started.elapsed(),
         frame.draws.len(),
-        frame.receivers.len() / 3,
+        (frame.receivers.len() + frame.blended.len()) / 3,
     );
     if let Ok(mut latest) = LATEST.lock() {
         *latest = frame;
@@ -569,7 +594,7 @@ fn build(
             (cell[0] + s.texels - 1) as f32 / a,
             (cell[1] + s.texels - 1) as f32 / a,
         ];
-        for (entity, grid) in &receivers.chunks {
+        for (entity, grid, blended) in &receivers.chunks {
             let Ok((shown, place)) = chunks.get(*entity) else {
                 continue;
             };
@@ -589,6 +614,11 @@ fn build(
                 (a.min(b), a.max(b))
             };
             grid.within(lmin, lmax, &mut found);
+            let output = if *blended {
+                &mut frame.blended
+            } else {
+                &mut frame.receivers
+            };
             for &index in &found {
                 for corner in grid.triangles[index as usize] {
                     let p = if identity {
@@ -597,9 +627,7 @@ fn build(
                         place.transform_point3(corner)
                     };
                     let t = texel(cell, s.texels, s.min, s.max, p);
-                    frame
-                        .receivers
-                        .push((p.to_array(), [t[0] / a, t[1] / a], rect));
+                    output.push((p.to_array(), [t[0] / a, t[1] / a], rect));
                 }
             }
         }
@@ -767,7 +795,7 @@ fn prepare(
     pipeline: Res<ShadowPipeline>,
     mut pipelines: ResMut<SpecializedRenderPipelines<ShadowPipeline>>,
 ) {
-    let active = !current.0.receivers.is_empty();
+    let active = !current.0.receivers.is_empty() || !current.0.blended.is_empty();
     for (entity, camera, target, msaa) in &views {
         let size = camera.physical_target_size.unwrap_or_default();
         if !active || size.x == 0 || size.y == 0 {
@@ -811,13 +839,13 @@ fn prepare(
 /// A receiving corner's vertex data: 10 floats.
 const RECEIVER_BYTES: usize = 40;
 
-/// The receiving triangles as vertex data, each corner through the view;
-/// a triangle with a corner behind the eye is left out.
+/// The GPU clips triangles crossing the near plane. Large floor panels
+/// often have a corner behind the camera while the player stands on them.
 fn receiver_vertices(list: &[Receiver], clip_from_world: Mat4) -> Vec<u8> {
     let mut out = Vec::with_capacity(list.len() * RECEIVER_BYTES);
     for triangle in list.as_chunks::<3>().0 {
         let clips = triangle.map(|(p, ..)| clip_from_world * Vec3::from(p).extend(1.));
-        if clips.iter().any(|c| c.w <= 0.) {
+        if clips.iter().all(|c| c.w <= 0.) {
             continue;
         }
         for (clip, (_, uv, rect)) in clips.iter().zip(triangle) {
@@ -829,7 +857,7 @@ fn receiver_vertices(list: &[Receiver], clip_from_world: Mat4) -> Vec<u8> {
     out
 }
 
-fn draw_shadows(
+fn draw_shadows<const BLENDED: bool>(
     view: ViewQuery<(&ViewTarget, &ViewDepthTexture, &ExtractedView, &ShadowView)>,
     current: Res<Current>,
     cache: Res<PipelineCache>,
@@ -847,17 +875,15 @@ fn draw_shadows(
     let started = std::time::Instant::now();
     let clip_from_world =
         extracted.clip_from_view * extracted.world_from_view.to_matrix().inverse();
-    let receivers = receiver_vertices(&current.0.receivers, clip_from_world);
-    if receivers.is_empty() || current.0.silhouettes.is_empty() {
+    let list = if BLENDED {
+        &current.0.blended
+    } else {
+        &current.0.receivers
+    };
+    if current.0.silhouettes.is_empty() || (BLENDED && list.is_empty()) {
         return;
     }
-    let silhouettes: Vec<u8> = current
-        .0
-        .silhouettes
-        .iter()
-        .flatten()
-        .flat_map(|f| f.to_le_bytes())
-        .collect();
+    let receivers = receiver_vertices(list, clip_from_world);
     let upload = |label, bytes: &[u8]| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some(label),
@@ -865,8 +891,6 @@ fn draw_shadows(
             usage: BufferUsages::VERTEX,
         })
     };
-    let silhouette_buffer = upload("actor shadow silhouettes", &silhouettes);
-    let receiver_buffer = upload("actor shadow receivers", &receivers);
     COST.note(
         Cost::Vertices,
         started.elapsed(),
@@ -875,7 +899,17 @@ fn draw_shadows(
     );
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
-    {
+    // One atlas per view. Even if the opaque list is empty the later
+    // floor pass can still need the silhouette.
+    if !BLENDED {
+        let silhouettes: Vec<u8> = current
+            .0
+            .silhouettes
+            .iter()
+            .flatten()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
+        let silhouette_buffer = upload("actor shadow silhouettes", &silhouettes);
         let descriptor = RenderPassDescriptor {
             label: Some("actor shadow silhouettes"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -903,6 +937,10 @@ fn draw_shadows(
         }
         span.end(&mut pass);
     }
+    if receivers.is_empty() {
+        return;
+    }
+    let receiver_buffer = upload("actor shadow receivers", &receivers);
     let group = device.create_bind_group(
         Some("actor shadow group"),
         &cache.get_bind_group_layout(&pipeline.layout),
@@ -945,10 +983,16 @@ impl Plugin for ActorShadowPlugin {
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
-                draw_shadows
+                draw_shadows::<false>
                     .in_set(Core3dSystems::MainPass)
                     .after(main_opaque_pass_3d)
                     .before(main_transparent_pass_3d),
+            )
+            .add_systems(
+                Core3d,
+                draw_shadows::<true>
+                    .in_set(Core3dSystems::MainPass)
+                    .after(main_transparent_pass_3d),
             );
     }
 }
@@ -956,6 +1000,34 @@ impl Plugin for ActorShadowPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_floor_crossing_camera_plane_for_gpu_clipping() {
+        let projection = Mat4::perspective_infinite_reverse_rh(1., 1., 0.1);
+        let point = |x, z| ([x, -1., z], [0.; 2], [0.; 4]);
+        let corners = [point(-2., -3.), point(2., -3.), point(0., 1.)];
+        assert_eq!(
+            receiver_vertices(&corners, projection).len(),
+            3 * RECEIVER_BYTES
+        );
+        assert!(receiver_vertices(&[point(0., 1.); 3], projection).is_empty());
+    }
+
+    #[test]
+    fn only_grounded_panels_receive_the_late_pass() {
+        let mut receivers = ShadowReceivers::default();
+        let ground = [Vec3::ZERO, Vec3::X, Vec3::Z];
+        receivers.add_floor(ground);
+        for offset in [Vec3::ZERO, Vec3::Y, Vec3::X * 3.] {
+            receivers.add_blended_floor(
+                Entity::PLACEHOLDER,
+                &ground.map(|p| (p + offset).to_array()),
+            );
+        }
+        assert_eq!(receivers.chunks.len(), 1);
+        assert!(receivers.chunks[0].2);
+        assert_eq!(receivers.chunks[0].1.triangles, [ground]);
+    }
 
     #[test]
     fn receivers_include_floor_and_ramp_but_skip_the_vertical_riser() {

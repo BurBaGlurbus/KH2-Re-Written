@@ -555,8 +555,14 @@ pub fn spawn_room(
     bg_mask: u64,
 ) {
     let mut texa_workers = Vec::new();
-    // The map's opaque triangles take the characters' shadows.
+    // Record collision first so blended floor panels can be checked
+    // against the walkable surface when the map meshes are registered.
     let mut shadow_receivers = visual::actor_shadow::ShadowReceivers::default();
+    for triangle in &room.collision_triangles {
+        if triangle.surface_flags & PARTY_STAND != 0 {
+            shadow_receivers.add_floor(triangle.corners);
+        }
+    }
     // The area's type-14 record: screen clear colour and fog (draw-01 §8.1).
     visual::area_fog::set_current(room.environment.map(|e| e.fog));
     // Its light table and COL_ floor light the characters (FUN_140170c10).
@@ -850,7 +856,13 @@ pub fn spawn_room(
             });
         }
         for m in merged {
-            let receives = (m.key.1 == 0 && part.name[..2] != *b"SK").then(|| m.positions.clone());
+            let (texture, blend, group, scroll) = m.key;
+            let floor_extension = blend == 2
+                && scroll == 0
+                && texture.is_some()
+                && opaque.contains_key(&(texture, group, scroll, m.one_sided));
+            let receives = ((blend == 0 || floor_extension) && part.name[..2] != *b"SK")
+                .then(|| m.positions.clone());
             let mut entity = commands.spawn((
                 ChildOf(parent),
                 RoomPart,
@@ -892,13 +904,12 @@ pub fn spawn_room(
                 entity.insert(room_planes::SkyChunk);
             }
             if let Some(positions) = receives {
-                shadow_receivers.add_chunk(entity.id(), &positions);
+                if floor_extension {
+                    shadow_receivers.add_blended_floor(entity.id(), &positions);
+                } else {
+                    shadow_receivers.add_chunk(entity.id(), &positions);
+                }
             }
-        }
-    }
-    for triangle in &room.collision_triangles {
-        if triangle.surface_flags & PARTY_STAND != 0 {
-            shadow_receivers.add_floor(triangle.corners);
         }
     }
     commands.insert_resource(shadow_receivers);
