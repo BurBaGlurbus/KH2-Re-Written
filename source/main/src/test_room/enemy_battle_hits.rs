@@ -3715,14 +3715,17 @@ pub fn tick(
         contacts_begin(battle);
         // (What its script runs of here asks about the Sora it is after.)
         let own_shield = enemy::world::player_shielded();
-        let shield_of = |seat: Option<u8>, battle: &super::enemy_battle::BattleActor| {
+        let shield_of = |seat: Option<u8>,
+                         battle: &super::enemy_battle::BattleActor,
+                         others: [&[GalleryActor]; 2]| {
             let shields = super::enemy_battle::shields;
-            let mut rest = before.iter().chain(&*after_it);
+            let mut rest = others.into_iter().flatten();
             shields(seat, chase, Some(battle))
                 || rest.any(|a| shields(seat, a.chase_slot, a.battle.as_ref()))
         };
         if after.is_some() {
-            enemy::world::set_player_shielded(shield_of(chase, battle));
+            let others = [&*before, &*after_it];
+            enemy::world::set_player_shielded(shield_of(chase, battle, others));
         }
         if !battle.paused
             && !battle.rules.harmless
@@ -3749,10 +3752,11 @@ pub fn tick(
         }
         for (slot, report) in reports.iter().filter(|(_, r)| r.actor == id) {
             if let Some(&from) = seats.iter().find(|s| s.0 == *slot) {
-                enemy::world::set_player_shielded(shield_of(Some(*slot), battle));
+                let others = [&*before, &*after_it];
+                enemy::world::set_player_shielded(shield_of(Some(*slot), battle, others));
                 actor_hears(&mut cx, &mut actor, battle, from, report);
                 enemy::world::set_player_shielded(match after {
-                    Some(_) => shield_of(chase, battle),
+                    Some(_) => shield_of(chase, battle, others),
                     None => own_shield,
                 });
             }
