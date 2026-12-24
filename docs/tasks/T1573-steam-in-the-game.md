@@ -43,21 +43,26 @@ before that.
 | The unit test of when Steam is started (`main`, `steam.rs`) | PASS |
 | A second reading of the whole change, each finding checked in the code | PASS: what was real is fixed or written down here |
 | `cargo fmt --all --check` | FAIL: `cutscene.rs` and `mods.rs`, on main already. The files of this task are formatted |
-| The game with Steam open: the name in the mod's menu | NOT RUN |
-| The game with Steam closed | NOT RUN |
-| `build.bat` with and without `-Steam` on Windows | NOT RUN |
+| `tools/Build-Launcher.ps1` on Windows with and without `-Steam`: the library is beside the launcher, and gone again | PASS |
+| The game with Steam open: the name in the mod's menu; the title, the world map, a room and a match as before; a start straight into the title and a room; Steam stops showing the game within 3 seconds of its end | PASS |
+| `KH2RW_STEAM=0`, and the build without `-Steam`: the game plays, and the mod says "off" and nothing | PASS |
+| `crash log.txt` with Steam on has neither the name nor the account's number | PASS (two looked at) |
+| Steam closed: `init_app` on a Linux PC with no Steam running gives an error and the program goes on | PASS |
+| The game on Windows with Steam closed | NOT RUN: Steam was in use on the PC of the test |
+| Steam's window over the game (Shift+Tab) | NOT RUN: its library is loaded in the game |
 
 ## Uncertainty
 
 - Friends see the player in "Spacewar", the test app's name, for as long as the game runs.
 - Steam that is opened or closed after the game started is not noticed until it starts again. The
   step that sends messages has to notice.
-- That Steam's own line stays out of `crash log.txt` on Windows is from reading its library.
-- Steam's own window over the game was not tried. It belongs to the step that sends an invite.
+- With Vulkan, Steam also records the game's pipelines into its shader cache for the test app (4 MB
+  in one evening). What that costs in frame time was not measured.
+- Steam's own window over the game belongs to the step that sends an invite.
 
 ## Verdict
 
-PASS at unit level. Not yet run in the game.
+PASS with Steam open and with it switched off, in the game. Not yet started on Windows with Steam closed.
 
-Next: one start with Steam open and one with it closed, then messages between two Steam accounts (step 3
-of the plan), which needs two PCs.
+Next: that start, then messages between two Steam accounts (step 3 of the plan). It needs two PCs and
+waits until there is a second.

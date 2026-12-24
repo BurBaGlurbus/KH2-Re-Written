@@ -1224,4 +1224,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1570](T1570-a-party-s-holes-closed.md) | A party's fights, falls and losses, the same in every player's game | PASS at unit level; no run of the game. |
 | [T1571](T1571-a-party-goes-further.md) | A party goes further: by programs, over a VPN, and safe on getting up | PASS at unit level; no run of the game. |
 | [T1572](T1572-guests-keep-the-enemies-new-rules.md) | A party's guests keep the enemies' new rules (T1549 to T1565 joined with T1570 and T1571) | Unfinished: the review's fixes were never compiled; no run of the game. |
-| [T1573](T1573-steam-in-the-game.md) | The player's Steam in the game, for private tests | PASS at unit level. Not yet run in the game. |
+| [T1573](T1573-steam-in-the-game.md) | The player's Steam in the game, for private tests | PASS with Steam open and with it switched off, in the game. Not yet started on Windows with Steam closed. |
