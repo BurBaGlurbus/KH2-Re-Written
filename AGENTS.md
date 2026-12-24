@@ -1,4 +1,4 @@
-# KH2 Final Mix rewrite: rules for agents
+# KH2RW: rules for agents
 
 These rules apply to every AI agent and contributor working in this repository.
 

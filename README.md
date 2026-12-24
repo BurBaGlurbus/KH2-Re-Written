@@ -1,6 +1,7 @@
 > [!WARNING]
 > **This project is entirely written with AI.**
 > The code is written with Claude Code under the owner's direction, and playtested by the owner.
+> Everything ever prompted and output responded are in [docs/tasks](docs/tasks)
 >
 > - **Making something with AI?** Always open source it.
 > - **Downloading something made with AI?** Always check the source of what you're downloading first. All of this project's code is in this repository.
