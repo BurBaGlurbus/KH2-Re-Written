@@ -29,6 +29,8 @@ mod v1_19;
 mod v1_20;
 #[cfg(feature = "runtime")]
 mod v1_21;
+#[cfg(feature = "runtime")]
+mod v1_22;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
 pub use v1_17_limits::*;
@@ -534,6 +536,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("area_programs", Group::Session),
     ("travel_cancel", Group::Session),
     ("story_on", Group::Session),
+    ("steam_state", Group::Online),
+    ("steam_name", Group::Online),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -1003,6 +1007,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("area_programs", 21),
     ("travel_cancel", 21),
     ("story_on", 21),
+    ("steam_state", 22),
+    ("steam_name", 22),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2743,6 +2749,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     v1_19::link(linker, m)?;
     v1_20::link(linker, m)?;
     v1_21::link(linker, m)?;
+    v1_22::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

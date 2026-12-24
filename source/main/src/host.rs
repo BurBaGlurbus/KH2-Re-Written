@@ -479,8 +479,10 @@ fn boot_window(
 fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
     let api = saved.as_ref().map_or(0, |s| s.graphics_api);
     ACTIVE.store(true, Ordering::Relaxed);
-    let early_renderer = crate::early_renderer::EarlyRenderer::start(api);
     let mut app = App::new();
+    #[cfg(feature = "steam")]
+    crate::steam::start(&mut app, boot.unattended);
+    let early_renderer = crate::early_renderer::EarlyRenderer::start(api);
     // [Rewrite] Code mods tick off the field too (host API 1.3); the field
     // part ticks them itself while it runs.
     {

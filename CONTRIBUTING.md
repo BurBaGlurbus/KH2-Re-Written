@@ -46,6 +46,7 @@ On Windows, `build.bat` builds the optimized launcher and prints its path. It ru
 | `-Debug` | Uses the faster development profile |
 | `-Timings` | Writes a Cargo report under `target/cargo-timings/` |
 | `-NoProgress` | Shows Cargo's own output instead of the progress bars |
+| `-Steam` | Builds in the player's Steam, as Valve's test app (App ID 480), and puts `steam_api64.dll` beside the launcher. For private tests of a party over the internet, never for a release |
 
 Build the dependencies once, then keep the cache: deleting it before each build makes the next one cold again.
 

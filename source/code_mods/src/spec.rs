@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 21);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 22);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -136,10 +136,13 @@ pub enum Group {
     /// own, exits shut, people and chests hidden, light and fog (host API
     /// 1.18).
     Room,
+    /// The player's Steam: whether it is on and the name there (host API
+    /// 1.22).
+    Online,
 }
 
 impl Group {
-    pub const LISTED: [Group; 20] = [
+    pub const LISTED: [Group; 21] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -160,6 +163,7 @@ impl Group {
         Group::Session,
         Group::Players,
         Group::Room,
+        Group::Online,
     ];
 
     pub fn name(self) -> &'static str {
@@ -185,6 +189,7 @@ impl Group {
             Group::Session => "session",
             Group::Players => "players",
             Group::Room => "room",
+            Group::Online => "online",
         }
     }
 
@@ -232,6 +237,7 @@ impl Group {
             Group::Room => {
                 "change the room you are in: add solid shapes, shut its exits, hide its people and chests, and change its light and fog"
             }
+            Group::Online => "see whether your Steam is on and your name there",
         }
     }
 

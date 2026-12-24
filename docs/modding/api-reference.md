@@ -41,6 +41,7 @@
 - [Spawn (`spawn`) — 1.3](#spawn-spawn--13)
 - [Party (`party`) — 1.4](#party-party--14)
 - [Net (`net`) — 1.6](#net-net--16)
+- [Online (`online`) — 1.22](#online-online--122)
 - [Session (`session`) — 1.6](#session-session--16)
 - [Players (`players`) — 1.7](#players-players--17)
 - [Save (`save`) — 1.3](#save-save--13)
@@ -2534,6 +2535,21 @@ The functions answer on every screen, so a lobby on the title keeps its players.
 SDK: `net::Socket::open(port)`, `.send(addr, &bytes)`, `.recv(&mut buf) -> Option<(len,
 Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)`,
 `Addr::parse(text, port)`, `net::local_ip()`, `net::vpn_ip()` (1.21), `net::PACKET`, `net::SENDS_PER_TICK`.
+
+---
+
+## Online (`online`) — 1.22
+
+The player's Steam. A build of the game has it only when it was made with it
+(`build.bat -Steam`); the released ones have not. The game starts it once, before its
+window: a Steam opened later is seen at the next start of the game.
+
+| Function | Does |
+| --- | --- |
+| `steam_state() -> i32` | 1 while Steam is on; 0 when the game started without it (closed, or nobody signed in); `-4` when this build has none |
+| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless Steam is on |
+
+SDK: `online::steam() -> online::Steam` (`NotBuilt`, `Off`, `On(name)`).
 
 ---
 

@@ -3964,3 +3964,42 @@ fn c_header_matches_host_api() {
         assert!(header.contains(&line), "modding/c/kh2mod.h has `{line}`");
     }
 }
+
+/// Host API 1.22 `steam_state` and `steam_name`: a build without Steam, a
+/// game started while it was closed, and one with the player's name.
+#[test]
+fn a_mod_sees_the_player_s_steam() {
+    let wat = r#"(module
+      (import "kh2" "steam_state" (func $state (result i32)))
+      (import "kh2" "steam_name" (func $name (param i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.const 100) (call $state)))
+        ;; Three of the name's bytes fit.
+        (call $mp (i32.add (i32.const 100) (call $name (i32.const 0) (i32.const 3))))
+        (if (i32.load8_u (i32.const 3)) (then unreachable))))"#;
+    let groups = spec(&[Group::Online, Group::Control], 16, 16);
+    let mut rt = Runtime::start(vec![
+        start("steam", wat, groups),
+        start("no-permission", wat, spec(&[Group::Control], 16, 16)),
+    ]);
+    started(&mut rt);
+    match &rt.slots[1].status {
+        Status::Off(why) => assert!(why.contains("\"online\" group"), "{why}"),
+        s => panic!("the mod without the permission must be off: {s:?}"),
+    }
+    let name = "Sora R".to_owned();
+    for (steam, state, length) in [
+        (online::Steam::NotBuilt, ERR_MISSING, ERR_NONE),
+        (online::Steam::Off, 0, ERR_NONE),
+        (online::Steam::On { name }, 1, 6),
+    ] {
+        online::set_steam(steam);
+        rt.tick(&Arc::new(Snapshot::default()));
+        let (_, r) = rt.requests().next().expect("running");
+        assert_eq!((r.hp, r.mp), (Some(100 + state), Some(100 + length)));
+    }
+    online::set_steam(online::Steam::NotBuilt);
+}

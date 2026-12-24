@@ -40,6 +40,8 @@ pub mod sandbox;
 pub mod save_files;
 pub mod save_import;
 pub mod sephiroth;
+#[cfg(feature = "steam")]
+mod steam;
 pub mod story;
 pub mod test_room;
 pub mod theater;

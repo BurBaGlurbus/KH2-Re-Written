@@ -106,7 +106,7 @@ you publish one.
 The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.21 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.22 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
 mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 
@@ -2907,6 +2907,21 @@ Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)
 
 ---
 
+### Online (`online`) — 1.22
+
+The player's Steam. A build of the game has it only when it was made with it
+(`build.bat -Steam`); the released ones have not. The game starts it once, before its
+window: a Steam opened later is seen at the next start of the game.
+
+| Function | Does |
+| --- | --- |
+| `steam_state() -> i32` | 1 while Steam is on; 0 when the game started without it (closed, or nobody signed in); `-4` when this build has none |
+| `steam_name(out, cap) -> i32` | the player's name on Steam (128 bytes at most); its full length, `-2` unless Steam is on |
+
+SDK: `online::steam() -> online::Steam` (`NotBuilt`, `Off`, `On(name)`).
+
+---
+
 ### Session (`session`) — 1.6
 
 What a mod that plays with others asks of the game as a whole.
@@ -5156,7 +5171,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.21, listens for every event that came
+every function that came with host API 1.13 to 1.22, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -5210,7 +5225,7 @@ The 1.20 checks are mostly for the player's hands. At the start the tour reads t
 Press any of the game's buttons and the `action_state` line shows the bits. Open the camp menu and choose API Tour: its page opens over the menu, counts its ticks and shows the move stick, and Cancel (or a second and a half, for a run nobody plays) closes it; the lines for `camp_page_state`, `camp_page_close` and event 46 pass then.
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.21 functions and of `assets/`.
+1.13 to 1.22 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -5455,6 +5470,7 @@ which can also be written by hand.
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), read a room's programs and enter one by them, take a travel back, and know a story game from the sandbox (1.21) |
 | `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
+| `online` | the player's Steam: whether it is on, and the name there (1.22) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
 controller, ..."). A few functions sit in a group their name does not suggest, and stay
@@ -5658,7 +5674,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.21** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.22** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -5839,7 +5855,8 @@ own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
 the others in another room (`players_fall_waits`), a room entered by its programs
 (`travel_program`, `area_programs`), a travel taken back (`travel_cancel`), whether the
-field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`)).
+field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`); 1.22
+added a permission group `online`, with the player's Steam (`steam_state`, `steam_name`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -5852,7 +5869,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.21"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.22"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -5877,7 +5894,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.21. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.22. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -5887,7 +5904,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.21 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.22 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -6606,7 +6623,8 @@ Limits and what is not possible:
           "net",
           "session",
           "players",
-          "room"
+          "room",
+          "online"
         ]
       }
     },
@@ -7022,9 +7040,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 21;
+pub const API_MINOR: u32 = 22;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.21";
+pub const API: &str = "1.22";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -12949,6 +12967,37 @@ pub mod net {
     }
 }
 
+/// The player's Steam: whether it is on, and the name there. Needs the
+/// `online` permission. Host API 1.22.
+pub mod online {
+    /// The player's Steam, as the game has it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Steam {
+        /// This build of the game was made without it.
+        NotBuilt,
+        /// The game started without it: Steam was closed, or nobody is
+        /// signed in.
+        Off,
+        /// It is on; the player's name there.
+        On(String),
+    }
+
+    pub fn steam() -> Steam {
+        match crate::sys::steam_state() {
+            1 => {
+                // (Steam's names have 128 bytes at most.)
+                let mut b = [0u8; 128];
+                // SAFETY: a writable buffer of its length.
+                let n = unsafe { crate::sys::steam_name(b.as_mut_ptr(), b.len() as i32) };
+                let n = (n.max(0) as usize).min(b.len());
+                Steam::On(String::from_utf8_lossy(&b[..n]).into_owned())
+            }
+            0 => Steam::Off,
+            _ => Steam::NotBuilt,
+        }
+    }
+}
+
 /// The game as a whole, for a mod that plays with others: starting from
 /// the title, going where another player went, the debug menu. Needs the
 /// `session` permission. Host API 1.6.
@@ -14484,6 +14533,10 @@ unsafe extern "C" {
     pub safe fn travel_cancel() -> i32;
     /// 1.21
     pub safe fn story_on() -> i32;
+    /// 1.22
+    pub safe fn steam_state() -> i32;
+    /// 1.22
+    pub fn steam_name(out: *mut u8, cap: i32) -> i32;
 }
 ```
 
@@ -14828,13 +14881,13 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.21 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs and this PC's address on a VPN; it sends nothing. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.22 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs and this PC's address on a VPN; it sends nothing. With 1.22 it reads whether your Steam is on. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.21",
+  "api": "1.22",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
-  "permissions": ["input", "player", "control", "camera", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room", "net"],
+  "permissions": ["input", "player", "control", "camera", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room", "net", "online"],
   "settings": [
     {
       "id": "tour",
@@ -14889,6 +14942,7 @@ export_mod!(Stamina);
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
 
 use kh2mod::hud::{Button, Face, Font, PadKind, Texture};
+use kh2mod::online::Steam;
 use kh2mod::prelude::*;
 use kh2mod::save::Magic;
 use kh2mod::sound::{Follow, Sound, music};
@@ -15335,6 +15389,9 @@ const NAMES: &[&str] = &[
     "travel_program",
     "travel_cancel",
     "story_on",
+    // Host API 1.22.
+    "steam_state",
+    "steam_name",
 ];
 
 impl Tour {
@@ -17083,6 +17140,15 @@ impl Tour {
         self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
         let story = session::story_on();
         self.note("story_on", Verdict::Seen, format!("{story}"));
+        // Steam in this build or not, open or closed: all are right. (The
+        // name is the player's: the log says only how long it is.)
+        let (state, name) = match kh2mod::online::steam() {
+            Steam::NotBuilt => ("not in this build", 0),
+            Steam::Off => ("off", 0),
+            Steam::On(name) => ("on", name.chars().count()),
+        };
+        self.note("steam_state", Verdict::Seen, state.into());
+        self.note("steam_name", Verdict::Seen, format!("{name} letters"));
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

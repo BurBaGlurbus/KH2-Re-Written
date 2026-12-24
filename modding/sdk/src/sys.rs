@@ -812,4 +812,8 @@ unsafe extern "C" {
     pub safe fn travel_cancel() -> i32;
     /// 1.21
     pub safe fn story_on() -> i32;
+    /// 1.22
+    pub safe fn steam_state() -> i32;
+    /// 1.22
+    pub fn steam_name(out: *mut u8, cap: i32) -> i32;
 }

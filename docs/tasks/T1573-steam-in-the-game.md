@@ -1,0 +1,60 @@
+# T1573 — The player's Steam in the game, for private tests
+
+[Documentation](../README.md) · [All task records](README.md) · [Folder guide](../folder-guide.md)
+
+| | |
+|---|---|
+| **ID** | T1573 |
+| **Gate** | none of the roadmap's (the KH2 Connected mod's party over the internet, its MP-019) |
+| **Owner** | Claude for burba (Steam invites thread) |
+| **Prerequisites** | T1571 |
+| **Build/source identity** | KH2RW from main at 80d81fd2 plus this change; no exe reading in this task |
+
+## What it is
+
+burba, 2026-12-24, to a plan for joining a friend's party by a Steam invite: "do this". This is its
+second step: Steam starts with the game, a mod can show the player's name there, and the game plays
+as before when Steam is closed. Nothing is sent over Steam yet. Everything here is [rewrite design]:
+KH2 has no network play.
+
+## What was changed
+
+| Part | Change |
+| --- | --- |
+| `steam`, a feature of `main` | Off by default, so a build from `build.bat`, CI, a release and the Android app have no Steam in them. With it, `source/main/src/steam.rs` starts Steam as Valve's test app (App ID 480), which every account may run, and runs its callbacks every frame. Steam closed, or nobody signed in: one line on stderr, and the game goes on |
+| When it starts | Before the graphics device is made (`host.rs` `app`). Steam's window over the game, which a later step opens for an invite, hooks into the device as it is made |
+| Unattended runs | They leave Steam alone, or friends would see the player in a game for every capture. `KH2RW_STEAM=1` starts it there too, and `KH2RW_STEAM=0` keeps it off anywhere |
+| Host API 1.22 | A new permission, `online`: "see whether your Steam is on and your name there". `steam_state` says on, off or not built, and `steam_name` gives the name (`code_mods` `online.rs`, `api/v1_22.rs`). `kh2mod::online::steam()` in the SDK, and both in the C header |
+| `build.bat -Steam` | Builds with the feature and puts Steam's library, `steam_api64.dll`, beside the launcher, which does not start without it. A build without `-Steam` takes the library away again, and `Prepare-Release.ps1` refuses a launcher with it beside it |
+| Names | The player's Steam name goes to the mods that ask for it and nowhere else: not to the log, and not to a crash report, which says only "on" or "off" |
+
+New crates, all through `steamworks`: `steamworks` 0.13.1 and `steamworks-sys` 0.13.0 (MIT or
+Apache-2.0) and `paste` 1.0.15. `steamworks-sys` carries Valve's own library, whose terms are Valve's:
+another reason why it is not in a build that is handed out. An App ID of the game's own is needed
+before that.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods`: a mod sees the three states and the name, the SDK and the C header match the host | PASS |
+| `api-tour`, which names every function of the API, checked for wasm with `-D warnings` | PASS |
+| `cargo clippy` on `main` (with `steam`) and `code_mods` with their tests, on Linux | No finding in this task's files. With `-D warnings` it FAILS on main already: eleven findings in `data`, `creator`, `crash_report` and `main` |
+| The unit test of when Steam is started (`main`, `steam.rs`) | NOT RUN |
+| `cargo fmt --all --check` | FAIL: `cutscene.rs` and `mods.rs`, on main already. The files of this task are formatted |
+| The game with Steam open: the name in the mod's menu | NOT RUN |
+| The game with Steam closed | NOT RUN |
+| `build.bat` with and without `-Steam` on Windows | NOT RUN |
+
+## Uncertainty
+
+- Friends see the player in "Spacewar", the test app's name, for as long as the game runs.
+- Steam that is opened after the game is not seen until the game starts again.
+- Steam's own window over the game was not tried. It belongs to the step that sends an invite.
+
+## Verdict
+
+PASS at unit level. Not yet run in the game.
+
+Next: one start with Steam open and one with it closed, then messages between two Steam accounts (step 3
+of the plan), which needs two PCs.

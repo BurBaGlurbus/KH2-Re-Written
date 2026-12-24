@@ -71,6 +71,7 @@ export_mod!(Hello);
 | `net` | `net` | UDP packets to and from games on the player's own network (LAN, IPv4), and a VPN this PC is on (1.21), only (host API 1.6; the Mods screen says so) |
 | `session` | `session` | the title's Continue, travel to an area or the world map, the debug menu's lock, the entrance the field came in by (host API 1.6, 1.7) |
 | `players` | `players` | other players' Soras in the room and their Gummi ships on the world map, from what their games send (host API 1.7) |
+| `online` | `online` | the player's Steam: whether it is on, and the name there (host API 1.22) |
 | `duel` | `players` | this game's Sora against the other players' (host API 1.9, 1.11) |
 | `sys` | — | the raw `extern "C"` imports (the ABI) |
 
