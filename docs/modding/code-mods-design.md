@@ -167,6 +167,7 @@ which can also be written by hand.
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), read a room's programs and enter one by them, take a travel back, and know a story game from the sandbox (1.21) |
 | `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
+| `online` | the player's Steam: whether it is on, and the name there (1.22) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
 controller, ..."). A few functions sit in a group their name does not suggest, and stay

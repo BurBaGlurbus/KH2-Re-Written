@@ -39,6 +39,11 @@ try {
     }
     $built = Join-Path $root 'target/release/KH2RW Launcher.exe'
     if (-not (Test-Path -LiteralPath $built)) { throw "No launcher at $built." }
+    # One built with Steam is for private tests, and does not start without the
+    # library the updater would not bring.
+    if (Test-Path -LiteralPath (Join-Path $root 'target/release/steam_api64.dll')) {
+        throw 'This launcher was built with -Steam, which is not for a release. Build it again without.'
+    }
     # A launcher of another version would be offered again after every update.
     $says = (& $built --version | Out-String).Trim()
     if ($says -ne "KH2RW $current") { throw "The launcher says '$says', not 'KH2RW $current'. Build it again." }

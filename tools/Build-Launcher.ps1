@@ -9,7 +9,12 @@
 # In a console window the build shows a progress bar for each crate being
 # compiled and one for the whole build (Cargo-Progress.ps1). -NoProgress, or
 # output that is redirected, gives Cargo's own plain output instead.
-param([switch]$Debug, [switch]$Timings, [switch]$NoProgress)
+#
+# -Steam builds the game with the player's Steam in it, as Valve's test app
+# (App ID 480): for private tests of a party over the internet, never for a
+# release. Steam's library, steam_api64.dll, then goes beside the launcher,
+# which does not start without it.
+param([switch]$Debug, [switch]$Timings, [switch]$NoProgress, [switch]$Steam)
 
 $ErrorActionPreference = 'Stop'
 $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator + $env:PATH
@@ -38,6 +43,9 @@ try {
     if ($Timings) {
         $launcherTargets += '--timings'
     }
+    if ($Steam) {
+        $launcherTargets += @('--features', 'steam')
+    }
     $cargoArguments = @('build', '-p', 'main') + $launcherTargets +
         @('--profile', $launcherProfile, '--locked', '--message-format=json-render-diagnostics')
     $progress = $null
@@ -62,6 +70,18 @@ try {
     $outputDirectory = Split-Path $launcherArtifact.executable -Parent
     $launcherOutputPath = Join-Path $outputDirectory 'KH2RW Launcher.exe'
     Move-Item -LiteralPath $launcherArtifact.executable -Destination $launcherOutputPath -Force
+    # Steam's library beside the launcher says that it was built with Steam
+    # (Prepare-Release.ps1 looks for it), so any other build takes it away.
+    $steamLibraryPath = Join-Path $outputDirectory 'steam_api64.dll'
+    if ($Steam) {
+        $steamBuild = $launcherBuildOutput | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -match 'steamworks-sys' } |
+            Select-Object -Last 1
+        if (-not $steamBuild) { throw "Cargo did not report where Steam's library is." }
+        Copy-Item -LiteralPath (Join-Path $steamBuild.out_dir 'steam_api64.dll') -Destination $steamLibraryPath -Force
+    } elseif (Test-Path -LiteralPath $steamLibraryPath) {
+        Remove-Item -LiteralPath $steamLibraryPath -Force
+    }
     Get-ChildItem -LiteralPath $outputDirectory -Filter '*.exe' -File |
         Where-Object { $_.Name -ne 'KH2RW Launcher.exe' } |
         ForEach-Object {

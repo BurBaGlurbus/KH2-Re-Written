@@ -26,6 +26,7 @@ pub mod frame;
 mod music_stream;
 #[cfg(feature = "runtime")]
 pub mod net;
+pub mod online;
 pub mod players;
 pub mod save_data;
 pub mod session;

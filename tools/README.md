@@ -117,7 +117,7 @@ For Dusk it selects source candidates from the claw, kick and walking-attack act
 | File | Purpose | Cited by |
 |---|---|---|
 | `Compare-CandidateNames.ps1` | Candidate-only name metadata, following pinned OpenKH name generation | T006 |
-| `Build-Launcher.ps1` | Builds `KH2RW Launcher.exe` (viewers inside) and removes other top-level executables; `-Debug`, `-Timings`, `-NoProgress` | T126, T1494 |
+| `Build-Launcher.ps1` | Builds `KH2RW Launcher.exe` (viewers inside) and removes other top-level executables; `-Debug`, `-Timings`, `-NoProgress`, `-Steam` (private tests only) | T126, T1494, T1573 |
 | `Prepare-Release.ps1` | Sets the version, builds the launcher and writes `dist/KH2RW.Launcher.exe` with its `.sha256` for a GitHub release (docs/release/publishing.md); publishes nothing | T1520 |
 | `Cargo-Progress.ps1` | Progress bars for a Cargo build in a console window: one for each crate being compiled, one for the whole build; dot-sourced by `Build-Launcher.ps1` | T1494 |
 | `Build-Android.ps1` | Builds the Android test app into `target\android\KH2RW-Android.apk` (debug-signed, arm64); `-Sdk`, `-Dev`, `-Install`; see [docs/ANDROID.md](../docs/ANDROID.md) | T604 |

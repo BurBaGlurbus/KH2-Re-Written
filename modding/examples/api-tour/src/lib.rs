@@ -32,6 +32,7 @@
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
 
 use kh2mod::hud::{Button, Face, Font, PadKind, Texture};
+use kh2mod::online::Steam;
 use kh2mod::prelude::*;
 use kh2mod::save::Magic;
 use kh2mod::sound::{Follow, Sound, music};
@@ -478,6 +479,9 @@ const NAMES: &[&str] = &[
     "travel_program",
     "travel_cancel",
     "story_on",
+    // Host API 1.22.
+    "steam_state",
+    "steam_name",
 ];
 
 impl Tour {
@@ -2226,6 +2230,15 @@ impl Tour {
         self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
         let story = session::story_on();
         self.note("story_on", Verdict::Seen, format!("{story}"));
+        // Steam in this build or not, open or closed: all are right. (The
+        // name is the player's: the log says only how long it is.)
+        let (state, name) = match kh2mod::online::steam() {
+            Steam::NotBuilt => ("not in this build", 0),
+            Steam::Off => ("off", 0),
+            Steam::On(name) => ("on", name.chars().count()),
+        };
+        self.note("steam_state", Verdict::Seen, state.into());
+        self.note("steam_name", Verdict::Seen, format!("{name} letters"));
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

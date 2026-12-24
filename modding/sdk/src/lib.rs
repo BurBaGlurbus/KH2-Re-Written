@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 21;
+pub const API_MINOR: u32 = 22;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.21";
+pub const API: &str = "1.22";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -6046,6 +6046,38 @@ pub mod net {
     }
 }
 
+/// The player's Steam: whether it is on, and the name there. Needs the
+/// `online` permission. Host API 1.22.
+pub mod online {
+    /// The player's Steam, as it was when the game started: one opened or
+    /// closed later is seen at the next start.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Steam {
+        /// This build of the game was made without it.
+        NotBuilt,
+        /// The game started without it: Steam was closed, or nobody is
+        /// signed in.
+        Off,
+        /// It was on; the player's name there.
+        On(String),
+    }
+
+    pub fn steam() -> Steam {
+        match crate::sys::steam_state() {
+            1 => {
+                // (Steam's names have 128 bytes at most.)
+                let mut b = [0u8; 128];
+                // SAFETY: a writable buffer of its length.
+                let n = unsafe { crate::sys::steam_name(b.as_mut_ptr(), b.len() as i32) };
+                let n = (n.max(0) as usize).min(b.len());
+                Steam::On(String::from_utf8_lossy(&b[..n]).into_owned())
+            }
+            0 => Steam::Off,
+            _ => Steam::NotBuilt,
+        }
+    }
+}
+
 /// The game as a whole, for a mod that plays with others: starting from
 /// the title, going where another player went, the debug menu. Needs the
 /// `session` permission. Host API 1.6.
@@ -6758,7 +6790,7 @@ pub mod prelude {
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, clock, control,
         cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
-        net, party, player, players, prompt, room, save, save_data, session, settings, sound,
-        spawn, talk, text, title, video, world,
+        net, online, party, player, players, prompt, room, save, save_data, session, settings,
+        sound, spawn, talk, text, title, video, world,
     };
 }
