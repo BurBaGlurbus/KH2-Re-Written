@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://rust-lang.org"><img src="https://img.shields.io/badge/built_with-Rust-d9705d?style=for-the-badge&labelColor=141a4a" alt="Built with Rust"></a>
-  <a href="https://bevy.org"><img src="https://img.shields.io/badge/engine-Bevy-83437a?style=for-the-badge&labelColor=141a4a" alt="Engine: Bevy"></a>
-  <a href="docs/mods.md"><img src="https://img.shields.io/badge/mods-.kh2mod-37306f?style=for-the-badge&labelColor=141a4a" alt="Mods: .kh2mod"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-2456c8?style=for-the-badge&labelColor=141a4a" alt="License: Apache 2.0"></a>
+  <a href="https://rust-lang.org"><img src="https://img.shields.io/badge/built_with-Rust-e0662a?style=for-the-badge&labelColor=16255e" alt="Built with Rust"></a>
+  <a href="https://bevy.org"><img src="https://img.shields.io/badge/engine-Bevy-c98a12?style=for-the-badge&labelColor=16255e" alt="Engine: Bevy"></a>
+  <a href="docs/mods.md"><img src="https://img.shields.io/badge/mods-.kh2mod-2456c8?style=for-the-badge&labelColor=16255e" alt="Mods: .kh2mod"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5b6270?style=for-the-badge&labelColor=16255e" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
