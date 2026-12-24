@@ -74,6 +74,8 @@
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
 !/source/visual/assets/title-art-sunset-crab.png
+# The README banner: the project logo above on a drawn sky, nothing of the game's.
+!/docs/images/readme-banner.webp
 !/docs/**/*.md
 # Standalone synthetic Rust tests accompanying the load and rendering review.
 !/docs/perf/load_examples.rs

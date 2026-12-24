@@ -1,11 +1,18 @@
 <p align="center">
-  <img src="source/visual/assets/kingdom-hearts-final-rewrite-logo.png" alt="Kingdom Hearts II Re:Written logo" width="720">
+  <img src="docs/images/readme-banner.webp" alt="Kingdom Hearts II Re:Written" width="100%">
 </p>
 
 <h1 align="center">Kingdom Hearts II Re:Written</h1>
 
 <p align="center">
-  A Rust and <a href="https://bevy.org">Bevy</a> rewrite of Kingdom Hearts II Final Mix that runs on your own installed copy of the game.
+  <b>A Rust and Bevy rewrite of Kingdom Hearts II Final Mix that runs on your own installed copy of the game.</b>
+</p>
+
+<p align="center">
+  <a href="https://rust-lang.org"><img src="https://img.shields.io/badge/built_with-Rust-d9705d?style=for-the-badge&labelColor=141a4a" alt="Built with Rust"></a>
+  <a href="https://bevy.org"><img src="https://img.shields.io/badge/engine-Bevy-83437a?style=for-the-badge&labelColor=141a4a" alt="Engine: Bevy"></a>
+  <a href="docs/mods.md"><img src="https://img.shields.io/badge/mods-.kh2mod-37306f?style=for-the-badge&labelColor=141a4a" alt="Mods: .kh2mod"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-2456c8?style=for-the-badge&labelColor=141a4a" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
@@ -13,12 +20,35 @@
   <a href="docs/controls.md">Controls</a> ·
   <a href="#mods">Mods</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="CREDITS.md">Credits</a>
+  <a href="#credits">Credits</a>
 </p>
 
 > [!IMPORTANT]
 > **No game files are in this repository, only code.**
 > To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, which the program reads at runtime.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Runs on your own game</b><br>
+      The launcher finds your Steam install, checks it and reads it as you play. Your game files are never changed.
+    </td>
+    <td width="50%" valign="top">
+      <b>Plays like the PC version</b><br>
+      Keyboard, mouse and controller follow the original, including your own key settings. See the <a href="docs/controls.md">controls</a>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Mods built in</b><br>
+      Drop a mod in one folder and switch it on or off from the title screen. OpenKH mods and <code>.kh2pcpatch</code> patches work too.
+    </td>
+    <td width="50%" valign="top">
+      <b>Make your own</b><br>
+      Swap models, textures and sounds, or write code mods that run in a sandbox. Start with the <a href="docs/modding/README.md">modding guide</a>.
+    </td>
+  </tr>
+</table>
 
 ## Status
 
@@ -28,27 +58,38 @@ This is an AI-written project: the code is written with Claude Code under the ow
 
 ## Getting started
 
-1. **Install the tools.** You need [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ build tools.
+1. Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
    The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
-2. **Build it.** Run the script for your platform from this folder:
-
-   | Platform | Script | Notes |
-   |---|---|---|
-   | Windows | `build.bat` | Builds the launcher |
-   | Linux | `./build.sh` | Untested so far, see [docs/LINUX.md](docs/LINUX.md) |
-   | Android | `build-mobile.bat` | Builds the APK (on Windows), see [docs/ANDROID.md](docs/ANDROID.md) |
-
-3. **Start the launcher.** On Windows:
+2. Run `build.bat` from this folder.
+3. Start the launcher:
 
    ```powershell
    & '.\target\release\KH2RW Launcher.exe'
    ```
 
-   On Linux, run `"target/release/KH2RW Launcher"`.
+On first launch it finds your Steam install (or lets you browse to it), checks that it is a supported version, and then offers the title screen and the test room.
 
-   On first launch it finds your Steam install (or lets you browse to it), checks that it is a supported version, and then offers the title screen and the test room.
+<details>
+<summary><b>Linux</b> (untested so far)</summary>
+<br>
 
-The keyboard, mouse and controller follow the PC version. The full list is in [docs/controls.md](docs/controls.md).
+Install Rust and the system packages listed in [docs/LINUX.md](docs/LINUX.md), then build and start the launcher:
+
+```bash
+./build.sh
+"target/release/KH2RW Launcher"
+```
+
+</details>
+
+<details>
+<summary><b>Android</b></summary>
+<br>
+
+On Windows, `build-mobile.bat` builds the APK and copies it to the Desktop.
+[docs/ANDROID.md](docs/ANDROID.md) lists the tools it needs and where the game files go on the phone.
+
+</details>
 
 ## Mods
 
@@ -59,14 +100,12 @@ The keyboard, mouse and controller follow the PC version. The full list is in [d
 
 ## Documentation
 
-| Page | What it covers |
+| Playing and modding | Working on the code |
 |---|---|
-| [Controls](docs/controls.md) | Keyboard, mouse and controller |
-| [Mods](docs/mods.md) | Installing and making mods |
-| [Contributing](CONTRIBUTING.md) | Building, checks and making a change |
-| [Folder guide](docs/folder-guide.md) | Where to find things in the code |
-| [Architecture](ARCHITECTURE.md) | How the parts fit together |
-| [Progress report](docs/progress/README.md) | What has been checked against the original |
+| [Controls](docs/controls.md) | [Building, checks and contributing](CONTRIBUTING.md) |
+| [Installing and making mods](docs/mods.md) | [Folder guide](docs/folder-guide.md) |
+| [Modding guide](docs/modding/README.md) | [Architecture](ARCHITECTURE.md) |
+| [Progress report](docs/progress/README.md) | [All documentation](docs/README.md) |
 
 ## Credits
 
