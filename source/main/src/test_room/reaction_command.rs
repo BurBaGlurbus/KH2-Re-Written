@@ -505,8 +505,8 @@ impl rc::Env for World<'_> {
             return false;
         }
         let owner = self.actors.iter().find(|a| a.id as u32 == owner);
-        if owner.is_some_and(is_drawn) {
-            return false;
+        if let Some(drawn) = owner.filter(|a| is_drawn(a)) {
+            return drawn.drawn_fight.as_ref().is_some_and(|f| f.reactions.off);
         }
         owner
             .and_then(|a| a.battle.as_ref())
@@ -2020,13 +2020,15 @@ fn carry_out(
                 && let Some(fight) = a.drawn_fight.as_ref()
             {
                 sora_executes(game, row, c.target.owner, selected);
-                super::shared_fight::note_press(Press {
+                let press = Press {
                     serial: 0,
+                    age: 0,
                     actor: fight.host,
                     command: c.command,
                     group: c.target.group,
                     attack: c.target.attack,
-                });
+                };
+                super::shared_fight::note_press(tick, press);
                 game.event(serde_json::json!({"event":"reaction_executed","tick":tick,
                     "command":c.command,"owner":c.target.owner,"host_actor":fight.host,
                     "drawn":true}));

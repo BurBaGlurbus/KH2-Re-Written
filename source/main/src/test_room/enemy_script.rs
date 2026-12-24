@@ -3927,6 +3927,11 @@ impl ScriptBrain {
             .map(|p| (p.hp, p.max))
             .collect()
     }
+    /// Part `n` of [`Self::part_pools`] has this much HP left (a fight another
+    /// player's game began goes on here).
+    pub fn set_part(&mut self, n: usize, hp: i32) {
+        self.object.sys.set_pool_hp(n + 1, hp);
+    }
     /// [Tour setup] Leave the first part pool that still has HP at 1, for
     /// one hit to break.
     pub fn wear_next_part(&mut self) -> Option<usize> {
@@ -4110,6 +4115,14 @@ impl ScriptBrain {
     /// This script has set Sora's "cannot be damaged" (flag bit 8).
     pub fn shields_player(&self) -> bool {
         (self.world.player_proxy.as_deref()).is_some_and(|p| p.sys.flags & 1 << 8 != 0)
+    }
+
+    /// It is after another player's Sora from now on: whom it kept from harm
+    /// is not that one.
+    pub fn unshield_player(&mut self) {
+        if let Some(p) = self.world.player_proxy.as_deref_mut() {
+            p.sys.flags &= !(1 << 8);
+        }
     }
 
     /// Another object hooked Sora: this script's hook on him stops (its

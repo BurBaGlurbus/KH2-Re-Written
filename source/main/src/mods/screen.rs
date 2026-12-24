@@ -936,7 +936,7 @@ fn code_details(
         y = paragraph(
             art,
             f,
-            "Network: it sends and receives packets on your own network (LAN) to play with others there. Windows may ask to let the game through its firewall.",
+            "Network: it sends and receives packets on your own network (LAN), or a VPN you are on, to play with others there. Windows may ask to let the game through its firewall.",
             12.,
             WARN,
             left,

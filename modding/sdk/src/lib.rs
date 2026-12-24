@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 20;
+pub const API_MINOR: u32 = 21;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.20";
+pub const API: &str = "1.21";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5924,8 +5924,9 @@ pub mod party {
 
 /// Other games on the player's own network: UDP packets to and from
 /// addresses of the LAN only (private ranges, link-local, loopback,
-/// broadcast). Needs the `net` permission; the Mods screen says so. Host
-/// API 1.6.
+/// broadcast), and from host API 1.21's game of a VPN this PC is on
+/// ([`net::vpn_ip`]). Needs the `net` permission; the Mods screen says so.
+/// Host API 1.6.
 pub mod net {
     use crate::Error;
 
@@ -5991,7 +5992,7 @@ pub mod net {
             crate::sys::net_port(self.0).max(0) as u16
         }
         /// Sends `data` (at most [`PACKET`] bytes) to `to`, which must be
-        /// on the LAN.
+        /// on the LAN, or on a VPN this PC is on.
         pub fn send(self, to: Addr, data: &[u8]) -> Result<(), Error> {
             let a = to.bytes();
             // SAFETY: six address bytes and `data` are readable.
@@ -6032,6 +6033,16 @@ pub mod net {
         let mut o = [0u8; 4];
         // SAFETY: four bytes are writable.
         (unsafe { crate::sys::net_local_ip(o.as_mut_ptr()) } == 0).then_some(o)
+    }
+
+    /// This PC's address on a VPN whose range is not a private one
+    /// (Hamachi's 25.x, Radmin VPN's 26.x, Tailscale's 100.64.0.0/10), when
+    /// it is on one: what a friend on that VPN types. (A VPN with private
+    /// addresses is a network as any other.) Host API 1.21.
+    pub fn vpn_ip() -> Option<[u8; 4]> {
+        let mut o = [0u8; 4];
+        // SAFETY: four bytes are writable.
+        (unsafe { crate::sys::net_vpn_ip(o.as_mut_ptr()) } == 0).then_some(o)
     }
 }
 
@@ -6087,6 +6098,46 @@ pub mod session {
             i32::from(area),
             i32::from(entrance),
         ))
+    }
+
+    /// [`travel`], entering the room by its map, battle and event programs:
+    /// the ones another player's room runs ([`programs`]), or a boss fight's.
+    /// A program of -1 is the story's own. Host API 1.21.
+    pub fn travel_program(
+        world: u8,
+        area: u8,
+        entrance: u8,
+        programs: [i16; 3],
+    ) -> Result<(), Error> {
+        let [map, btl, evt] = programs.map(i32::from);
+        done(crate::sys::travel_program(
+            i32::from(world),
+            i32::from(area),
+            i32::from(entrance),
+            map,
+            btl,
+            evt,
+        ))
+    }
+
+    /// The map, battle and event programs the field's room runs; `None` off
+    /// the field. Host API 1.21.
+    pub fn programs() -> Option<[i16; 3]> {
+        let mut o = [0i32; 3];
+        // SAFETY: three i32 are writable.
+        (unsafe { crate::sys::area_programs(o.as_mut_ptr()) } == 0).then(|| o.map(|p| p as i16))
+    }
+
+    /// Takes back a travel the game has not begun: one is kept while a menu is
+    /// open or another area change runs. Host API 1.21.
+    pub fn travel_cancel() {
+        crate::sys::travel_cancel();
+    }
+
+    /// Whether the field plays the game's story: what a mission's end does
+    /// then counts for the player's save. False in the sandbox. Host API 1.21.
+    pub fn story_on() -> bool {
+        crate::sys::story_on() == 1
     }
 
     /// From a field to the world map, as a world point's World Map.
@@ -6415,6 +6466,15 @@ pub mod players {
     /// picks. It holds for that slot until changed.
     pub fn body(slot: u8, shown: bool) -> Result<(), Error> {
         done(crate::sys::other_body(i32::from(slot), i32::from(shown)))
+    }
+
+    /// Whether a fallen Sora waits where he lies (host API 1.21): with
+    /// `true` there is no game over while he lies, as when another player
+    /// stands in the room. A mod says it while the party's last standing
+    /// player is in another room and the fallen one will be taken there.
+    /// It holds until changed (or the mods stop).
+    pub fn set_fall_waits(on: bool) -> Result<(), Error> {
+        done(crate::sys::players_fall_waits(i32::from(on)))
     }
 
     /// Where the field shows another player's Sora, or the world map his

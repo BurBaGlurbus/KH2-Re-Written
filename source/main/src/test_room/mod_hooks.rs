@@ -3992,10 +3992,11 @@ pub fn add(app: &mut crate::host::PartApp) {
                 present.after(RoomSet::Finish).before(RoomSet::GameSettings),
             ),
         )
-        .add_systems(Last, stop_on_exit);
+        .add_systems(Last, stop_on_exit.after(crate::host::catch_exit));
 }
 
-/// The window closing: each mod's `kh2_stop`.
+/// The window closing: each mod's `kh2_stop`. (Not the field handing over to
+/// the world map or another world, whose exit `catch_exit` has taken by then.)
 fn stop_on_exit(mut exits: MessageReader<AppExit>) {
     if exits.read().next().is_some() {
         code::stop();

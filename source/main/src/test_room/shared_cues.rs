@@ -9,6 +9,7 @@
 use super::duel_hits::{Reader, Writer};
 use super::motion_sound::{Link, Owner};
 use super::room_state::Game;
+use super::shared_said::{self, Queue, SAID_FOR, Said, Taken};
 use super::{shared_fight, spell_fx};
 use data::object_effect::Pax;
 use player::magic::{Anchor, Fx};
@@ -16,14 +17,15 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Ticks a cue is said for at most, and the messages it goes in: a sound or
-/// an effect's start, and an effect's place, which the next one replaces.
+/// Ticks a sound or an effect's place is said for at most, and the messages it
+/// goes in: a sound is over soon, and the next place replaces the last. What
+/// starts and ends an effect or a loop is said until it is surely heard
+/// (`shared_said`), or one of them would go on for good.
 const KEPT: u64 = 20;
 const SENDS: u8 = 6;
 const SENDS_MOVING: u8 = 3;
-/// Cues waiting to go, and serials heard remembered, at most.
+/// Cues waiting to go at most.
 const WAITING: usize = 256;
-const TAKEN: usize = 1024;
 /// A sound that comes this many ticks after its own is not played any more.
 const TOO_LATE: f64 = 30.;
 /// The bit that tells the keys of another game's effects from this one's (the
@@ -163,6 +165,18 @@ fn get_fx(r: &mut Reader) -> Option<Fx> {
     })
 }
 
+impl Say {
+    /// The messages it goes in at most, one after another, if it is not said
+    /// until it is surely heard.
+    fn sends(&self) -> Option<u8> {
+        match self {
+            Say::Sound { .. } | Say::Voice { .. } => Some(SENDS),
+            Say::Effect { fx, .. } if kind(fx).2 => Some(SENDS_MOVING),
+            _ => None,
+        }
+    }
+}
+
 impl Cue {
     pub(super) fn put(&self, w: &mut Writer) {
         w.u32(self.serial);
@@ -242,10 +256,10 @@ impl Cue {
 
 /// Another player is here to hear them.
 static HEARD: AtomicBool = AtomicBool::new(false);
-/// What there is to say: the messages it went in, when it was, and it.
-static OUT: Mutex<VecDeque<(u8, u64, Cue)>> = Mutex::new(VecDeque::new());
+/// What there is to say.
+static OUT: Mutex<Queue<Cue>> = Mutex::new(VecDeque::new());
 
-fn out() -> std::sync::MutexGuard<'static, VecDeque<(u8, u64, Cue)>> {
+fn out() -> std::sync::MutexGuard<'static, Queue<Cue>> {
     OUT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -267,17 +281,21 @@ pub fn note(tick: u64, actor: u64, say: Say) {
     }
 }
 
-fn add(q: &mut VecDeque<(u8, u64, Cue)>, tick: u64, actor: u32, say: Say) {
+/// This game's room is another one at `tick` (`shared_said::leave_room`).
+pub fn leave_room(tick: u64) {
+    shared_said::leave_room(&mut out(), tick, |_| false);
+}
+
+fn add(q: &mut Queue<Cue>, tick: u64, actor: u32, say: Say) {
     if let Say::Effect { fx, .. } = &say {
         let (key, n, replaces) = kind(fx);
         let same = |c: &Cue| matches!(&c.say, Say::Effect { fx, .. } if kind(fx).0 == key && kind(fx).1 == n);
         if replaces {
-            q.retain(|(_, _, c)| !same(c));
+            q.retain(|s| !same(&s.what));
         }
     }
     let serial = shared_fight::next_serial();
-    q.push_back((
-        0,
+    q.push_back(Said::new(
         tick,
         Cue {
             serial,
@@ -292,32 +310,34 @@ fn add(q: &mut VecDeque<(u8, u64, Cue)>, tick: u64, actor: u32, say: Say) {
 }
 
 /// The cues of a message sent on `tick`, in at most `room` bytes: those that
-/// went least first.
+/// never went first, then those that went longest ago.
 pub fn due(tick: u64, room: usize) -> Vec<Cue> {
     take_due(&mut out(), tick, room)
 }
 
-fn take_due(q: &mut VecDeque<(u8, u64, Cue)>, tick: u64, room: usize) -> Vec<Cue> {
-    q.retain(|(_, at, _)| at + KEPT > tick);
-    let mut order: Vec<usize> = (0..q.len()).collect();
-    order.sort_by_key(|&i| q[i].0);
+fn take_due(q: &mut Queue<Cue>, tick: u64, room: usize) -> Vec<Cue> {
+    q.retain(|s| {
+        let sends = s.what.say.sends();
+        s.stands(tick, sends.map_or(SAID_FOR, |_| KEPT)) && sends.is_none_or(|n| s.sent < n)
+    });
+    let turn = |s: &Said<Cue>| s.what.say.sends().is_some() || s.turn(tick);
+    let mut order: Vec<usize> = (0..q.len()).filter(|&i| turn(&q[i])).collect();
+    order.sort_by_key(|&i| q[i].rank());
     let (mut out, mut used) = (Vec::new(), 0);
     for i in order {
-        let (sent, at, cue) = &mut q[i];
-        cue.age = tick.saturating_sub(*at) as u8;
+        let cue = Cue {
+            age: q[i].age(tick),
+            ..q[i].what.clone()
+        };
         let mut w = Writer::default();
         cue.put(&mut w);
         used += w.len() + 1;
         if used > room {
             break;
         }
-        *sent += 1;
-        out.push(cue.clone());
+        q[i].went(tick);
+        out.push(cue);
     }
-    q.retain(|(sent, _, c)| {
-        let moving = matches!(&c.say, Say::Effect { fx, .. } if kind(fx).2);
-        *sent < if moving { SENDS_MOVING } else { SENDS }
-    });
     out
 }
 
@@ -328,13 +348,15 @@ fn take_due(q: &mut VecDeque<(u8, u64, Cue)>, tick: u64, room: usize) -> Vec<Cue
 pub struct Cues {
     /// By tick and serial.
     waiting: BTreeMap<(u32, u32), Cue>,
-    taken: VecDeque<u32>,
+    taken: Taken,
     /// The newest call of each kind an effect had, by serial: one that comes
     /// after it, though it was made before, is passed over.
     calls: HashMap<(u64, u8), u32>,
     /// The effects started here, and the loops by enemy and handle.
     running: std::collections::BTreeSet<u64>,
     loops: HashMap<(u32, u32), u32>,
+    /// The newest word of each loop, by serial.
+    loop_calls: HashMap<(u32, u32), u32>,
     paxes: HashMap<u32, Option<Arc<Pax>>>,
 }
 
@@ -342,12 +364,10 @@ impl Cues {
     /// The cues of a message of run `run` sent on his tick `sent`.
     pub fn hear(&mut self, run: u32, sent: u32, cues: Vec<Cue>) {
         for c in cues {
-            if self.taken.contains(&c.serial) {
+            // (A place heard twice is no newer than itself: see `newer`.)
+            let moving = matches!(&c.say, Say::Effect { fx, .. } if kind(fx).2);
+            if !moving && !self.taken.first(c.serial) {
                 continue;
-            }
-            self.taken.push_back(c.serial);
-            if self.taken.len() > TAKEN {
-                self.taken.pop_front();
             }
             let tick = sent.saturating_sub(c.age.into());
             self.waiting.insert((tick, c.serial.wrapping_sub(run)), c);
@@ -372,14 +392,25 @@ impl Cues {
     fn newer(&mut self, fx: &Fx, n: u32) -> bool {
         let (key, kind, _) = kind(fx);
         let was = |k: u8| self.calls.get(&(key, k)).copied();
-        // (An effect ended before it was heard to start does not.)
-        if was(kind).is_some_and(|w| w > n) || was(6).is_some_and(|w| w > n) {
+        let after = |k: u8| was(k).is_some_and(|w| w >= n);
+        // (An effect ended before it was heard to start does not, nor one
+        // whose loop was: it would go on for good.)
+        if after(kind) || after(6) || kind == 0 && after(9) {
             return false;
         }
-        if self.calls.len() > WAITING * 4 {
-            self.calls.clear();
-        }
+        forget_older(&mut self.calls);
         self.calls.insert((key, kind), n);
+        true
+    }
+
+    /// Word of the loop of `actor` under `handle`, and not older than what was
+    /// heard of it.
+    fn newer_loop(&mut self, on: (u32, u32), n: u32) -> bool {
+        if self.loop_calls.get(&on).is_some_and(|&w| w >= n) {
+            return false;
+        }
+        forget_older(&mut self.loop_calls);
+        self.loop_calls.insert(on, n);
         true
     }
 
@@ -404,6 +435,9 @@ impl Cues {
                 }
                 Say::Loop { handle, id, at } => {
                     let Some(actor) = actor else { continue };
+                    if !self.newer_loop((c.actor, handle), n) {
+                        continue;
+                    }
                     let key = game.play_owned(
                         id,
                         "enemy_script_se_loop",
@@ -416,6 +450,9 @@ impl Cues {
                     }
                 }
                 Say::LoopEnd { handle, units } => {
+                    if !self.newer_loop((c.actor, handle), n) {
+                        continue;
+                    }
                     let Some(key) = self.loops.remove(&(c.actor, handle)) else {
                         continue;
                     };
@@ -490,6 +527,16 @@ impl Cues {
             paxes,
             ..Default::default()
         };
+    }
+}
+
+/// Past its bound the older half of a memory of serials goes.
+fn forget_older<K>(calls: &mut HashMap<K, u32>) {
+    if calls.len() > WAITING * 4 {
+        let mut all: Vec<u32> = calls.values().copied().collect();
+        let half = all.len() / 2;
+        let (_, &mut middle, _) = all.select_nth_unstable(half);
+        calls.retain(|_, n| *n >= middle);
     }
 }
 
@@ -674,5 +721,44 @@ pub mod tests {
         // The same handle, started again after it.
         assert!(c.newer(&start(1), 11));
         assert!(c.newer(&Fx::Pos(5, [0.; 3]), 12));
+        assert!(!c.newer(&Fx::Pos(5, [0.; 3]), 12), "heard twice");
+        // Its loop is over before it is heard to start.
+        assert!(c.newer(&Fx::LoopEnd(5), 15));
+        assert!(!c.newer(&start(1), 14) && c.newer(&start(1), 16));
+        // So is a sound's.
+        assert!(c.newer_loop((9, 1), 15));
+        assert!(!c.newer_loop((9, 1), 14) && c.newer_loop((9, 2), 14));
+        assert!(c.newer_loop((9, 1), 16));
+        // Of too many the older are forgotten.
+        for n in 100..100 + WAITING as u32 * 8 {
+            assert!(c.newer(&Fx::Kill(u64::from(n)), n));
+        }
+        assert!(c.calls.len() <= WAITING * 4 + 1);
+        assert!(!c.newer(&Fx::Kill(u64::from(99 + WAITING as u32 * 8)), 200));
+    }
+
+    /// An effect that ended while nothing arrived for a second ends here; a
+    /// sound of then is not said any more.
+    #[test]
+    fn an_end_outlasts_a_drop_and_a_sound_does_not() {
+        let mut q = Queue::new();
+        let sound = Say::Sound { id: 1, at: [0.; 3] };
+        add(&mut q, 100, 9, sound.clone());
+        let end = Say::Effect {
+            entry: 1,
+            owned: false,
+            fx: Fx::Kill(5),
+        };
+        add(&mut q, 100, 9, end.clone());
+        let said: Vec<(u64, Vec<Say>)> = (100..200)
+            .map(|t| {
+                let now = take_due(&mut q, t, 400);
+                (t, now.into_iter().map(|c| c.say).collect())
+            })
+            .collect();
+        assert!(said.iter().any(|(t, s)| *t >= 160 && s.contains(&end)));
+        assert!(said[..6].iter().all(|(_, s)| s.contains(&sound)));
+        assert!(!said[6..].iter().any(|(_, s)| s.contains(&sound)));
+        assert!(q.is_empty());
     }
 }

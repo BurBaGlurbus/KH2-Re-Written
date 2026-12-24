@@ -515,7 +515,7 @@ pub(super) fn landing_ahead(
 /// area with that id as its map, battle and event programs.
 pub(super) fn start_field(
     h: &FieldHandoff,
-    target: world_state::Target,
+    (target, by): (world_state::Target, Option<[i16; 3]>),
     unattended: bool,
     image: &save::data::SaveData,
 ) -> serde_json::Value {
@@ -525,7 +525,7 @@ pub(super) fn start_field(
     if target.area == 0xff {
         return serde_json::json!({"event":"field_rejected","reason":"no area","spawn":target.spawn});
     }
-    let programs = target.spawn.map(|p| [p as i16; 3]);
+    let programs = by.or(target.spawn.map(|p| [p as i16; 3]));
     let config = match crate::launcher::landing_room_config(
         &h.arena,
         code,

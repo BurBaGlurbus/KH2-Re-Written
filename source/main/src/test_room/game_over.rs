@@ -92,6 +92,10 @@ const SNAPS: [u32; 20] = [
 /// The game over comes when nobody stands. [rewrite design]
 const DOWN_TICKS: u32 = 600;
 const DOWN_QUICK: u32 = 8;
+/// Ticks nothing hurts a Sora who has just got up in a party: he stands among
+/// the enemies that felled him, with half his HP. (A guard's is 80.)
+/// [rewrite design]
+const UP_SAFE: f32 = 120.;
 
 /// Everything read from the install.
 pub struct Source {
@@ -269,6 +273,8 @@ pub struct Rt {
     pub steps: bool,
     /// Mickey's roll passed: the list is definition 10's prompt.
     pub mickey: bool,
+    /// A failed mission's: nobody fell.
+    failed: bool,
     /// The room's ambient bed, silenced at the fall and started again when
     /// the game over ends.
     ambient: Option<u32>,
@@ -289,6 +295,7 @@ impl Rt {
             fell_at,
             steps: true,
             mickey: false,
+            failed: false,
             ambient: None,
         }
     }
@@ -300,6 +307,7 @@ impl Rt {
             white,
             wait: LOAD_TICKS,
             steps: false,
+            failed: true,
             ..Self::new(fell_at)
         }
     }
@@ -475,13 +483,24 @@ pub fn setup(
 
 /// Another player stands: this game over goes no further. Before its list it
 /// is taken back (he lies there instead); on the list the other chose
-/// Continue, which brings everybody back.
+/// Continue, which brings everybody back. (A failed mission's is not about
+/// who stands: it goes on to its list.)
 fn another_stands(rt: &mut Option<Rt>, game: &mut Game) {
     match rt.as_mut() {
+        Some(r) if r.failed => {}
         Some(r) if matches!(r.phase, Phase::Event | Phase::Load) => end(rt, game),
         Some(r) if r.phase == Phase::Screen => r.start_leaving(),
         _ => {}
     }
+}
+
+/// A fallen Sora of a party gets up with `hp`: `room_enemy::combat_tick` ends
+/// his DEAD motion, and for a moment nothing hurts him (`UP_SAFE`).
+/// [rewrite design]
+pub(super) fn stand(v: &mut super::fighter::Vitals, hp: i32) {
+    v.hp = hp.clamp(1, v.target.max_hp.max(1));
+    v.ko_ticks = 0;
+    v.invulnerable = v.invulnerable.max(UP_SAFE);
 }
 
 /// A tick of lying there (`DOWN_TICKS`).
@@ -506,7 +525,8 @@ fn lie(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, down: &mut u32) {
     if *down >= DOWN_TICKS {
         *down = 0;
         let v = &mut game.sora.vitals;
-        v.hp = (v.target.max_hp / 2).max(1);
+        let half = v.target.max_hp / 2;
+        stand(v, half);
         let hp = v.hp;
         game.event(serde_json::json!({"event":"party_up","tick":tick,"hp":hp}));
     }
@@ -530,7 +550,9 @@ pub fn tick(
     }
     let res = &mut *res;
     let party = super::other_players::here(&game);
-    let stands = super::other_players::standing(&game);
+    // (Or one stands in the room the party goes on to: he goes there too,
+    // and lies here until then.)
+    let stands = super::other_players::standing(&game) || code_mods::players::fall_waits();
     if stands {
         another_stands(&mut res.rt, &mut game);
     }
@@ -539,7 +561,8 @@ pub fn tick(
     if party
         && game.enemy.is_some()
         && game.sora.vitals.hp > 0
-        && let Some(Phase::Event | Phase::Load) = res.rt.as_ref().map(|r| r.phase)
+        && let Some(Phase::Event | Phase::Load) =
+            res.rt.as_ref().filter(|r| !r.failed).map(|r| r.phase)
     {
         end(&mut res.rt, &mut game);
     }
@@ -1000,4 +1023,37 @@ pub fn snap(mut commands: Commands, res: Option<ResMut<GameOverRes>>, game: Res<
                 .expect("capture encode");
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fighter::Vitals;
+    use super::*;
+
+    #[test]
+    fn who_gets_up_has_hp_and_a_moment_nothing_hurts_him() {
+        let fallen = |max_hp, invulnerable| {
+            let mut v = Vitals {
+                ko_ticks: 50,
+                invulnerable,
+                ..Default::default()
+            };
+            v.target.max_hp = max_hp;
+            v
+        };
+        let up = |max_hp, hp| {
+            let mut v = fallen(max_hp, 0.);
+            stand(&mut v, hp);
+            assert_eq!((v.ko_ticks, v.invulnerable), (0, UP_SAFE));
+            v.hp
+        };
+        assert_eq!(up(100, 50), 50);
+        assert_eq!(up(100, 500), 100, "no more than he can have");
+        assert_eq!(up(100, 0), 1, "never none");
+        assert_eq!(up(0, 0), 1);
+        // A longer one already running is kept.
+        let mut v = fallen(100, 300.);
+        stand(&mut v, 50);
+        assert_eq!(v.invulnerable, 300.);
+    }
 }

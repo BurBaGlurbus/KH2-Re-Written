@@ -1023,6 +1023,11 @@ fn field_after_step(
             }
             let serial = i32::from(brain.spawn_serial());
             posted.extend(signals.iter().map(|&c| (c as i32, serial)));
+            // [Rewrite design] (Only the game that runs a party's enemies has
+            // them here.)
+            for &c in &signals {
+                super::shared_enemies::note_signal(tick, 0, c as i32, serial);
+            }
             tags.push((actor.id, tag));
         }
         game.world_signals.actor_zones = tags;
@@ -1210,6 +1215,18 @@ fn field_after_step(
             }
         }
         for (bit, state) in std::mem::take(&mut game.world_signals.map_groups) {
+            // (A party guest's come from the game that runs the room's enemies,
+            // which says what stands: `shared_enemies::show_room`.)
+            if !super::shared_enemies::following() {
+                let [shown, hidden] = &mut game.world_signals.script_groups;
+                let (to, from) = if state {
+                    (shown, hidden)
+                } else {
+                    (hidden, shown)
+                };
+                *to |= 1 << bit;
+                *from &= !(1 << bit);
+            }
             if switch_map_group(&mut *game, a, bit, state) {
                 game.event(serde_json::json!({"event":"map_group","tick":tick,
                     "group":bit,"shown":state,"bg_mask":format!("{:#x}", a.bg_mask)}));
@@ -1228,7 +1245,7 @@ fn field_after_step(
         && let (Some(a), Some(c)) = (area.as_deref(), camp.as_deref())
         && let Some(place) = game_save::tour_field_jump(tick)
     {
-        game_save::jump_to_field(&mut *game, c, Some(a), place);
+        game_save::jump_to_field(&mut *game, c, Some(a), (place, [-1; 3]));
     }
     // A gate's reaction was taken (reaction_command.rs), a world
     // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
@@ -1320,7 +1337,7 @@ fn field_after_step(
                 // world starts as a landing does (T324).
                 let new_world = world != a.current.world && programs == [-1; 3] && camp.is_some();
                 if new_world {
-                    game.world_signals.door_out = Some((world, place, entrance));
+                    game.world_signals.door_out = Some(((world, place, entrance), programs));
                 }
                 a.transition = Some(Transition {
                     stage: Stage::Black,
@@ -2273,6 +2290,18 @@ pub fn simulate(
         },
         _ => None,
     });
+    // One who lies there takes none, whoever asks (his menu, a shortcut, a
+    // mod): its motion would stand him up in place of the fallen one.
+    let (cast, menu_item) = if game.sora.player.dead() {
+        if let Some(d) = game.drive.as_mut() {
+            (d.request, d.limit_request) = (None, None);
+        }
+        game.limits.limit_request = None;
+        game.summon_asks.summon_request = None;
+        (None, None)
+    } else {
+        (cast, menu_item)
+    };
     // A replica's commands go with its input.
     let replica_command =
         issue_commands(&mut game, (cast, menu_item), talking, room_hooks.cast, tick);

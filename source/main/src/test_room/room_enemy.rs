@@ -1622,6 +1622,21 @@ fn sora_takes_claw(
     }
 }
 
+/// [test-room] Ticks a knocked-out Sora lies where no game over comes.
+const KO_REFILL: u32 = 120;
+
+/// [test-room] No game-over flow: a knocked-out Sora stands up with full HP
+/// after `KO_REFILL` ticks. [Duel rule] In a duel he stays down until the
+/// next round fills him up (`duel_hits::refill`): with more than one player
+/// a side the round goes on without him.
+fn ko_refill(versus: bool, hp: i32, ko_ticks: &mut u32) -> bool {
+    if versus || hp != 0 {
+        return false;
+    }
+    *ko_ticks += 1;
+    *ko_ticks >= KO_REFILL
+}
+
 pub fn combat_tick(game: &mut Game, tick: u64) {
     // A summon's call stops the enemies until it is out (FUN_1403b4320 from
     // FUN_1403de460, FUN_1403baad0).
@@ -1899,18 +1914,19 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             log,
         );
     }
-    if vitals.hp == 0 {
-        vitals.ko_ticks += 1;
-        if vitals.ko_ticks >= 120 {
-            // [test-room] No game-over flow: stand up with full HP.
-            vitals.hp = vitals.target.max_hp;
-            vitals.ko_ticks = 0;
-        }
+    if ko_refill(*versus, vitals.hp, &mut vitals.ko_ticks) {
+        vitals.hp = vitals.target.max_hp;
+        vitals.ko_ticks = 0;
     }
     // Healed while dead (the camp, a Cure): FUN_1403c3c30 stands him up.
+    // [Duel rule] Not in a duel: only the next round's refill does.
     if player.dead() && vitals.hp > 0 {
-        player.revive();
-        *action_started = tick;
+        if *versus {
+            vitals.hp = 0;
+        } else {
+            player.revive();
+            *action_started = tick;
+        }
     }
     // A Magnet's hold follows its volume and ends with it.
     if let Some(h) = rt.enemy.held {
@@ -2077,5 +2093,19 @@ pub fn present_enemy(
             .iter()
             .map(|&i| pose[i as usize].to_array());
         visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_knocked_out_sora_stays_down_in_a_duel() {
+        let mut ticks = 0;
+        assert!((0..10_000).all(|_| !ko_refill(true, 0, &mut ticks)));
+        let up = (1..=KO_REFILL).position(|_| ko_refill(false, 0, &mut ticks));
+        assert_eq!(up, Some(KO_REFILL as usize - 1), "outside one he stands up");
+        assert!(!ko_refill(false, 1, &mut ticks), "nobody on his feet");
     }
 }

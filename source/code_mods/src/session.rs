@@ -11,8 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Travel {
     /// A field area: world, area and entrance numbers as the save holds
-    /// them.
-    Area { world: u8, area: u8, entrance: u8 },
+    /// them, and the map, battle and event programs to enter it by (host API
+    /// 1.21 `travel_program`; -1: the story's own).
+    Area {
+        world: u8,
+        area: u8,
+        entrance: u8,
+        programs: [i16; 3],
+    },
     /// The world map (from a field, as its World Map choice goes).
     WorldMap,
 }
@@ -23,19 +29,41 @@ static DEBUG_MENU_LOCKED: AtomicBool = AtomicBool::new(false);
 /// goes when that mod stops, so one that trapped does not leave it locked.
 static DEBUG_MENU_OWNER: AtomicU64 = AtomicU64::new(0);
 static TRAVEL: Mutex<Option<Travel>> = Mutex::new(None);
-/// The field's world, area and entrance (host API 1.7 `area_entrance`).
-static HERE: Mutex<Option<(u8, u8, u8)>> = Mutex::new(None);
+/// The story's own programs, whatever they are.
+pub const OWN_PROGRAMS: [i16; 3] = [-1; 3];
 
-/// The field: where it is and the entrance it came in by (None off the
-/// field).
-pub fn set_here(here: Option<(u8, u8, u8)>) {
+/// A place in the field: world, area and entrance, and the programs its
+/// scripts ran under.
+type Here = ((u8, u8, u8), [i16; 3]);
+/// Where the field is (host API 1.7 `area_entrance`, 1.21 `area_programs`).
+static HERE: Mutex<Option<Here>> = Mutex::new(None);
+
+/// The field: where it is, the entrance it came in by and its programs (None
+/// off the field).
+pub fn set_here(here: Option<Here>) {
     if let Ok(mut g) = HERE.lock() {
         *g = here;
     }
 }
 
 pub fn here() -> Option<(u8, u8, u8)> {
-    HERE.lock().ok().and_then(|g| *g)
+    HERE.lock().ok().and_then(|g| *g).map(|(place, _)| place)
+}
+
+/// The map, battle and event programs of the room the field is in.
+pub fn here_programs() -> Option<[i16; 3]> {
+    HERE.lock().ok().and_then(|g| *g).map(|(_, p)| p)
+}
+
+/// Whether a mod may ask for this place: the game's worlds and every made
+/// world there is (numbered from `GAME_COUNT` up, as `world_find` gives
+/// them). Numbers below 0x20 were always taken (1.6), so they still are.
+#[cfg(feature = "runtime")]
+pub fn place(world: i32, area: i32, entrance: i32) -> Option<(u8, u8, u8)> {
+    let world = u8::try_from(world).ok()?;
+    let area = u8::try_from(area).ok().filter(|&a| a != 0xff)?;
+    let entrance = u8::try_from(entrance).ok()?;
+    (world < 0x20 || usize::from(world) < data::worlds::count()).then_some((world, area, entrance))
 }
 
 /// `title_continue`: the title leaves as its Continue does.
@@ -78,6 +106,24 @@ pub fn ask_travel(t: Travel) {
     }
 }
 
+/// `travel_cancel`: an ask not taken yet is no more.
+pub fn cancel_travel() {
+    if let Ok(mut g) = TRAVEL.lock() {
+        *g = None;
+    }
+}
+
+/// Whether the field plays the story (host API 1.21 `story_on`).
+static STORY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_story(on: bool) {
+    STORY.store(on, Ordering::Relaxed);
+}
+
+pub fn story() -> bool {
+    STORY.load(Ordering::Relaxed)
+}
+
 /// The part that can go there takes the ask.
 pub fn take_travel(can: impl FnOnce(&Travel) -> bool) -> Option<Travel> {
     let mut g = TRAVEL.lock().ok()?;
@@ -93,7 +139,5 @@ pub fn reset() {
     TITLE_CONTINUE.store(false, Ordering::Relaxed);
     DEBUG_MENU_LOCKED.store(false, Ordering::Relaxed);
     DEBUG_MENU_OWNER.store(0, Ordering::Relaxed);
-    if let Ok(mut g) = TRAVEL.lock() {
-        *g = None;
-    }
+    cancel_travel();
 }

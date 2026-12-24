@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 20);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 21);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -222,7 +222,7 @@ impl Group {
             Group::Party => {
                 "keep every party member of a world in the field and set their HP and MP"
             }
-            Group::Net => "send and receive packets on your own network (LAN only)",
+            Group::Net => "send and receive packets on your own network (LAN) and a VPN you are on",
             Group::Session => {
                 "start the game from the title, take you where another player went, play cutscenes, start missions, and lock the debug menu"
             }

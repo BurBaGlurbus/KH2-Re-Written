@@ -1078,3 +1078,6 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1565](T1565-sora-held-by-one-is-held-for-all.md) | Sora held by one enemy is held for all: the Bolt Towers no longer hang (#221) | PASS at run level (step 752); by hand NOT RUN |
 | [T1550](T1550-a-menu-command-waits-for-its-window.md) | A command an enemy puts on the menu is taken when Sora's motion lets it in: his swings on Pete's crane play out (#221) | PASS at run level (step 389, won); by hand NOT RUN |
 | [T1540](T1540-performance-sweep.md) | Performance sweep of the whole code base: 14 commits, 7 to 21 % less CPU time in the four scenes measured (story scene, Hunny Slider, a room load, a crowd battle), the room echo free in silence | PASS for the scenes measured; world map, shop, chest, eh17 and turned off mod by hand NOT RUN |
+| [T1570](T1570-a-party-s-holes-closed.md) | A party's fights, falls and losses, the same in every player's game | PASS at unit level; no run of the game. |
+| [T1571](T1571-a-party-goes-further.md) | A party goes further: by programs, over a VPN, and safe on getting up | PASS at unit level; no run of the game. |
+| [T1572](T1572-guests-keep-the-enemies-new-rules.md) | A party's guests keep the enemies' new rules (T1549 to T1565 joined with T1570 and T1571) | Unfinished: the review's fixes were never compiled; no run of the game. |

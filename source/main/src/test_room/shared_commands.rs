@@ -10,8 +10,9 @@
 use super::duel_hits::{Reader, Writer};
 use super::enemy_gallery::GalleryActor;
 use super::room_state::Game;
+use super::shared_said::{self, Queue, SAID_FOR, Said};
 use bevy::math::Vec3;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 /// Ticks an enemy stays with the player who took its command (or whom its
@@ -20,9 +21,13 @@ pub const HOLD: u64 = 40;
 /// Ticks a script's capture is taken to play on another player's Sora before
 /// his game shows him in it.
 const CAPTURE_WAIT: u64 = 60;
-/// Ticks an ask is sent again for, and the most kept and sent at once.
-const RESENT: u64 = 12;
-const KEPT: usize = 64;
+/// The most asks kept to be said again.
+const KEPT: usize = 128;
+/// Ticks a step a script moves him by may come late: with more it is a jump.
+const STEP_LATE: u64 = 12;
+/// Ticks a motion or a jump may, unless it is what ends the captured one he is
+/// still in; and what is for the moment alone.
+const MOTION_LATE: u64 = 30;
 /// Motions one capture carries at most.
 const MOTIONS: usize = 8;
 /// Commands one enemy offers at most.
@@ -45,6 +50,9 @@ pub struct Offer {
     pub attack: Option<u32>,
 }
 
+/// Beside the count of [`Reactions::offers`]: they are off.
+const OFF: u8 = 0x80;
+
 /// What an enemy offers now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reactions {
@@ -54,6 +62,9 @@ pub struct Reactions {
     pub offers: Vec<Offer>,
     /// The commands its script put on his menu's records, for that player.
     pub records: [Option<u16>; 8],
+    /// Its script or its motion keeps its commands off now
+    /// (`Brain::reaction_active`).
+    pub off: bool,
 }
 
 impl Default for Reactions {
@@ -62,6 +73,7 @@ impl Default for Reactions {
             engaged: FREE,
             offers: Vec::new(),
             records: [None; 8],
+            off: false,
         }
     }
 }
@@ -70,7 +82,7 @@ impl Reactions {
     pub(super) fn put(&self, w: &mut Writer) {
         w.u8(self.engaged);
         let offers = &self.offers[..self.offers.len().min(MAX_OFFERS)];
-        w.u8(offers.len() as u8);
+        w.u8(offers.len() as u8 | if self.off { OFF } else { 0 });
         for o in offers {
             w.u16(o.command);
             w.u8(o.group);
@@ -89,7 +101,8 @@ impl Reactions {
 
     pub(super) fn get(r: &mut Reader) -> Option<Reactions> {
         let engaged = r.u8()?;
-        let n = usize::from(r.u8()?);
+        let bits = r.u8()?;
+        let (n, off) = (usize::from(bits & !OFF), bits & OFF != 0);
         if n > MAX_OFFERS {
             return None;
         }
@@ -120,6 +133,7 @@ impl Reactions {
             engaged,
             offers,
             records,
+            off,
         })
     }
 
@@ -135,6 +149,7 @@ impl Reactions {
 pub struct Drawn {
     pub offers: Vec<(Offer, Vec3)>,
     pub records: [Option<u16>; 8],
+    pub off: bool,
 }
 
 impl Drawn {
@@ -150,6 +165,7 @@ impl Drawn {
             } else {
                 [None; 8]
             },
+            off: r.off,
         }
     }
 }
@@ -158,6 +174,8 @@ impl Drawn {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
     pub serial: u32,
+    /// Ticks since he took it.
+    pub age: u8,
     /// The running game's actor id (low bits).
     pub actor: u32,
     pub command: u16,
@@ -167,11 +185,12 @@ pub struct Press {
 
 /// Bytes of a [`Press`].
 #[cfg(test)]
-pub const PRESS: usize = 16;
+pub const PRESS: usize = 17;
 
 impl Press {
     pub(super) fn put(&self, w: &mut Writer) {
         w.u32(self.serial);
+        w.u8(self.age);
         w.u32(self.actor);
         w.u16(self.command);
         w.u8(self.group);
@@ -180,12 +199,13 @@ impl Press {
     }
 
     pub(super) fn get(r: &mut Reader) -> Option<Press> {
-        let (serial, actor) = (r.u32()?, r.u32()?);
+        let (serial, age, actor) = (r.u32()?, r.u8()?, r.u32()?);
         let (command, group, from) = (r.u16()?, r.u8()?, r.u8()?);
         let attack = r.u32()?;
         let attack = (from == 1).then_some(attack);
         (from <= 1).then_some(Press {
             serial,
+            age,
             actor,
             command,
             group,
@@ -372,7 +392,7 @@ impl Ask {
             }
             2 => Ask::Menu(Some(r.u8()?).filter(|&n| usize::from(n) < MENU.len())?),
             3 => Ask::Group(flag(r.u8()?)?, r.u32()?),
-            4 => Ask::Move(r.v3()?),
+            4 => Ask::Move(step(r.v3()?)),
             5 => Ask::LetGo,
             6 => {
                 let object = r.u32()?;
@@ -393,10 +413,10 @@ impl Ask {
             }
             7 => Ask::Motion(r.u16()?, r.f32()?),
             8 => Ask::Face(r.f32()?),
-            9 => Ask::Place(r.v3()?),
-            10 => Ask::Jump(r.v3()?, r.f32()?, r.f32()?),
-            11 => Ask::Steer(r.v3()?, r.f32()?),
-            12 => Ask::Rise(r.f32()?),
+            9 => Ask::Place(r.v3()?.map(|c| within(c, WORLD))),
+            10 => Ask::Jump(r.v3()?, within(r.f32()?, WORLD), within(r.f32()?, FURTHEST)),
+            11 => Ask::Steer(r.v3()?, within(r.f32()?, FURTHEST)),
+            12 => Ask::Rise(within(r.f32()?, FURTHEST)),
             13 => Ask::Hp(r.i32()?),
             14 => Ask::Fall(r.i32()?, r.i32()?),
             15 => Ask::Charge(r.f32()?),
@@ -420,6 +440,8 @@ impl Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     pub serial: u32,
+    /// Ticks since it was asked (at most 255).
+    pub age: u8,
     pub seat: u8,
     pub actor: u32,
     pub object: u32,
@@ -429,6 +451,7 @@ pub struct Asked {
 impl Asked {
     pub(super) fn put(&self, w: &mut Writer) {
         w.u32(self.serial);
+        w.u8(self.age);
         w.u8(self.seat);
         w.u32(self.actor);
         w.u32(self.object);
@@ -438,6 +461,7 @@ impl Asked {
     pub(super) fn get(r: &mut Reader) -> Option<Asked> {
         Some(Asked {
             serial: r.u32()?,
+            age: r.u8()?,
             seat: r.u8()?,
             actor: r.u32()?,
             object: r.u32()?,
@@ -447,7 +471,7 @@ impl Asked {
 }
 
 struct Out {
-    asks: VecDeque<(u64, Asked)>,
+    asks: Queue<Asked>,
     /// Captures asked of a player that his game does not show yet: his seat,
     /// the captor's slot and when.
     captures: Vec<(u8, usize, u64)>,
@@ -459,8 +483,29 @@ static OUT: Mutex<Out> = Mutex::new(Out {
 });
 
 /// The scripts' move requests on this game's Sora that came from the other
-/// game, for his next move.
+/// game, for this tick's move.
 static MOVE: Mutex<[f32; 3]> = Mutex::new([0.; 3]);
+/// The furthest another game moves this Sora in a tick, and the furthest from
+/// the middle of a room it puts him: the walls are swept in steps of his own
+/// width, so a length from a broken or made-up message would take for ever.
+const FURTHEST: f32 = 1000.;
+const WORLD: f32 = 100_000.;
+
+fn within(v: f32, most: f32) -> f32 {
+    v.clamp(-most, most)
+}
+
+/// A tick's move, no longer than [`FURTHEST`].
+pub fn step(v: [f32; 3]) -> [f32; 3] {
+    let len = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if len <= FURTHEST {
+        v
+    } else if len.is_finite() {
+        v.map(|c| c * (FURTHEST / len))
+    } else {
+        [0.; 3]
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -477,22 +522,266 @@ pub fn send(tick: u64, seat: u8, (actor, object): (u64, u32), ask: Ask) {
     }
     let asked = Asked {
         serial: super::shared_fight::next_serial(),
+        age: 0,
         seat,
         actor: actor as u32,
         object,
         ask,
     };
-    o.asks.push_back((tick, asked));
-    while o.asks.len() > KEPT {
-        o.asks.pop_front();
+    add(&mut o.asks, tick, asked);
+}
+
+fn add(q: &mut Queue<Asked>, tick: u64, asked: Asked) {
+    // Where he stands and faces: the newest is all there is to say.
+    if matches!(asked.ask, Ask::Place(_) | Ask::Face(_)) {
+        let kind = std::mem::discriminant(&asked.ask);
+        q.retain(|s| {
+            (s.what.seat, s.what.actor) != (asked.seat, asked.actor)
+                || std::mem::discriminant(&s.what.ask) != kind
+        });
+    }
+    q.push_back(Said::new(tick, asked));
+    while q.len() > KEPT {
+        q.pop_front();
+    }
+}
+
+/// Ticks an ask is said for: no longer than it is of use to him.
+fn said_for(ask: &Ask) -> u64 {
+    match ask {
+        Ask::Move(_) | Ask::Steer(..) => STEP_LATE,
+        Ask::Capture { .. } => CAPTURE_WAIT,
+        _ => SAID_FOR,
     }
 }
 
 /// The asks a message sent at `tick` carries, the oldest first.
 pub fn sent(tick: u64) -> Vec<Asked> {
+    sent_of(
+        &mut lock(&OUT).asks,
+        tick,
+        super::shared_enemies::ASK_BYTES,
+        super::shared_fight::run(),
+    )
+}
+
+fn sent_of(q: &mut Queue<Asked>, tick: u64, room: usize, run: u32) -> Vec<Asked> {
+    q.retain(|s| s.stands(tick, said_for(&s.what.ask)));
+    let mut order: Vec<usize> = (0..q.len()).filter(|&i| q[i].turn(tick)).collect();
+    // (Where he is to be this tick goes before all else.)
+    let now = |a: &Ask| {
+        matches!(
+            a,
+            Ask::Place(_) | Ask::Face(_) | Ask::Move(_) | Ask::Steer(..)
+        )
+    };
+    order.sort_by_key(|&i| (!now(&q[i].what.ask), q[i].rank()));
+    let (mut out, mut used) = (Vec::new(), 0);
+    for i in order {
+        let age = q[i].age(tick);
+        let one = Asked {
+            age,
+            ..q[i].what.clone()
+        };
+        let mut w = Writer::default();
+        one.put(&mut w);
+        used += w.len() + 1;
+        if used > room {
+            break;
+        }
+        q[i].went(tick);
+        out.push(one);
+    }
+    out.sort_by_key(|a| a.serial.wrapping_sub(run));
+    out
+}
+
+/// This game's room is another one at `tick` (`shared_said::leave_room`).
+pub fn leave_room(tick: u64) {
     let mut o = lock(&OUT);
-    o.asks.retain(|(at, _)| at + RESENT > tick);
-    o.asks.iter().map(|(_, a)| a.clone()).collect()
+    shared_said::leave_room(&mut o.asks, tick, |_| false);
+    o.captures
+        .retain(|&(.., at)| at <= tick + 1 && at + 1 >= tick);
+}
+
+/// This game shows another's enemies now: its own ask nothing more.
+pub fn forget() {
+    let mut o = lock(&OUT);
+    o.asks.clear();
+    o.captures.clear();
+}
+
+/// An ask that comes `late` ticks after its script asked is still to be done.
+/// (`caught`: he is in a captured motion of that script's object.)
+pub fn in_time(ask: &Ask, late: u64, caught: bool) -> bool {
+    match ask {
+        Ask::Move(_) | Ask::Steer(..) => late <= STEP_LATE,
+        Ask::Capture { .. } => late <= CAPTURE_WAIT,
+        Ask::Motion(..) | Ask::Jump(..) | Ask::Rise(_) | Ask::Fall(..) => {
+            late <= MOTION_LATE || caught
+        }
+        Ask::Show(n, ..) if matches!(SHOW[usize::from(*n)], "camera_warp" | "obj_star") => {
+            late <= MOTION_LATE
+        }
+        _ => true,
+    }
+}
+
+/// What an ask changes: of two for the same thing the newer one stands, in
+/// whatever order they come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Lane {
+    /// The motion he is in.
+    Body,
+    Place,
+    Face,
+    Image,
+    Deck,
+    /// The menu's layers and its input.
+    Layers,
+    Group(u32),
+    Watch,
+    Fade,
+}
+
+impl Ask {
+    fn lane(&self) -> Option<Lane> {
+        Some(match self {
+            Ask::LetGo
+            | Ask::Capture { .. }
+            | Ask::Motion(..)
+            | Ask::Jump(..)
+            | Ask::Rise(_)
+            | Ask::Fall(..) => Lane::Body,
+            Ask::Place(_) => Lane::Place,
+            Ask::Face(_) => Lane::Face,
+            Ask::Image(_) => Lane::Image,
+            Ask::Deck(_) => Lane::Deck,
+            Ask::Menu(0..=2) => Lane::Layers,
+            Ask::Group(_, g) => Lane::Group(g & 0x1f),
+            Ask::Show(0, ..) => Lane::Watch,
+            Ask::Show(1..=4, ..) => Lane::Fade,
+            Ask::Menu(_)
+            | Ask::Move(_)
+            | Ask::Steer(..)
+            | Ask::Hp(_)
+            | Ask::Charge(_)
+            | Ask::Show(..) => return None,
+        })
+    }
+}
+
+/// What the asks of one enemy left switched on for the player they were for,
+/// until its script takes them back. When it cannot any more (its game is
+/// gone, the enemy is, or it turned to another player), [`LeftOn::undo`] does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LeftOn {
+    /// The menu's layers are off (and its input with them).
+    menu: bool,
+    /// The command groups that are locked, a bit each.
+    groups: u32,
+    image: bool,
+    deck: bool,
+    /// The screen is out: white, or black.
+    fade: Option<bool>,
+    /// The camera watches his own Sora for it.
+    watch: bool,
+    /// The object whose captured motion he was put in last.
+    pub caught: Option<u32>,
+}
+
+impl LeftOn {
+    pub fn note(&mut self, ask: &Ask) {
+        match ask {
+            Ask::Menu(0) => self.menu = true,
+            Ask::Menu(1) => self.menu = false,
+            Ask::Group(true, g) => self.groups |= 1 << (g & 0x1f),
+            // (`lock_group`: 0 unlocks them all.)
+            Ask::Group(false, 0) => self.groups = 0,
+            Ask::Group(false, g) => self.groups &= !(1 << (g & 0x1f)),
+            Ask::Image(on) => self.image = *on,
+            Ask::Deck(mode) => self.deck = mode.is_some(),
+            Ask::Capture { object, slots, .. } if !slots.is_empty() => {
+                self.caught = Some(*object);
+            }
+            Ask::Motion(..) | Ask::Fall(..) => self.caught = None,
+            Ask::Show(0, on, _) => self.watch = *on == On::Sora,
+            Ask::Show(n @ (1 | 3), ..) => self.fade = Some(*n == 1),
+            Ask::Show(2 | 4, ..) => self.fade = None,
+            _ => {}
+        }
+    }
+
+    /// The asks that take it all back but the capture (`boss::release`).
+    pub fn undo(&self) -> Vec<Ask> {
+        let mut out = Vec::new();
+        if self.watch {
+            out.push(Ask::Show(0, On::None, [0; 2]));
+        }
+        if self.menu {
+            out.push(Ask::Menu(1));
+        }
+        if self.groups & 1 != 0 {
+            out.push(Ask::Group(false, 0));
+        } else {
+            let locked = (1..32).filter(|g| self.groups >> g & 1 != 0);
+            out.extend(locked.map(|g| Ask::Group(false, g)));
+        }
+        if self.image {
+            out.push(Ask::Image(false));
+        }
+        if self.deck {
+            out.push(Ask::Deck(None));
+        }
+        if let Some(white) = self.fade {
+            let fade_in = if white { 2 } else { 4 };
+            out.push(Ask::Show(fade_in, On::None, [FADE_IN.to_bits(), 0]));
+        }
+        out
+    }
+}
+
+/// How long the screen takes to come back then (the scripts' unit, half
+/// ticks).
+const FADE_IN: f32 = 30.;
+
+/// The newest ask done of each of an enemy's lanes, by its number.
+#[derive(Default)]
+pub struct Order(HashMap<(u32, Lane), u32>);
+/// How many it remembers: well over a full room's, all of whose lanes are in
+/// use. Then it begins anew (what is late by then is too late to be done).
+const LANES: usize = 4096;
+
+impl Order {
+    /// What is to be done of actor `actor`'s ask number `n`: nothing when a
+    /// newer one was already.
+    pub fn newest(&mut self, actor: u32, n: u32, ask: Ask) -> Vec<Ask> {
+        let Some(lane) = ask.lane() else {
+            return vec![ask];
+        };
+        if self.0.len() >= LANES {
+            self.0.clear();
+        }
+        let done = |o: &Self, lane| o.0.get(&(actor, lane)).is_some_and(|&was| was > n);
+        // Letting go of every group is letting go of each.
+        if ask == Ask::Group(false, 0) {
+            let left: Vec<u32> = (0..32).filter(|&g| !done(self, Lane::Group(g))).collect();
+            for &g in &left {
+                self.0.insert((actor, Lane::Group(g)), n);
+            }
+            if left.len() == 32 {
+                return vec![ask];
+            }
+            let each = left.into_iter().filter(|&g| g != 0);
+            return each.map(|g| Ask::Group(false, g)).collect();
+        }
+        let placed = matches!(lane, Lane::Place | Lane::Face);
+        if done(self, lane) || placed && done(self, Lane::Body) {
+            return Vec::new();
+        }
+        self.0.insert((actor, lane), n);
+        vec![ask]
+    }
 }
 
 /// The captured motion the player in `seat` is in as far as this game asked,
@@ -508,6 +797,12 @@ pub fn capture_due(tick: u64, seat: u8, shown: Option<usize>) -> Option<usize> {
         .map(|&(_, slot, _)| slot)
 }
 
+/// A tick's moves begin: one that was not made (his field stood still) is
+/// over.
+pub fn begin_move() {
+    *lock(&MOVE) = [0.; 3];
+}
+
 pub fn add_move(v: [f32; 3]) {
     let mut m = lock(&MOVE);
     for (m, v) in m.iter_mut().zip(v) {
@@ -516,7 +811,7 @@ pub fn add_move(v: [f32; 3]) {
 }
 
 pub fn take_move() -> [f32; 3] {
-    std::mem::take(&mut *lock(&MOVE))
+    step(std::mem::take(&mut *lock(&MOVE)))
 }
 
 /// The player an actor of this game's is engaged with: his seat, or
@@ -589,15 +884,22 @@ pub fn take_presses(
         };
         let held = engaged(a, tick);
         let offered = a.battle.as_ref().is_some_and(|b| {
+            // (`Search::consider`: none of its own while it does not react; the
+            // rows of its deck are taken all the same.)
+            let on = b.brain.reaction_active()
+                || p.command == player::mickey::command::REVIVE
+                || matches!(&b.brain, super::enemy_battle::Brain::Script(s)
+                    if s.offers.contains(&Some(p.command)));
             b.error.is_none()
                 && b.brain.alive()
                 && (held == Some(Some(seat))
-                    || p.attack.is_some()
-                    || b.brain.reaction_offered(
-                        i32::from(p.command),
-                        i32::from(p.group),
-                        b.assets.default_groups,
-                    ))
+                    || on
+                        && (p.attack.is_some()
+                            || b.brain.reaction_offered(
+                                i32::from(p.command),
+                                i32::from(p.group),
+                                b.assets.default_groups,
+                            )))
         });
         let taken = offered && held.is_none_or(|who| who == Some(seat));
         if taken {
@@ -649,6 +951,7 @@ mod tests {
             .enumerate()
             .map(|(n, ask)| Asked {
                 serial: n as u32,
+                age: n as u8,
                 seat: 2,
                 actor: 9,
                 object: 0x2a,
@@ -665,6 +968,41 @@ mod tests {
         assert_eq!(Ask::get(&mut Reader::new(&[200])), None);
     }
 
+    /// No number of another game's sends him further in a tick than his walls
+    /// are swept for in no time.
+    #[test]
+    fn a_move_from_another_game_has_an_end() {
+        assert_eq!(step([3., -4., 0.]), [3., -4., 0.]);
+        let far = step([0., 3e4, -4e4]);
+        assert!((far[1] - 600.).abs() < 0.1 && (far[2] + 800.).abs() < 0.1);
+        for v in [f32::MAX, f32::INFINITY, f32::NAN] {
+            assert_eq!(step([v, 0., 0.]), [0.; 3]);
+        }
+        let heard = |ask: Ask| {
+            let mut w = Writer::default();
+            ask.put(&mut w);
+            Ask::get(&mut Reader::new(&w.into_bytes()))
+        };
+        assert_eq!(heard(Ask::Move([1e30; 3])), Some(Ask::Move([0.; 3])));
+        assert_eq!(heard(Ask::Rise(1e30)), Some(Ask::Rise(FURTHEST)));
+        let jump = |h, s| Ask::Jump([0., 0., 1.], h, s);
+        assert_eq!(heard(jump(1e30, -1e30)), Some(jump(WORLD, -FURTHEST)));
+        assert_eq!(
+            heard(Ask::Place([1e30, 5., -1e30])),
+            Some(Ask::Place([WORLD, 5., -WORLD]))
+        );
+    }
+
+    /// Made-up actors do not fill this game's memory.
+    #[test]
+    fn the_newest_of_each_lane_are_no_more_than_so_many() {
+        let mut o = Order::default();
+        for actor in 0..3 * LANES as u32 {
+            assert_eq!(o.newest(actor, 1, Ask::LetGo).len(), 1);
+            assert!(o.0.len() <= LANES);
+        }
+    }
+
     #[test]
     fn only_the_player_it_is_engaged_with_may_take_its_commands() {
         let r = Reactions {
@@ -678,6 +1016,7 @@ mod tests {
                 attack: None,
             }],
             records: [Some(7), None, None, None, None, None, None, None],
+            off: false,
         };
         let at = Vec3::new(100., 0., 0.);
         let free = Drawn::of(&r, 2, at);
@@ -697,6 +1036,88 @@ mod tests {
     }
 
     #[test]
+    fn of_two_asks_for_one_thing_the_newer_stands() {
+        let mut o = Order::default();
+        let capture = Ask::Capture {
+            object: 1,
+            slots: vec![(253, 0.)],
+            then: vec![],
+        };
+        assert_eq!(o.newest(5, 10, Ask::LetGo), [Ask::LetGo]);
+        assert!(o.newest(5, 8, capture.clone()).is_empty(), "he was let go");
+        assert!(o.newest(5, 9, Ask::Place([0.; 3])).is_empty());
+        assert_eq!(o.newest(6, 8, capture.clone()), [capture]);
+        assert_eq!(o.newest(5, 11, Ask::Place([0.; 3])).len(), 1);
+        // The menu given back, then late word that it was taken.
+        assert_eq!(o.newest(5, 21, Ask::Menu(1)).len(), 1);
+        assert!(o.newest(5, 20, Ask::Menu(0)).is_empty());
+        assert_eq!(o.newest(5, 20, Ask::Menu(3)).len(), 1);
+        // A steps' and an HP's each count.
+        for n in [31, 30] {
+            assert_eq!(o.newest(5, n, Ask::Hp(-3)).len(), 1);
+        }
+        // Every group let go, after word of a newer lock.
+        assert_eq!(o.newest(5, 42, Ask::Group(true, 3)).len(), 1);
+        let rest = o.newest(5, 41, Ask::Group(false, 0));
+        assert_eq!(rest.len(), 30);
+        assert!(!rest.contains(&Ask::Group(false, 3)));
+        assert!(o.newest(5, 40, Ask::Group(true, 1)).is_empty());
+        assert_eq!(
+            o.newest(5, 43, Ask::Group(false, 0)),
+            [Ask::Group(false, 0)]
+        );
+    }
+
+    #[test]
+    fn a_late_ask_is_done_while_it_is_of_use() {
+        let motion = Ask::Motion(5, 2.);
+        assert!(in_time(&motion, 30, false) && !in_time(&motion, 31, false));
+        assert!(
+            in_time(&motion, 70, true),
+            "it ends the hold he is still in"
+        );
+        assert!(!in_time(&Ask::Move([0.; 3]), 13, true));
+        assert!(!in_time(&Ask::Show(6, On::Sora, [0, 60]), 31, false));
+        for always in [
+            Ask::LetGo,
+            Ask::Menu(1),
+            Ask::Hp(-3),
+            Ask::Show(4, On::None, [0; 2]),
+        ] {
+            assert!(in_time(&always, 200, false));
+        }
+    }
+
+    /// A second's drop loses no ask; where he is put each tick is said once.
+    #[test]
+    fn asks_go_again_in_their_share_and_order() {
+        let mut q = Queue::new();
+        let asked = |serial, ask| Asked {
+            serial,
+            age: 0,
+            seat: 2,
+            actor: 9,
+            object: 0x2a,
+            ask,
+        };
+        for n in 0..30u32 {
+            add(&mut q, 100, asked(n, Ask::Hp(n as i32)));
+        }
+        let mut heard = std::collections::BTreeSet::new();
+        for tick in 100..180u64 {
+            add(&mut q, tick, asked(1000 + tick as u32, Ask::Place([0.; 3])));
+            let now = sent_of(&mut q, tick, 200, 0);
+            assert!(now.is_sorted_by_key(|a| a.serial));
+            let places = now.iter().filter(|a| matches!(a.ask, Ask::Place(_)));
+            assert_eq!(places.count(), 1);
+            if tick >= 160 {
+                heard.extend(now.iter().map(|a| a.serial).filter(|&n| n < 30));
+            }
+        }
+        assert_eq!(heard.len(), 30);
+    }
+
+    #[test]
     fn a_capture_is_due_until_his_game_shows_it() {
         let ask = Ask::Capture {
             object: 1,
@@ -708,5 +1129,53 @@ mod tests {
         assert_eq!(capture_due(1002, 77, Some(254)), Some(253));
         assert_eq!(capture_due(1003, 77, Some(253)), None);
         assert_eq!(capture_due(1004, 77, None), None);
+    }
+
+    #[test]
+    fn what_a_script_left_on_is_taken_back() {
+        let of = |asks: &[Ask]| {
+            let mut left = LeftOn::default();
+            asks.iter().for_each(|a| left.note(a));
+            left
+        };
+        let show = |n| Ask::Show(n, On::None, [0; 2]);
+        let on = [
+            Ask::Menu(0),
+            Ask::Group(true, 3),
+            Ask::Image(true),
+            Ask::Deck(Some(2)),
+            Ask::Show(0, On::Sora, [0; 2]),
+            show(1),
+        ];
+        let back = of(&on).undo();
+        assert_eq!(back.len(), on.len());
+        for a in [
+            Ask::Menu(1),
+            Ask::Group(false, 3),
+            Ask::Image(false),
+            Ask::Deck(None),
+            show(0),
+        ] {
+            assert!(back.contains(&a), "{a:?}");
+        }
+        assert!(back.iter().any(|a| matches!(a, Ask::Show(2, ..))), "white");
+        assert!(matches!(of(&[show(3)]).undo()[..], [Ask::Show(4, ..)]));
+        // Taken back by the script itself, nothing is left to do.
+        let mut all = on.to_vec();
+        all.extend(back);
+        assert_eq!(of(&all), LeftOn::default());
+        assert!(!of(&[Ask::Menu(0), Ask::Menu(2)]).undo().is_empty());
+        assert_eq!(
+            of(&[Ask::Group(true, 0), Ask::Group(true, 5)]).undo().len(),
+            1
+        );
+        // He is caught until his own motion or a fall.
+        let catch = Ask::Capture {
+            object: 7,
+            slots: vec![(1, 0.)],
+            then: vec![],
+        };
+        assert_eq!(of(std::slice::from_ref(&catch)).caught, Some(7));
+        assert_eq!(of(&[catch, Ask::Motion(0, 4.)]).caught, None);
     }
 }

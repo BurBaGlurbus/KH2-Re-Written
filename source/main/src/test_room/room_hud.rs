@@ -45,8 +45,10 @@ pub fn hud_tick(
     }
     // Test-room aids for Drive forms: F11 refills the gauge
     // (FUN_1403c2020), F12 lets the missing party count as present.
+    // (Not in a duel, nor F6.)
+    let aids = !game.versus;
     if game.unattended.autoplay.is_none() && game.drive.is_some() {
-        if keys.just_pressed(KeyCode::F11) {
+        if keys.just_pressed(KeyCode::F11) && aids {
             game.sora.player.drive.refill();
         }
         if keys.just_pressed(KeyCode::F12)
@@ -64,7 +66,7 @@ pub fn hud_tick(
     if game.enemy.is_some() {
         // Combat drives HP; F6 refills it.
         let v = &mut game.sora.vitals;
-        if keys.just_pressed(KeyCode::F6) {
+        if keys.just_pressed(KeyCode::F6) && aids {
             v.hp = v.target.max_hp;
         }
         s.hp = v.hp;
