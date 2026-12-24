@@ -596,7 +596,7 @@ ones; for those, `mod.json`'s `"api"` is what makes the game say "made for a new
 SDK: `kh2mod::api_minor()`.
 
 #### `game_version() -> i32` — 1.13
-The game's own version as `major << 16 | minor << 8 | patch` (1.1.0 is `0x010100`). For a
+The game's own version as `major << 16 | minor << 8 | patch` (1.2.0 is `0x010200`). For a
 log line or a bug report; decide what the mod may call from the host API version, not from
 this. SDK: `kh2mod::game_version() -> (u8, u8, u8)`.
 
