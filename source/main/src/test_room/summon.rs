@@ -1330,8 +1330,10 @@ fn gain_exp(game: &mut Game, bars: i32, tick: u64) {
         player::forms::summon_exp(level, exp, bars, &src.fmlv, summon_cap(&owned), false);
     game.save.base.set_u8(SUMMON_LEVEL, new_level);
     game.save.base.set_u32(SUMMON_EXP, new_exp.max(0) as u32);
-    game.event(serde_json::json!({"event":"summon_exp","tick":tick,"bars":bars,
-        "level":new_level,"exp":new_exp,"ups":ups}));
+    game.event(
+        serde_json::json!({"event":"summon_exp","tick":tick,"bars":bars,
+        "level":new_level,"exp":new_exp,"ups":ups}),
+    );
     if ups.is_empty() {
         return;
     }

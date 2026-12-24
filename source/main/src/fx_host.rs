@@ -67,6 +67,26 @@ pub struct ModelTarget<'a> {
     pub label: &'static str,
 }
 
+/// A model's first matrix places it on screen. Its optional second
+/// matrix supplies the depth used for occlusion. Keep the same projected
+/// x/y by moving along the view ray before returning to scene space.
+fn model_point(a: &Mat, b: Option<&Mat>, v: [i16; 3]) -> [f32; 3] {
+    let vertex = [v[0] as f32, v[1] as f32, v[2] as f32, 1.];
+    let [x, y, z, _] = ::effect::math::apply(a, vertex);
+    if let Some(depth) = b
+        && z > f32::EPSILON
+    {
+        let corrected = ::effect::math::apply(depth, vertex)[2];
+        // Leave clipping at the eye to the GPU. A correction crossing
+        // the eye would invert the triangle or divide by zero.
+        if corrected > 0. && corrected.is_finite() && corrected != z {
+            let scale = corrected / z;
+            return [x * scale, y * scale, corrected];
+        }
+    }
+    [x, y, z]
+}
+
 /// One effect model draw into its batches: the vertices through `scene`,
 /// the texture page from the effect's mask, VS 005's colour
 /// (sat(vertex/255 · part/128) · 255/128).
@@ -105,8 +125,7 @@ pub fn model(
             Some(o) => o.get(i as usize).copied(),
             None => dpd.vertex(d.model, i),
         }?;
-        let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-        Some(scene([p[0], p[1], p[2]]))
+        Some(scene(model_point(&d.a, d.b.as_ref(), v)))
     };
     let blend = Blend::of(model_alpha(header.alpha, d.mode));
     let repeat = header.flags & 4 != 0;
@@ -152,6 +171,24 @@ pub fn model(
                 });
                 batch.colors.push(out);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_matrix_moves_effect_without_displacing_its_projection() {
+        let a = Mat4::from_translation(Vec3::new(0., 0., 100.)).to_cols_array_2d();
+        let b = Mat4::from_translation(Vec3::new(8., -6., 90.)).to_cols_array_2d();
+        let vertex = [20, -10, 0];
+        assert_eq!(model_point(&a, None, vertex), [20., -10., 100.]);
+        assert_eq!(model_point(&a, Some(&b), vertex), [18., -9., 90.]);
+        for z in [-101, -100, -95] {
+            let v = [20, -10, z];
+            assert_eq!(model_point(&a, Some(&b), v), model_point(&a, None, v));
         }
     }
 }

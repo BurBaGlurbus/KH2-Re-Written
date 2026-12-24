@@ -1070,6 +1070,7 @@ impl Runtime {
                     stream: Arc::new(Mutex::new(Stream::default())),
                     settings: Arc::new(Mutex::new(values)),
                     api: m.spec.api,
+                    title_entry: m.spec.title_entry.clone(),
                     state: State::Off,
                 }
             })
@@ -1082,6 +1083,10 @@ impl Runtime {
     pub fn tick(&mut self, _snapshot: &Arc<Snapshot>) {}
 
     pub fn tick_off_field(&mut self, _snapshot: &Arc<Snapshot>) {}
+
+    pub fn send_event(&mut self, _slot: usize, _event: frame::Event) {}
+
+    pub fn set_need(&mut self, _slot: usize, _id: &str, _path: PathBuf) {}
 
     pub fn requests(&mut self) -> impl Iterator<Item = (usize, &mut Requests)> {
         std::iter::empty()
