@@ -35,8 +35,8 @@ template, three working examples and the build steps.
 3. Target `wasm32-unknown-unknown` with the kit's workspace (`modding/`); no WASI, no
    threads, no files, no clock and no sockets of the operating system inside a mod (a
    crate that opens one fails). The only network is the host API's `net` group: UDP
-   over IPv4 to and from the player's own network (LAN), never the internet. Pure-Rust
-   crates that do not need the operating system are fine.
+   over IPv4 to and from the player's own network (LAN), or a VPN this PC is on, never
+   the internet. Pure-Rust crates that do not need the operating system are fine.
 4. List in `mod.json` `"permissions"` every group whose functions the mod calls, and no
    others; the game refuses a module that imports a function of an unlisted group.
 5. Keep `tick` under the time limit (16 ms by default): heavy work goes in `init`.

@@ -422,6 +422,9 @@ struct WorldMap {
     /// A decided landing waits for its fade to black (FUN_140156520 mode 1,
     /// FUN_1401563f0) before the jump.
     leaving: Option<world_state::Target>,
+    /// The programs a code mod named for the landing it asked for (host API
+    /// 1.21 `travel_program`).
+    leaving_by: Option<[i16; 3]>,
     /// FUN_1403a92c0's map-attribute contact: the last wall polygon taken
     /// (+0x37c, 0xffff none), the ticks it stays latched (+0x37d) and the
     /// knock-slide the contact gave (obj+0xd24).
@@ -789,6 +792,7 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
             world,
             area,
             entrance,
+            programs,
         }) = code_mods::session::take_travel(|t| {
             matches!(t, code_mods::session::Travel::Area { .. })
         })
@@ -796,7 +800,8 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
         let tick = wm.tick;
         wm.log
             .push(serde_json::json!({"event":"mod_travel","tick":tick,
-            "world":world,"area":area,"entrance":entrance}));
+            "world":world,"area":area,"entrance":entrance,"programs":programs}));
+        wm.leaving_by = (programs != code_mods::session::OWN_PROGRAMS).then_some(programs);
         wm.fade.fade_out(15, false);
         wm.leaving = Some(world_state::Target {
             world,
@@ -1730,7 +1735,10 @@ fn finish(
             );
             if let Some(h) = &wm.field {
                 let image = landing_image(&wm, h, t, camp.0.as_ref());
-                println!("{}", start_field(h, t, wm.autoplay.is_some(), &image));
+                println!(
+                    "{}",
+                    start_field(h, (t, wm.leaving_by), wm.autoplay.is_some(), &image)
+                );
             }
         }
         exit.write(AppExit::Success);

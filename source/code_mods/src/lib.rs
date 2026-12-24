@@ -1034,6 +1034,8 @@ impl Runtime {
                 && let Some(stop) = run.stop.clone()
             {
                 let host = run.store.data_mut();
+                // (What it sends to say goodbye is not of its last tick.)
+                host.net.begin_tick();
                 host.call_allowed = Duration::from_millis(STOP_MS);
                 host.call_started = Instant::now();
                 run.store.set_epoch_deadline(STOP_MS * EPOCHS_PER_MS);

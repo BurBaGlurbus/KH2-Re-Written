@@ -431,7 +431,7 @@ pub fn tick(
         c.picture_sheets.insert(id, sheet);
     }
     // (A blow that fells him in another player's fight puts the shop away.)
-    let fell = game.sora.player.dead() && super::other_players::here(game);
+    let fell = game.sora.player.dead() && super::other_players::lies_on(game);
     if screen.done() || fell {
         let Some(screen) = c.shop.take() else {
             return false;

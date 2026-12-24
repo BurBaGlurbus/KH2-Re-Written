@@ -27,6 +27,8 @@ mod v1_18;
 mod v1_19;
 #[cfg(feature = "runtime")]
 mod v1_20;
+#[cfg(feature = "runtime")]
+mod v1_21;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
 pub use v1_17_limits::*;
@@ -526,6 +528,12 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("camp_page_state", Group::Hud),
     ("camp_page_close", Group::Hud),
     ("other_body", Group::Players),
+    ("players_fall_waits", Group::Players),
+    ("net_vpn_ip", Group::Net),
+    ("travel_program", Group::Session),
+    ("area_programs", Group::Session),
+    ("travel_cancel", Group::Session),
+    ("story_on", Group::Session),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -989,6 +997,12 @@ pub const ADDED: &[(&str, u32)] = &[
     ("camp_page_state", 20),
     ("camp_page_close", 20),
     ("other_body", 20),
+    ("players_fall_waits", 21),
+    ("net_vpn_ip", 21),
+    ("travel_program", 21),
+    ("area_programs", 21),
+    ("travel_cancel", 21),
+    ("story_on", 21),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2728,6 +2742,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     v1_18::link(linker, m)?;
     v1_19::link(linker, m)?;
     v1_20::link(linker, m)?;
+    v1_21::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -3029,7 +3044,7 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         "net_recv",
         |mut c: C<'_>, handle: i32, out: i32, cap: i32, from: i32| -> Result<i32> {
             let mut buf = vec![0u8; net::PACKET];
-            let got = match c.data().net.recv(handle, &mut buf) {
+            let got = match c.data_mut().net.recv(handle, &mut buf) {
                 Ok(g) => g,
                 Err(None) => return Ok(ERR_ARG),
                 Err(Some(_)) => return Ok(ERR_IO),
@@ -3065,23 +3080,14 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         m,
         "travel",
         |_c: C<'_>, world: i32, area: i32, entrance: i32| {
-            let (Ok(world), Ok(area), Ok(entrance)) = (
-                u8::try_from(world),
-                u8::try_from(area),
-                u8::try_from(entrance),
-            ) else {
+            let Some((world, area, entrance)) = session::place(world, area, entrance) else {
                 return ERR_ARG;
             };
-            // The game's worlds and every made world there is (numbered
-            // from `GAME_COUNT` up, as `world_find` gives them). Numbers
-            // below 0x20 were always taken (1.6), so they still are.
-            if (world >= 0x20 && usize::from(world) >= data::worlds::count()) || area == 0xff {
-                return ERR_ARG;
-            }
             session::ask_travel(Travel::Area {
                 world,
                 area,
                 entrance,
+                programs: session::OWN_PROGRAMS,
             });
             0
         },

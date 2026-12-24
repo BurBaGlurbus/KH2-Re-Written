@@ -1359,8 +1359,8 @@ as through a door, and from the world map as a landing.
 ## Packets between games on one network (`net`)
 
 Needs `"api": "1.6"`. A mod has UDP only, and only to and from addresses of the player's
-own network (LAN): a packet to anywhere else is refused, so there is no server on the
-internet to reach. The Mods screen tells the player the mod uses the network.
+own network (LAN), or of a VPN this PC is on (1.21): a packet to anywhere else is refused,
+so there is no server on the internet to reach. The Mods screen tells the player the mod uses the network.
 
 ```rust
 // in init

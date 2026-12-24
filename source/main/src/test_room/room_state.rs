@@ -280,11 +280,15 @@ pub struct WorldSignals {
     pub answer_signal: Option<i32>,
     /// A Coliseum cup's Yes (FUN_14030a3b0): battle program, entrance.
     pub answer_jump: Option<(u16, u8)>,
-    /// The other world a door is fading out to.
-    pub door_out: Option<(u8, u8, u8)>,
+    /// The other world a door is fading out to, and the map, battle and
+    /// event programs to enter it by (-1: the story's own).
+    pub door_out: Option<((u8, u8, u8), [i16; 3])>,
     pub mission_signals: Vec<(i32, i32)>,
     /// The map groups the scripts showed or hid (1:36 / 1:37), in order.
     pub map_groups: Vec<(u8, bool)>,
+    /// The groups they have shown and hidden in this load of the room, a bit
+    /// each, for a party's other players (`shared_enemies::RoomShows`).
+    pub script_groups: [u64; 2],
     /// The tutorial windows the mission's script asked for (1:296), for
     /// `field_tutorial::tick` to open.
     pub tutorials: Vec<u32>,

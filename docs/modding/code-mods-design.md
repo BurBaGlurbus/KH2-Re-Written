@@ -23,7 +23,7 @@ its code reads (host API 1.13). It installs and turns on and off the same way.
 
 A program compiled to WebAssembly (`wasm32-unknown-unknown`), run by the game inside a
 sandbox. The program sees nothing of the computer: no files, no network but the
-player's own LAN (the `net` group, 1.6, never the internet), no other programs, no
+player's own LAN and a VPN the PC is on (the `net` group, 1.6, never the internet), no other programs, no
 clock. It sees only what the game hands it through the **host API**: the
 pad and keys, Sora's state, the room's collision, the camera, a HUD canvas, a sound
 output, a private cache folder, and files the player chose for it. That is the whole
@@ -131,9 +131,9 @@ which can also be written by hand.
 | `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3); read Sora's numbers and what he wears, fill the Drive gauge (1.13); read each spell's level, the Drive forms' and the summons' levels, set a spell's level (1.14). The Mods screen warns about it |
 | `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14); start one of an enemy's acts or motions, hold it still, turn it on a party member (1.18) |
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
-| `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
-| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20) |
+| `net` | UDP packets to and from games on the player's own network, or on a VPN this PC is on (1.21), only; never the internet (1.6). The Mods screen warns about it |
+| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7), read a room's programs and enter one by them, take a travel back, and know a story game from the sandbox (1.21) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20); a fallen Sora who waits for the others in another room (`players_fall_waits`, 1.21) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
@@ -315,8 +315,9 @@ Named here so no one looks for them; each would be a later API version:
   world map draw their HUD and play their sound.
 - The internet. The `net` group (1.6) is UDP over IPv4 to and from the player's own
   network only: private ranges (10.x, 172.16 to 172.31, 192.168.x), link-local
-  (169.254.x), loopback and broadcast. A public address, a VPN's shared range
-  (100.64.0.0/10), TCP, IPv6 and names (DNS) are not reached, so a mod cannot reach a
+  (169.254.x), loopback and broadcast; from 1.21 also a VPN's own range (Hamachi 25.x,
+  Radmin VPN 26.x, Tailscale 100.64.0.0/10), only while this PC is on that VPN itself. A
+  public address, TCP, IPv6 and names (DNS) are not reached, so a mod cannot reach a
   server or report on the player. By design (burba), not a gap.
 - Talking between mods: by design (burba, 2026-11-29), not a gap.
 - File Explorer's picker on Linux and Android: there the launcher browses for a `needs`

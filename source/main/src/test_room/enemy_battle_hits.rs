@@ -116,57 +116,6 @@ struct Volume {
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
-/// Volume keys of other players' Soras' blows (`friend_volumes`): this bit,
-/// their slot, then their own Keyblade key. [rewrite design: the original
-/// has one Sora]
-const FRIEND_KEY: u64 = 1 << 53;
-
-fn is_friend(v: &Volume) -> bool {
-    v.key & FRIEND_KEY != 0 && v.magic.is_none()
-}
-
-/// Other players' Soras' Keyblade and body blows this tick (host API 1.7
-/// `players`; KHC's rivals strike as Sora does, `sora_volumes` on the
-/// rival swapped in): they strike the objects this game's enemies' scripts
-/// made, with this Sora's numbers, and feed none of his combo, Drive or HP.
-/// The enemies themselves take the blows his own game lands on them
-/// (`shared_fight`). None in a duel.
-fn friend_volumes(game: &mut Game) -> Vec<Volume> {
-    let mut out = Vec::new();
-    if game.versus || game.enemy.is_none() {
-        return out;
-    }
-    let mut rivals = std::mem::take(&mut game.rivals);
-    for r in rivals
-        .iter_mut()
-        .filter(|r| r.control == super::rival::Control::Remote && r.fighter.vitals.hp > 0)
-    {
-        let (slot, started) = (r.slot, r.started);
-        super::rival::swap(game, r);
-        let p = &game.sora.player;
-        if let (Some(rt), Some(&clip)) = (game.enemy.as_mut(), game.poses.get(&p.pose_key())) {
-            let frame = p.motion_frame(&game.clips) as usize;
-            let volumes = sora_volumes(
-                rt,
-                &game.clip_poses[clip],
-                frame,
-                Vec3::from_array(p.position),
-                Quat::from_rotation_y(p.yaw),
-                started,
-                &game.sora_record.sora_attack,
-            );
-            let tag = FRIEND_KEY | (u64::from(slot) << 48);
-            out.extend(volumes.into_iter().map(|mut v| {
-                v.key = tag | (v.key & ((1 << 48) - 1));
-                v
-            }));
-        }
-        super::rival::swap(game, r);
-    }
-    game.rivals = rivals;
-    out
-}
-
 /// The places of the weapons a hit sound can play at this tick: Sora's two
 /// Keyblade slots and each member's slot-0 weapon.
 struct Weapons {
@@ -627,7 +576,18 @@ fn reaches_team(v: &Volume, row: &battle_tables::Attack, team: i32) -> bool {
     let mask = v
         .teams
         .unwrap_or_else(|| attack_mask(row.team, super::enemy_script::SORA_TEAM.into()));
-    v.only_actor.is_some() || matches!(row.kind, 5 | 6) || team_in(mask, team)
+    v.only_actor.is_some() || heals(row) || team_in(mask, team)
+}
+
+/// ATKP types 5 and 6 heal, and ask no team.
+fn heals(row: &battle_tables::Attack) -> bool {
+    matches!(row.kind, 5 | 6)
+}
+
+/// What Sora strikes with leaves an object of `team` out, as the allies of
+/// the battle rooms (`reaches_team`).
+pub fn sora_spares(team: i32) -> bool {
+    !team_in(attack_mask(0, super::enemy_script::SORA_TEAM.into()), team)
 }
 
 /// FUN_1403cf830's team mask (+0x39) for an ATKP row of `row_team` its owner
@@ -941,6 +901,7 @@ fn actor_aim_and_prizes(
         for (kind, count, at) in std::mem::take(&mut a.prize_orbs) {
             if shared {
                 note_reward(
+                    tick,
                     actor.id,
                     at,
                     What::Orbs {
@@ -1016,7 +977,7 @@ fn actor_aim_and_prizes(
     let rates = party_room::prize_rates(&player.abilities, party);
     for (prize, at) in scatter {
         if shared {
-            note_reward(actor.id, at, What::Prize(prize));
+            note_reward(tick, actor.id, at, What::Prize(prize));
         }
         let from = over_floor(world, at);
         // FUN_1403dc170 ends with the Coliseum prize's scoring and prizes.
@@ -1077,7 +1038,8 @@ fn actor_aim_and_prizes(
             .map_or(Vec3::from_array(battle.brain.position()), |s| s.centre);
         let (exp, character) = (battle.assets.exp, battle.assets.character);
         if shared {
-            note_reward(actor.id, at.to_array(), What::Defeat { exp, character });
+            let what = What::Defeat { exp, character };
+            note_reward(tick, actor.id, at.to_array(), what);
         }
         give_kill(
             (rt, vitals, drive, defeated_keys, log),
@@ -1274,7 +1236,6 @@ fn outgoing_contact(
                     .insert((v.key, sphere), *centre)
             };
             if v.guard
-                || is_friend(v)
                 || v.from_actor == Some(actor)
                 || v.only_actor.is_some_and(|only| only != actor)
                 || !reaches_team(v, &rt.steps[&(v.atkp, v.sub)][0], battle.brain.team())
@@ -1515,11 +1476,7 @@ fn actor_takes_hit(
                     direction: direction.to_array(),
                     effect: rows[row].hit_effect,
                     random: rows[row].hit_effect_random,
-                    container: match container_of(&v, &rows[row]) {
-                        HitContainer::Second => 1,
-                        HitContainer::Own => 2,
-                        _ => 0,
-                    },
+                    container: container_number(container_of(&v, &rows[row])),
                     context: context as u8,
                     zero,
                     hit_sound: rows[row].hit_sound,
@@ -1531,6 +1488,7 @@ fn actor_takes_hit(
                     },
                     object: battle.assets.object_id,
                     damage: damage.unwrap_or(-1),
+                    age: 0,
                 },
             );
             hit_feedback(
@@ -1612,7 +1570,8 @@ fn actor_takes_hit(
 
 /// [Rewrite design] A blow another player's own game landed on this enemy
 /// (`shared_fight`; his record of it counted the hit): it takes it with his
-/// numbers, and it is seen and heard here as this Sora's own are.
+/// numbers, and it is seen and heard here as this Sora's own are. False when
+/// it did not, and his game is told no more of it.
 fn actor_takes_blow(
     cx: &mut Hits<'_>,
     actor: &mut ActorRef<'_>,
@@ -1620,18 +1579,18 @@ fn actor_takes_blow(
     others: [&mut [GalleryActor]; 2],
     slot: u8,
     blow: &super::shared_fight::Blow,
-) {
+) -> bool {
     if !battle.brain.strikable()
         || cx.rt.mod_untouchable.contains(&actor.id)
         || !ensure_attack_rows(cx.rt, blow.atkp, blow.sub)
     {
-        return;
+        return false;
     }
     let Some(row) = cx.rt.steps[&(blow.atkp, blow.sub)]
         .get(usize::from(blow.row))
         .copied()
     else {
-        return;
+        return false;
     };
     let gate = battle.brain.hit_gate();
     let direction = Vec3::from_array(blow.direction);
@@ -1681,6 +1640,7 @@ fn actor_takes_blow(
             },
             object: battle.assets.object_id,
             damage: damage.unwrap_or(-1),
+            age: 0,
         };
         super::shared_enemies::strike_shown(
             &struck,
@@ -1691,7 +1651,7 @@ fn actor_takes_blow(
         super::shared_enemies::note_struck(cx.tick, struck);
     }
     let Some(damage) = damage else {
-        return;
+        return !gate.ignores;
     };
     opponent_orbs(cx, actor.id, battle.brain.position(), row.reaction);
     note_pool(battle, blow.parts);
@@ -1716,7 +1676,125 @@ fn actor_takes_blow(
         cx.log,
         serde_json::json!({"event":"gallery_friend_hit","tick":cx.tick,"actor":actor.id,"slot":slot,"serial":blow.serial,"atkp":blow.atkp,"sub":blow.sub,"damage":damage,"hp":battle.brain.hp(),"step":blow.row,"parts":blow.parts}),
     );
+    !gate.ignores
 }
+
+/// [Rewrite design] One on an object this enemy's script made, as his own
+/// game drew it (`drawn_made_take_hits`): `script_objects_take_hits`' part
+/// once the record has counted the hit. (The enemy may be hidden while they
+/// fly.)
+fn made_takes_blow(
+    cx: &mut Hits<'_>,
+    actor: &ActorRef<'_>,
+    battle: &mut super::enemy_battle::BattleActor,
+    made: u32,
+    slot: u8,
+    blow: &super::shared_fight::Blow,
+) {
+    if cx.rt.mod_untouchable.contains(&actor.id) || !ensure_attack_rows(cx.rt, blow.atkp, blow.sub)
+    {
+        return;
+    }
+    let rows = &cx.rt.steps[&(blow.atkp, blow.sub)];
+    let Some(row) = rows.get(usize::from(blow.row)).copied() else {
+        return;
+    };
+    let super::enemy_battle::Brain::Script(brain) = &mut battle.brain else {
+        return;
+    };
+    // (It may have ended while the blow was on its way.)
+    if !brain.made_targets().iter().any(|t| t.id == made) {
+        return;
+    }
+    let gate = brain
+        .made_hit_gate(made)
+        .unwrap_or(super::enemy_battle::HitGate::OPEN);
+    brain.hit_made(
+        made,
+        &enemy::damage::Hit {
+            direction: blow.direction,
+            high: false,
+            attack: &params_of(&row),
+            attacker: &blow.attacker,
+            difficulty: cx.rt.difficulty,
+            param_id: u32::from(blow.atkp),
+            revenge: row.revenge,
+            tr_reaction: row.tr_reaction,
+            pool: 0,
+            by_leader: !blow.member,
+            by_party: blow.member,
+        },
+    );
+    if !gate.ignores {
+        let struck = made_struck(
+            &row,
+            &gate,
+            true,
+            (blow.contact, blow.direction),
+            blow.container,
+        );
+        let struck = super::shared_enemies::Struck {
+            by: Some(slot),
+            id: actor.id as u32,
+            ..struck
+        };
+        super::shared_enemies::strike_shown(
+            &struck,
+            (actor.id, actor.position),
+            cx.sound_at,
+            cx.effect_queue,
+        );
+        super::shared_enemies::note_struck(cx.tick, struck);
+    }
+    event(
+        cx.log,
+        serde_json::json!({"event":"made_object_hit","tick":cx.tick,"actor":actor.id,"object":made,
+            "atkp":blow.atkp,"slot":slot,"serial":blow.serial}),
+    );
+}
+
+/// How a hit on an object a script made is seen and heard in the other
+/// players' games: as `hit_feedback` has it here, by its own entry being
+/// untracked with no damage effect.
+fn made_struck(
+    row: &battle_tables::Attack,
+    gate: &super::enemy_battle::HitGate,
+    counted: bool,
+    (contact, direction): ([f32; 3], [f32; 3]),
+    container: u8,
+) -> super::shared_enemies::Struck {
+    super::shared_enemies::Struck {
+        serial: 0,
+        by: None,
+        blow: 0,
+        id: 0,
+        contact,
+        direction,
+        effect: row.hit_effect,
+        random: row.hit_effect_random,
+        container,
+        context: gate.context(counted) as u8,
+        zero: gate.zero(row.element),
+        hit_sound: row.hit_sound,
+        reaction: row.reaction,
+        damage_effect: 0,
+        object: UNTRACKED_OBJECT,
+        damage: -1,
+        age: 0,
+    }
+}
+
+/// A container by its number between the games (`Struck::container`).
+fn container_number(c: HitContainer) -> u8 {
+    match c {
+        HitContainer::Second => 1,
+        HitContainer::Own => 2,
+        _ => 0,
+    }
+}
+
+/// Ticks after which what an attack did is no more for its owner to act on.
+const REPORT_LATE: u8 = 30;
 
 /// [Rewrite design] What another player's own game made of one of this
 /// actor's attacks on him (`shared_fight`), `from` where he (`seat`) is shown
@@ -1735,6 +1813,23 @@ fn actor_hears(
         return;
     };
     let script_slot = super::shared_fight::slot_of(report);
+    // (Of one it hears of long after, as after a drop of the network, its
+    // script's attack still landed, but there is nothing to follow up.)
+    if report.age > REPORT_LATE {
+        match (report.met, script_slot) {
+            (Met::Reached { direct: false, .. }, Some(slot)) => {
+                battle.brain.mark_script_attack(slot);
+            }
+            (Met::Turned { guard, .. }, Some(slot)) => {
+                let passes = rows[0].refact_self == 2;
+                battle
+                    .brain
+                    .mark_script_attack_reflected(slot, guard.0, passes);
+            }
+            _ => {}
+        }
+        return;
+    }
     let contact = from + Vec3::from_array(report.at);
     match report.met {
         Met::Reached {
@@ -1791,7 +1886,7 @@ fn actor_hears(
             }
             // (FUN_1403d2140: an attack a script made tells its own callback
             // only, never its owner.)
-            if script_slot.is_none() {
+            if report.slot.is_none() {
                 turned_back(battle, actor.error, &rows[0], guard.0);
             }
         }
@@ -1813,7 +1908,6 @@ fn drawn_takes_hit(
     (id, at, yaw): (u64, Vec3, f32),
     fight: &mut super::shared_fight::DrawnFight,
 ) {
-    fight.record.tick(1., false);
     let volumes = cx.volumes;
     let mut met = None;
     for v in volumes {
@@ -1825,9 +1919,9 @@ fn drawn_takes_hit(
                 fight.previous.insert((v.key, sphere), centre)
             };
             if v.guard
-                || is_friend(v)
                 || v.only_actor.is_some()
                 || v.teams.is_some()
+                || (fight.ally && !heals(&cx.rt.steps[&(v.atkp, v.sub)][0]))
                 || !fight.targetable
                 || met.is_some()
                 || fight.record.has(aid)
@@ -1890,28 +1984,28 @@ fn drawn_takes_hit(
         return;
     }
     let holds = combat::reaction_class(rows[row].reaction) == 5;
-    let blow = super::shared_fight::note_blow(super::shared_fight::Blow {
-        serial: 0,
-        actor: fight.host,
-        atkp: v.atkp,
-        sub: v.sub,
-        row: row as u8,
-        high: target.high,
-        parts: target.parts,
-        member: v.member.is_some(),
-        container: match container_of(v, &rows[row]) {
-            HitContainer::Second => 1,
-            HitContainer::Own => 2,
-            _ => 0,
+    let blow = super::shared_fight::note_blow(
+        cx.tick,
+        super::shared_fight::Blow {
+            serial: 0,
+            actor: fight.host,
+            atkp: v.atkp,
+            sub: v.sub,
+            row: row as u8,
+            high: target.high,
+            parts: target.parts,
+            member: v.member.is_some(),
+            container: container_number(container_of(v, &rows[row])),
+            direction: direction.to_array(),
+            contact: (contact - at).to_array(),
+            attacker: v.stats.unwrap_or(cx.vitals.attacker),
+            hold: v
+                .magic
+                .filter(|_| holds)
+                .map(|key| (key as u32, volume_centre.to_array())),
+            made: None,
         },
-        direction: direction.to_array(),
-        contact: (contact - at).to_array(),
-        attacker: v.stats.unwrap_or(cx.vitals.attacker),
-        hold: v
-            .magic
-            .filter(|_| holds)
-            .map(|key| (key as u32, volume_centre.to_array())),
-    });
+    );
     event(
         cx.log,
         serde_json::json!({"event":"drawn_hit","tick":cx.tick,"actor":id,"host_actor":fight.host,"member":v.member,"atkp":v.atkp,"sub":v.sub,"step":row,"parts":target.parts}),
@@ -1948,6 +2042,102 @@ fn drawn_takes_hit(
     {
         m.feedback.hit.push(key);
         m.struck.push((key, id + 1));
+    }
+}
+
+/// [Rewrite design] The objects a drawn enemy's script made in the host's game
+/// under this tick's volumes, as `script_objects_take_hits` has those of this
+/// game's own: what lands is seen and heard here at once, and goes to the
+/// host's game for the object to take.
+fn drawn_made_take_hits(
+    cx: &mut Hits<'_>,
+    (id, at): (u64, Vec3),
+    fight: &mut super::shared_fight::DrawnFight,
+) {
+    let volumes = cx.volumes;
+    let host = fight.host;
+    for m in &mut fight.made {
+        m.record.tick(1., false);
+        let met = volumes
+            .iter()
+            .filter(|v| !v.guard && v.only_actor.is_none() && v.teams.is_none())
+            .filter(|v| !m.record.has(cx.rt.instance_ids[&v.key].0))
+            .find_map(|v| {
+                v.centres.iter().find_map(|&(c, r, ..)| {
+                    let near = |s: &&(Vec3, f32)| c.distance(s.0) <= r + s.1;
+                    Some((v, c, *m.spheres.iter().find(near)?))
+                })
+            });
+        let Some((v, volume_centre, (centre, radius))) = met else {
+            continue;
+        };
+        let rows = cx.rt.steps[&(v.atkp, v.sub)].clone();
+        let (aid, group) = cx.rt.instance_ids[&v.key];
+        let (counted, row) = m
+            .record
+            .hit(aid, group, matches!(rows[0].kind, 5 | 6), |count| {
+                let index = battle_tables::step_index(&rows, count);
+                (index, rows[index].interval)
+            });
+        let direction = Vec3::from_array(combat::strike_direction(
+            volume_strike(v, volume_centre, rows[row].team, cx.sora_at),
+            rows[row].reaction,
+            m.at.to_array(),
+            [m.yaw.sin(), 0., m.yaw.cos()],
+        ));
+        let place = HitPlace {
+            centre: volume_centre,
+            target_centre: centre,
+            radius,
+            height: radius,
+            direction,
+        };
+        let contact = place.contact();
+        if !m.gate.ignores {
+            hit_feedback(
+                v,
+                &rows[row],
+                place,
+                HitFlags {
+                    context: m.gate.context(counted),
+                    zero: m.gate.zero(rows[row].element),
+                    damage_effect: false,
+                },
+                (UNTRACKED_OBJECT, 0),
+                (aid, cx.tick),
+                cx.magic,
+                (cx.sound_at, centre.to_array(), cx.weapons.of(v)),
+                cx.effect_queue,
+                cx.fx_calls,
+            );
+        }
+        if !counted {
+            continue;
+        }
+        super::shared_fight::note_blow(
+            cx.tick,
+            super::shared_fight::Blow {
+                serial: 0,
+                actor: host,
+                atkp: v.atkp,
+                sub: v.sub,
+                row: row as u8,
+                high: false,
+                parts: 0,
+                member: v.member.is_some(),
+                container: container_number(container_of(v, &rows[row])),
+                direction: direction.to_array(),
+                contact: (contact - at).to_array(),
+                attacker: v.stats.unwrap_or(cx.vitals.attacker),
+                hold: None,
+                made: Some(m.id),
+            },
+        );
+        event(
+            cx.log,
+            serde_json::json!({"event":"drawn_made_hit","tick":cx.tick,"actor":id,
+                "host_actor":host,"object":m.id,"atkp":v.atkp}),
+        );
     }
 }
 
@@ -2098,6 +2288,26 @@ fn script_objects_take_hits(
             if !counted {
                 continue;
             }
+            // [Rewrite design] The other players' games show it too.
+            if !gate.ignores {
+                let place = HitPlace {
+                    centre: contact,
+                    target_centre: sphere.0,
+                    radius: sphere.1,
+                    height: sphere.1,
+                    direction,
+                };
+                let from = (place.contact() - actor.position).to_array();
+                let container = container_number(container_of(v, &rows[row]));
+                let ways = (from, direction.to_array());
+                super::shared_enemies::note_struck(
+                    tick,
+                    super::shared_enemies::Struck {
+                        id: actor.id as u32,
+                        ..made_struck(&rows[row], &gate, true, ways, container)
+                    },
+                );
+            }
             let attack = params_of(&rows[row]);
             brain.hit_made(
                 t.id,
@@ -2111,8 +2321,8 @@ fn script_objects_take_hits(
                     revenge: rows[row].revenge,
                     tr_reaction: rows[row].tr_reaction,
                     pool: 0,
-                    by_leader: v.member.is_none() && !is_friend(v),
-                    by_party: v.member.is_some() || is_friend(v),
+                    by_leader: v.member.is_none(),
+                    by_party: v.member.is_some(),
                 },
             );
             event(
@@ -2277,17 +2487,8 @@ fn swings_meet(
     actor: &mut ActorRef<'_>,
     battle: &mut super::enemy_battle::BattleActor,
 ) {
-    let own = |v: &Volume| {
-        !(v.guard
-            || is_friend(v)
-            || v.magic.is_some()
-            || v.member.is_some()
-            || v.from_actor.is_some()
-            || v.only_actor.is_some()
-            || v.teams.is_some())
-    };
     let volumes = cx.volumes;
-    if !volumes.iter().any(own) {
+    if !volumes.iter().any(own_swing) {
         return;
     }
     let at = Vec3::from_array(battle.brain.position());
@@ -2311,10 +2512,19 @@ fn swings_meet(
         if cx.vitals.record.has(ids.0) {
             continue;
         }
+        let shapes: Vec<Swung> = cand
+            .shapes
+            .iter()
+            .map(|&(kind, ordinal, centre, radius, height, forced)| {
+                let last = &battle.contacts.previous;
+                let last = last.get(&(battle.serial, cand.window, ordinal)).copied();
+                (kind, centre, radius, height, forced.or(last))
+            })
+            .collect();
         let met = volumes
             .iter()
             .enumerate()
-            .filter(|(_, v)| own(v))
+            .filter(|(_, v)| own_swing(v))
             .find_map(|(n, v)| {
                 let (aid, _) = cx.rt.instance_ids[&v.key];
                 let known = match cand.script_slot {
@@ -2327,8 +2537,7 @@ fn swings_meet(
                 if known || !clashes(swing, &row, cx.sora_facing, facing, toward) {
                     return None;
                 }
-                let at = swing_touches(v, &cand, (battle.serial, &battle.contacts))?;
-                Some((n, aid, at))
+                Some((n, aid, swing_touches(v, &shapes)?))
             });
         let Some((n, aid, contact)) = met else {
             continue;
@@ -2363,18 +2572,97 @@ fn swings_meet(
     }
 }
 
-/// Where Sora's volume touches the actor's attack, on the volume's surface.
-fn swing_touches(
-    v: &Volume,
-    cand: &Candidate,
-    (serial, contacts): (u64, &ContactState),
-) -> Option<Vec3> {
+/// Sora's own swing or blow: no guard, spell, member's or enemy's attack.
+fn own_swing(v: &Volume) -> bool {
+    !(v.guard
+        || v.magic.is_some()
+        || v.member.is_some()
+        || v.from_actor.is_some()
+        || v.only_actor.is_some()
+        || v.teams.is_some())
+}
+
+/// [Rewrite design] `swings_meet` in a party guest's game: his swings against
+/// the attacks of the host's enemies as he has them this tick
+/// (`shared_fight`). The host's game hears of each, for the script and the
+/// enemy to answer it (`actor_hears`).
+fn swings_meet_shared(cx: &mut Hits<'_>, actors: &mut [GalleryActor]) {
+    use super::shared_fight::{self, Met};
+    let volumes = cx.volumes;
+    if !volumes.iter().any(own_swing) {
+        return;
+    }
+    let sstm = cx.rt.enemy.sstm;
+    let mut attacks = shared_fight::take_attacks();
+    // The enemies whose motion a swing turned: its other windows end with it.
+    let mut turned: Vec<u32> = Vec::new();
+    for heard in attacks.iter_mut().filter(|h| h.fresh && !h.attack.direct) {
+        if heard.attack.slot.is_none() && turned.contains(&heard.attack.actor) {
+            continue;
+        }
+        if !ensure_attack_rows(cx.rt, heard.attack.atkp, heard.attack.sub) {
+            continue;
+        }
+        let ids = shared_ids(cx, &heard.attack);
+        if cx.vitals.record.has(ids.0) {
+            continue;
+        }
+        let shapes = heard_shapes(heard);
+        let a = &heard.attack;
+        let row = cx.rt.steps[&(a.atkp, a.sub)][0];
+        let mut drawn = actors.iter_mut().find_map(|d| {
+            let fight = d.drawn_fight.as_mut().filter(|f| f.host == a.actor)?;
+            Some((d.id, &mut fight.record))
+        });
+        let (from, facing, toward) = shared_striker(cx, a, drawn.as_ref().map(|d| d.0), &sstm);
+        let met = volumes
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| own_swing(v))
+            .find_map(|(n, v)| {
+                let (aid, _) = cx.rt.instance_ids[&v.key];
+                let known = match a.slot {
+                    Some(_) => heard.met.contains(&aid),
+                    None => drawn.as_ref().is_some_and(|d| d.1.has(aid)),
+                };
+                let swing = &cx.rt.steps[&(v.atkp, v.sub)][0];
+                if known || !clashes(swing, &row, cx.sora_facing, facing, toward) {
+                    return None;
+                }
+                Some((n, aid, swing_touches(v, &shapes)?))
+            });
+        let Some((n, aid, contact)) = met else {
+            continue;
+        };
+        match (a.slot, drawn.as_mut()) {
+            (Some(_), _) => heard.met.push(aid),
+            (None, Some(d)) => d.1.mark(aid),
+            (None, None) => {}
+        }
+        let recoils = row.reflect_motion != 0 || row.reflect_act.get().is_some();
+        if a.slot.is_none() && row.refact_self != 2 && recoils {
+            turned.push(a.actor);
+        }
+        let element = guard_turns(cx, n, (ids.0, a.atkp, &row), &from, contact, toward);
+        let met = Met::Turned {
+            guard: (volumes[n].atkp, volumes[n].sub),
+            element: element as u8,
+        };
+        shared_fight::note_report(cx.tick, report_of(a, contact - cx.sora_at, met));
+    }
+    let ended =
+        |a: &shared_fight::Aimed| a.slot.is_none() && !a.direct && turned.contains(&a.actor);
+    for heard in attacks.iter().filter(|h| ended(&h.attack)) {
+        let ids = shared_ids(cx, &heard.attack);
+        cx.vitals.record.mark(ids.0);
+    }
+    shared_fight::keep_attacks(attacks);
+}
+
+/// Where Sora's volume touches an attack's shapes, on the volume's surface.
+fn swing_touches(v: &Volume, shapes: &[Swung]) -> Option<Vec3> {
     use player::body_push::{SPHERE, Shape, overlap};
-    for &(kind, ordinal, centre, radius, height, forced) in &cand.shapes {
-        let prior = forced.or(contacts
-            .previous
-            .get(&(serial, cand.window, ordinal))
-            .copied());
+    for &(kind, centre, radius, height, prior) in shapes {
         for c in combat::swept(centre.to_array(), prior.map(|p| p.to_array()), radius) {
             let attack = Shape {
                 kind,
@@ -2993,6 +3281,74 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
     })
 }
 
+/// The hit id and group an attack of the host's enemies keeps here for as long
+/// as his game has it: what it hit it does not hit again.
+fn shared_ids(cx: &mut Hits<'_>, a: &super::shared_fight::Aimed) -> (u8, i32) {
+    let key = AIMED_KEY | u64::from(a.instance);
+    cx.rt.instance_seen.insert(key, cx.tick);
+    if let Some(&ids) = cx.rt.instance_ids.get(&key) {
+        return ids;
+    }
+    let ids = (cx.rt.ids.allocate(), a.group);
+    cx.rt.instance_ids.insert(key, ids);
+    ids
+}
+
+/// Its shapes and where the sweep to each starts (`shared_fight::sweep_from`).
+fn heard_shapes(heard: &super::shared_fight::Incoming) -> Vec<Swung> {
+    let a = &heard.attack;
+    let skipped = heard.tested.is_some_and(|t| a.tick > t + 1);
+    let shapes = a.shapes.iter().map(|s| {
+        let last = heard.previous.get(&s.ordinal).copied();
+        let prior = super::shared_fight::sweep_from(skipped, last, s.before);
+        let prior = prior.map(Vec3::from_array);
+        let centre = Vec3::from_array(s.centre);
+        (s.kind, centre, s.radius, s.height, prior)
+    });
+    shapes.collect()
+}
+
+/// Whose it is (`drawn`: the actor that shows it here), the way that one faces
+/// and the way to Sora.
+fn shared_striker<'a>(
+    cx: &Hits<'_>,
+    a: &'a super::shared_fight::Aimed,
+    drawn: Option<u64>,
+    sstm: &'a player::actor_physics::Sstm,
+) -> (Striker<'a>, Vec3, Vec3) {
+    let at = Vec3::from_array(a.from);
+    let from = Striker {
+        id: drawn.unwrap_or(u64::MAX),
+        script: None,
+        object: a.object,
+        at,
+        stats: &a.attacker,
+        sstm,
+    };
+    let facing = Vec3::new(a.yaw.sin(), 0., a.yaw.cos());
+    let toward = ((cx.sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+    (from, facing, toward)
+}
+
+/// What came of it `at` so far from this Sora, for its owner to hear.
+fn report_of(
+    a: &super::shared_fight::Aimed,
+    at: Vec3,
+    met: super::shared_fight::Met,
+) -> super::shared_fight::Report {
+    super::shared_fight::Report {
+        serial: 0,
+        age: 0,
+        instance: a.instance,
+        actor: a.actor,
+        atkp: a.atkp,
+        sub: a.sub,
+        slot: a.slot,
+        at: at.to_array(),
+        met,
+    }
+}
+
 /// [Rewrite design] The party host's enemies' attacks on this game's Sora, as
 /// his game has them this tick (`shared_fight`): tested on him here, against
 /// his own guards and hit record, and taken as one of this room's own is
@@ -3000,30 +3356,23 @@ fn sora_is_hit(cx: &mut Hits<'_>, from: &Striker<'_>, incoming: IncomingHit) -> 
 /// owner to hear.
 /// (`sheltered`: his own summon has the enemies stopped, as in a game alone.)
 fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool) {
-    use super::shared_fight::{self, Met, Report};
+    use super::shared_fight::{self, Met};
     let tick = cx.tick;
     let sstm = cx.rt.enemy.sstm;
     let mut attacks = shared_fight::take_attacks();
     for heard in &mut attacks {
-        let a = &heard.attack;
-        if !ensure_attack_rows(cx.rt, a.atkp, a.sub) {
+        if !ensure_attack_rows(cx.rt, heard.attack.atkp, heard.attack.sub) {
             continue;
         }
-        // The attack keeps one hit id here for as long as the host's game
-        // has it: what it hit it does not hit again.
-        let key = AIMED_KEY | u64::from(a.instance);
-        cx.rt.instance_seen.insert(key, tick);
-        let ids = match cx.rt.instance_ids.get(&key) {
-            Some(&ids) => ids,
-            None => {
-                let ids = (cx.rt.ids.allocate(), a.group);
-                cx.rt.instance_ids.insert(key, ids);
-                ids
-            }
-        };
+        let ids = shared_ids(cx, &heard.attack);
         if !std::mem::take(&mut heard.fresh) || sheltered {
             continue;
         }
+        let swung = heard_shapes(heard);
+        let a = &heard.attack;
+        heard.tested = Some(a.tick);
+        let here = a.shapes.iter().map(|s| (s.ordinal, s.centre));
+        heard.previous.extend(here);
         let shapes: Vec<Swung> = if a.direct {
             // It lands on his first body sphere without a sweep.
             let first = cx.sora_body.first().map(|b| b.0);
@@ -3032,58 +3381,30 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
                 .map(|at| (player::body_push::SPHERE, at, 0., 0., None))
                 .collect()
         } else {
-            a.shapes
-                .iter()
-                .map(|s| {
-                    let prior = heard.previous.insert(s.ordinal, s.centre);
-                    let prior = s.before.or(prior).map(Vec3::from_array);
-                    let centre = Vec3::from_array(s.centre);
-                    (s.kind, centre, s.radius, s.height, prior)
-                })
-                .collect()
+            swung
         };
         if cx.vitals.record.has(ids.0) {
             continue;
         }
         let rows = cx.rt.steps[&(a.atkp, a.sub)].clone();
-        let at = Vec3::from_array(a.from);
-        let from = Striker {
-            id: actors
-                .iter()
-                .find(|d| d.drawn_fight.as_ref().is_some_and(|f| f.host == a.actor))
-                .map_or(u64::MAX, |d| d.id),
-            script: None,
-            object: a.object,
-            at,
-            stats: &a.attacker,
-            sstm: &sstm,
-        };
-        let facing = Vec3::new(a.yaw.sin(), 0., a.yaw.cos());
-        let toward = ((cx.sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+        let drawn = actors
+            .iter()
+            .find(|d| d.drawn_fight.as_ref().is_some_and(|f| f.host == a.actor));
+        let (from, facing, toward) = shared_striker(cx, a, drawn.map(|d| d.id), &sstm);
         let mut body = None;
         let guard = meet_sora(cx, &rows[0], &shapes, (facing, toward), &mut body);
-        let report = |at: Vec3, met: Met| Report {
-            serial: 0,
-            instance: a.instance,
-            actor: a.actor,
-            atkp: a.atkp,
-            sub: a.sub,
-            slot: a.slot,
-            at: at.to_array(),
-            met,
-        };
         if let Some((guard, contact)) = guard {
             let turner = (cx.volumes[guard].atkp, cx.volumes[guard].sub);
             let element = guard_turns(cx, guard, (ids.0, a.atkp, &rows[0]), &from, contact, toward);
-            shared_fight::note_report(report(
-                contact - cx.sora_at,
-                Met::Turned {
-                    guard: turner,
-                    element: element as u8,
-                },
-            ));
+            let met = Met::Turned {
+                guard: turner,
+                element: element as u8,
+            };
+            shared_fight::note_report(tick, report_of(a, contact - cx.sora_at, met));
         }
-        if *cx.hero_hit_tick != Some(tick)
+        // (A guard of theirs only meets other attacks, as in `attack_contacts`.)
+        if (a.direct || !only_meets(&rows[0]))
+            && *cx.hero_hit_tick != Some(tick)
             && !player::debug_config::on(&player::debug_config::ENEMIES_IGNORE)
             && let Some((centre, body, radius, high)) = body
         {
@@ -3098,17 +3419,15 @@ fn sora_takes_shared(cx: &mut Hits<'_>, actors: &[GalleryActor], sheltered: bool
                 a.strike,
             );
             if let Some(landed) = sora_is_hit(cx, &from, hit) {
-                shared_fight::note_report(report(
-                    centre - cx.sora_at,
-                    Met::Reached {
-                        counted: landed.counted,
-                        direct: a.direct,
-                        row: landed.row as u8,
-                        body: (body - cx.sora_at).to_array(),
-                        radius,
-                        direction: [landed.direction.x, landed.direction.z],
-                    },
-                ));
+                let met = Met::Reached {
+                    counted: landed.counted,
+                    direct: a.direct,
+                    row: landed.row as u8,
+                    body: (body - cx.sora_at).to_array(),
+                    radius,
+                    direction: [landed.direction.x, landed.direction.z],
+                };
+                shared_fight::note_report(tick, report_of(a, centre - cx.sora_at, met));
             }
         }
     }
@@ -3131,14 +3450,10 @@ pub fn tick(
     };
     // Created moves' Last hit pulls, their goals on Sora as he now stands.
     let pulls = super::move_runner::pull_goals(game);
-    let friends = friend_volumes(game);
     // The other players an actor of this game (a party's host) can reach.
     let seats: Vec<(u8, Vec3)> = super::shared_enemies::other_soras(game)
         .map(|r| (r.slot, Vec3::from_array(r.fighter.player.position)))
         .collect();
-    // What the other players' games said of their blows on this game's
-    // enemies and of the enemies' on them (`shared_fight`).
-    let (blows, reports) = super::shared_fight::take_heard();
     let sheltered = super::summon::stops_enemies(game);
     let Game {
         sora: Fighter { player, vitals, .. },
@@ -3204,6 +3519,10 @@ pub fn tick(
     let Some(&clip) = poses.get(&player.pose_key()) else {
         return;
     };
+    // What the other players' games said of their blows on this game's
+    // enemies and of the enemies' on them (`shared_fight`).
+    let (blows, reports) = super::shared_fight::take_heard();
+    let mut answered: Vec<(u8, u32)> = Vec::new();
     let cp = &clip_poses[clip];
     let frame = player.motion_frame(clips) as usize;
     let mut volumes = sora_volumes(
@@ -3244,7 +3563,6 @@ pub fn tick(
         party_volumes,
         *enemy_battle_tour,
     );
-    volumes.extend(friends);
     enemy_window_volumes(&mut volumes, rt, actors);
     enemy_strike_volumes(&mut volumes, rt, actors);
     script_attack_volumes(&mut volumes, rt, actors);
@@ -3344,14 +3662,21 @@ pub fn tick(
             sora_body.iter().map(|b| (b.0, b.1)),
         );
     }
+    // (Before the swings meet anything, as `contacts_begin`.)
+    let drawn = actors.iter_mut().filter(|a| a.battle.is_none());
+    for fight in drawn.filter_map(|a| a.drawn_fight.as_mut()) {
+        fight.record.tick(1., false);
+    }
+    if super::shared_enemies::following() && !sheltered {
+        swings_meet_shared(&mut cx, actors);
+    }
     for k in 0..actors.len() {
         let (before, rest) = actors.split_at_mut(k);
         let Some((actor, after_it)) = rest.split_first_mut() else {
             continue;
         };
-        let after = actor
-            .chase_slot
-            .and_then(|slot| seats.iter().find(|s| s.0 == slot).copied());
+        let chase = actor.chase_slot;
+        let after = chase.and_then(|slot| seats.iter().find(|s| s.0 == slot).copied());
         let Some(battle) = actor.battle.as_mut() else {
             // A party guest's copy of one of the host's enemies.
             if let Some(fight) = actor.drawn_fight.as_mut() {
@@ -3368,6 +3693,7 @@ pub fn tick(
                     });
                 }
                 drawn_takes_hit(&mut cx, (actor.id, actor.position, actor.yaw), fight);
+                drawn_made_take_hits(&mut cx, (actor.id, actor.position), fight);
             }
             continue;
         };
@@ -3387,6 +3713,20 @@ pub fn tick(
         }
         actor_aim_and_prizes(&mut cx, &mut actor, battle);
         contacts_begin(battle);
+        // (What its script runs of here asks about the Sora it is after.)
+        let own_shield = enemy::world::player_shielded();
+        let shield_of = |seat: Option<u8>,
+                         battle: &super::enemy_battle::BattleActor,
+                         others: [&[GalleryActor]; 2]| {
+            let shields = super::enemy_battle::shields;
+            let mut rest = others.into_iter().flatten();
+            shields(seat, chase, Some(battle))
+                || rest.any(|a| shields(seat, a.chase_slot, a.battle.as_ref()))
+        };
+        if after.is_some() {
+            let others = [&*before, &*after_it];
+            enemy::world::set_player_shielded(shield_of(chase, battle, others));
+        }
         if !battle.paused
             && !battle.rules.harmless
             && battle.brain.alive()
@@ -3403,14 +3743,28 @@ pub fn tick(
         let id = actor.id as u32;
         for (slot, blow) in blows.iter().filter(|(_, b)| b.actor == id) {
             let others = [&mut *before, &mut *after_it];
-            actor_takes_blow(&mut cx, &mut actor, battle, others, *slot, blow);
+            if let Some(made) = blow.made {
+                made_takes_blow(&mut cx, &actor, battle, made, *slot, blow);
+                answered.push((*slot, blow.serial));
+            } else if actor_takes_blow(&mut cx, &mut actor, battle, others, *slot, blow) {
+                answered.push((*slot, blow.serial));
+            }
         }
         for (slot, report) in reports.iter().filter(|(_, r)| r.actor == id) {
             if let Some(&from) = seats.iter().find(|s| s.0 == *slot) {
+                let others = [&*before, &*after_it];
+                enemy::world::set_player_shielded(shield_of(Some(*slot), battle, others));
                 actor_hears(&mut cx, &mut actor, battle, from, report);
+                enemy::world::set_player_shielded(match after {
+                    Some(_) => shield_of(chase, battle, others),
+                    None => own_shield,
+                });
             }
         }
         script_objects_take_hits(&mut cx, &mut actor, battle);
+        if after.is_some() {
+            enemy::world::set_player_shielded(own_shield);
+        }
         if battle.paused || !battle.brain.alive() || battle.brain.serial() != battle.serial {
             continue;
         }
@@ -3445,6 +3799,18 @@ pub fn tick(
         );
         party_takes_attacks(&mut cx, &mut actor, battle, at, member_samples);
         sora_takes_hit(&mut cx, &mut actor, battle, at, incoming);
+    }
+    // The strikers' games wait for a word of each of their blows: of one that
+    // reached nobody (gone, or not to be struck now) they get a no.
+    for (slot, blow) in &blows {
+        if !answered.contains(&(*slot, blow.serial)) {
+            super::shared_enemies::note_refused(tick, *slot, blow.serial);
+            event(
+                cx.log,
+                serde_json::json!({"event":"gallery_friend_refused","tick":tick,
+                    "actor":blow.actor,"slot":slot,"serial":blow.serial}),
+            );
+        }
     }
     if super::shared_enemies::following() {
         sora_takes_shared(&mut cx, actors, sheltered);
@@ -4045,6 +4411,9 @@ pub fn retire(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
         for actor in actors.iter_mut() {
             if let Some(fight) = actor.drawn_fight.as_mut() {
                 fight.record.clear_seen(id);
+                for m in &mut fight.made {
+                    m.record.clear_seen(id);
+                }
             }
             if let Some(battle) = actor.battle.as_mut() {
                 for met in battle.contacts.met.values_mut() {

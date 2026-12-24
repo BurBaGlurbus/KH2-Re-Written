@@ -61,6 +61,8 @@ pub struct GalleryActor {
     pub made: Option<(u64, u32)>,
     /// A made object's alpha and whether it is hidden.
     pub made_shown: (f32, bool),
+    /// Its motion's blend runs.
+    pub made_blending: bool,
     /// Made by another object's script (`made` before its fight starts).
     pub script_made: bool,
     pub battle: Option<super::enemy_battle::BattleActor>,
@@ -113,6 +115,9 @@ pub struct GalleryActor {
     /// [Rewrite design] It is that player's (None: this game's Sora's) until
     /// this tick: he took a command of its (`shared_commands`).
     pub pin: Option<(Option<u8>, u64)>,
+    /// [Rewrite design] The player its script asked things of last, and what
+    /// they left on for him (`boss::requests`).
+    pub asked: Option<(Option<u8>, super::shared_commands::LeftOn)>,
     /// [Rewrite design] A party guest's drawn copy of one of the host's
     /// enemies: the shapes the host's game lets a Sora lock onto and its
     /// HP, from the host's newest message (`shared_enemies::follow`).
@@ -178,7 +183,14 @@ impl GalleryActor {
             .blend_weight()
             .filter(|_| !visual::env::is_set("KH2RW_ENEMY_NO_BLEND"));
         let serial = battle.brain.serial();
-        let sampled = self.blended(&motion, key, (serial, weight), forward_kinematics_only)?;
+        let turned = battle.turns_with_root();
+        let sampled = self.blended(
+            &motion,
+            key,
+            (serial, weight),
+            turned,
+            forward_kinematics_only,
+        )?;
         // How far the shown pose moved on a motion switch (the farthest
         // vertex), for the unattended logs.
         let jump = if !measure || self.shown_serial == Some(serial) {
@@ -226,6 +238,7 @@ impl GalleryActor {
         motion: &Arc<motion::SelectedMotion>,
         key: f32,
         (serial, weight): (u64, Option<f32>),
+        turned: bool,
         forward_kinematics_only: bool,
     ) -> Result<Sampled, String> {
         if forward_kinematics_only {
@@ -234,7 +247,6 @@ impl GalleryActor {
             return sample(&self.kind, motion, key, false, true, true);
         }
         // The battle's own tick has just evaluated this motion at this key.
-        let turned = self.battle.as_ref().is_some_and(|b| b.turns_with_root());
         let skeleton = self
             .battle
             .as_mut()
@@ -816,7 +828,7 @@ impl EnemyGallery {
         &mut self,
         id: u64,
         (choice, key): (usize, f32),
-        motion: (u64, Option<f32>),
+        (serial, blend, turned): (u64, Option<f32>, bool),
         (position, yaw): (Vec3, f32),
         shown: (f32, bool),
     ) -> Result<(), String> {
@@ -853,11 +865,11 @@ impl EnemyGallery {
         let key = actor
             .timeline
             .map_or(key, |t| key.clamp(t.start.min(t.end), t.end));
-        let blends = motion.1.is_some() || actor.blend_from.is_some();
+        let blends = blend.is_some() || actor.blend_from.is_some();
         if fresh || blends || (actor.frame - key).abs() > 1e-4 || actor.revision == 0 {
             let clip = actor.selected_motion.clone().ok_or("no motion loaded")?;
-            let sampled = actor.blended(&clip, key, motion, forward_only)?;
-            actor.shown_serial = Some(motion.0);
+            let sampled = actor.blended(&clip, key, (serial, blend), turned, forward_only)?;
+            actor.shown_serial = Some(serial);
             actor.pose = sampled.points;
             actor.matrices = sampled.matrices;
             actor.joints = sampled.joints;
@@ -1339,12 +1351,14 @@ fn summon(
         chase_slot: None,
         chase_since: 0,
         pin: None,
+        asked: None,
         drawn_lock: None,
         drawn_fight: None,
         spawn_args: [0; 2],
         spawn_carried: Default::default(),
         made: None,
         made_shown: (1., false),
+        made_blending: false,
         script_made: false,
         rules: SpawnRules::default(),
         resume: None,
@@ -1753,6 +1767,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
         actor.position = Vec3::from_array(m.position);
         actor.yaw = m.yaw;
         actor.made_shown = (m.alpha, m.hidden);
+        actor.made_blending = m.blending;
         if let Some(kind) = super::enemy_battle::made_kind(m.entry)
             && let Some((choice, motion, key)) = kind.clips.pose_key(m.slot, m.tick, m.blending)
             && let Ok(sampled) = if forward_only {

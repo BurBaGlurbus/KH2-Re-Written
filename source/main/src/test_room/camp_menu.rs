@@ -897,7 +897,7 @@ pub fn camp_tick(params: CampTickParams) {
     }
     game.mod_ui.camp.tell();
     let mut sounds = Vec::new();
-    let fell = game.sora.player.dead() && super::other_players::here(&game);
+    let fell = game.sora.player.dead() && super::other_players::lies_on(&game);
     let layout = &c.source.menu.layout;
     // Built now while the camp or journal is open (their frames change what
     // it reads); a closed camp builds it only on the tick it opens.
@@ -1339,7 +1339,7 @@ pub fn camp_tick(params: CampTickParams) {
         && !super::room_area::field_held(area.as_deref())
         && (!game.versus || game.menu_asks.camp_request.is_some())
         // (Nor while he lies beaten and another player fights on.)
-        && !(game.sora.player.dead() && super::other_players::here(&game))
+        && !(game.sora.player.dead() && super::other_players::lies_on(&game))
     {
         let notice = if game.tick > NOTICE_AFTER {
             game.party_state.party_notice.take()

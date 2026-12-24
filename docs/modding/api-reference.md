@@ -19,7 +19,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. The player's real time is `clock_now` (1.20): it differs from one player to the next, so nothing of a shared game is decided by it. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), whether a fallen Sora waits for the others (`players_fall_waits`, 1.21), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
 | One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. From 1.20: `camp_page_close`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
@@ -59,7 +59,7 @@ Each function's own text is the contract; these are the rules behind them.
 | What | Returns |
 | --- | --- |
 | A function that writes one fixed block and may have nothing to write | **1** when it wrote, 0 when there was nothing: `player_position`, `player_velocity`, `player_root`, `camera_get`, `mouse_delta`, `mouse_position`, `raycast`, `enemy_get`, `event_next`, `model_bounds`, `drive_gauge`, `party_member`, `other_at` (1 with a point on the screen, 0 shown but off it), and 1.13's `pad_state`, `enemy_state`, `lock_target`, `hud_text_size` and `settings_value` |
-| The three reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip` (negative when there is nothing) |
+| The five reads that give **0** when they wrote | `other_gauge`, `ship_state`, `net_local_ip`, and from 1.21 `net_vpn_ip` and `area_programs` (negative when there is nothing) |
 | A function that writes text or a list | the full length or count (it writes no more than `cap`) |
 | A request | 0 when taken, or the new thing's id, handle or voice (above 0; a socket's handle and a binding's start at 0) |
 | No field, no Sora | `-2` from the whole-number reads (`player_hp`, `player_bones`, `area_id`, `party_count`, `munny`, ...); 0 from the block reads above and from `player_yaw`, `camera_fov`, `collision_count`, `enemy_count` |
@@ -1901,8 +1901,9 @@ Every hit on one side does `percent` of its damage, 0 to 1000: `side` 0 what **S
 takes, 1 what the **party members** take, 2 what the **enemies** take (from Sora, the
 party and the mods' own volumes alike). The game works the hit out as always (strength,
 defence, the attack's row, the difficulty, the debug menu's own rates) and the percent
-is applied last, rounded down: at 0 the hit still lands, with its reaction, spark and
-events, and takes no HP. **It holds until the mod changes it or stops** (100 lets it
+is applied last, to the nearest whole number (rounded down before 1.21), and a hit that did
+something still does 1: only at 0 does the hit land, with its reaction, spark and events,
+and take no HP. **It holds until the mod changes it or stops** (100 lets it
 go); several mods' percents multiply. The numbers a hit's events carry are after the
 percent. Not scaled: damage a mod sets itself (`enemy_set_hp`, `player_set_hp`), the
 duel's own hits (`duel_hits`), and the bare test arena's own Soldier, which does not
@@ -2511,11 +2512,19 @@ names (no DNS). Only addresses of a local network are reached or heard: the priv
 and a private network's own broadcast, taken to be `x.y.z.255` (the broadcast of a /24; on
 a network with another mask, send to 255.255.255.255). A packet to anywhere else is refused
 (`-1`) before it is sent, and packets from elsewhere are dropped: a mod cannot reach a
-server on the internet. Addresses that are neither are refused too, among them the ranges
-VPNs and carriers use (100.64.0.0/10, which Tailscale and such hand out) and every IPv6
-address: two players joined only by such a network cannot reach each other. The Mods
-screen says a mod with this permission uses the network, and Windows may ask the player to
-let the game through its firewall the first time.
+server on the internet. Every IPv6 address is refused too. The Mods screen says a mod with
+this permission uses the network, and Windows may ask the player to let the game through
+its firewall the first time.
+
+From 1.21 the players may be on one **VPN** instead. A VPN that gives private addresses is a
+network as any other. Three give their PCs addresses that are not private ones: Hamachi
+(25.0.0.0/8), Radmin VPN (26.0.0.0/8) and Tailscale (100.64.0.0/10). The first two are other
+people's addresses on the internet, the third the carriers' own, so such an address is
+reached and heard only while this PC is on that VPN itself: a packet to it would leave from
+this PC's own address of the same range, and what goes to the internet would not. A mod
+needs nothing for it; older mods get it too. On any other PC those ranges are refused as
+before. The way is looked up in the system's own table and kept for five seconds; at most
+four new addresses are looked up in a tick (past that, `-1`: send again on the next).
 
 An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 
@@ -2527,12 +2536,13 @@ An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 | `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, port 0, too long, past 64 sends in this tick of the mod's, no such socket), `-5` the system refused |
 | `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length (0 also for an empty packet), 0 none waiting, `-1` no such socket, `-5` the system reported an error |
 | `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); **0** when written (not 1), `-4` when the PC's route out does not leave from a local address |
+| `net_vpn_ip(out) -> i32` | 1.21. Writes this PC's address on a VPN whose addresses are not private ones (above), the first it is on: what a friend on that VPN types. **0** when written, `-4` when it is on none |
 
 The functions answer on every screen, so a lobby on the title keeps its players.
 
 SDK: `net::Socket::open(port)`, `.send(addr, &bytes)`, `.recv(&mut buf) -> Option<(len,
 Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)`,
-`Addr::parse(text, port)`, `net::local_ip()`, `net::PACKET`, `net::SENDS_PER_TICK`.
+`Addr::parse(text, port)`, `net::local_ip()`, `net::vpn_ip()` (1.21), `net::PACKET`, `net::SENDS_PER_TICK`.
 
 ---
 
@@ -2544,6 +2554,10 @@ What a mod that plays with others asks of the game as a whole.
 | --- | --- |
 | `title_continue() -> i32` | asks the title to leave as its Continue does, to the world map. It returns 0 whenever the screen is the title and `-2` on any other; it does not look at who holds the title. The title acts on the ask only while a mod's title row holds it (after event 12 and before `title_release`; any mod's row, not only the caller's): the title is then given back and leaves at once. Asked while no row holds the title, the ask waits and is taken the next time one does |
 | `travel(world, area, entrance) -> i32` | goes to field area `area` of world `world` at `entrance` (the numbers `area_id` gives; a made world's from `world_find`): a room of the same world as a warp, another world as a door to it (the field starts there), from the world map as a landing. Taken when the field or map can go (no menu, no area change, no landing menu); one ask is kept for all mods and the last wins. 0, `-1` a bad number |
+| `travel_program(world, area, entrance, map, btl, evt) -> i32` | 1.21. As `travel`, entering the room by the map, battle and event programs named: the ones another player's room runs (`area_programs`), so that both are in the same room, or a boss fight's (its battle program places the boss and starts its mission). -1 for a program keeps the story's own. 0, `-1` a bad place or a program below -1 or past 32767 |
+| `area_programs(out) -> i32` | 1.21. Writes the map, battle and event programs the field's room runs (three i32); **0** when written, `-2` off the field |
+| `travel_cancel() -> i32` | 1.21. Takes back a `travel`, `travel_program` or `travel_world_map` the game has not begun: one is kept while a menu is open or another area change runs, and would be carried out long after it was right. Any mod's ask, since one is kept for all. 0 |
+| `story_on() -> i32` | 1.21. 1 while the field plays the game's story, whose events and flags a mission's end sets off and the player's save keeps; 0 in the sandbox. As the field last had it, off the field too |
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
@@ -2552,7 +2566,9 @@ What a mod that plays with others asks of the game as a whole.
 
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
 `session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
-and from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`.
+from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`, and from 1.21
+`session::travel_program(world, area, entrance, [map, btl, evt])`, `session::programs()`,
+`session::travel_cancel()`, `session::story_on()`.
 
 ### Cutscenes — 1.15
 
@@ -2625,6 +2641,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game, or some whole parts of them, below), stamped with its tick, late ones too: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' attacks come with them, and this Sora takes each that touches him once, with this game's own defence, abilities and HP; they push him as his own room's do, and he gets the EXP and his own prizes of each that falls. 0, `-1` a bad slot or length |
 | `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
 | `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player is Sora in that seat's colours: seat 0 as the game draws him, seats 1 to 3 with his clothes recoloured (green with white trims, purple with pink, orange with slate), his Drive forms' models too; it is only a look, his moves and attacks stay his. The other players' colours follow from their slots. 0, `-1` a bad seat |
+| `players_fall_waits(on) -> i32` | 1.21, held until changed: with `on` not 0 a Sora whose HP ran out waits where he lies while no other player stands in his room, instead of getting the game over. For a mod that then takes him along (`travel`): he stands up with half his HP as he goes. Without it the last one down in a room gets the game over. 0 |
 | `players_face(seat, out, cap) -> i32` | 1.7: seat `seat`'s HUD face as the field draws it, for the mod's own screens: width and height (u16 each), its layout (0: in Sora's face sheet's places, his three faces; 1: one picture of the whole face), a zero, then straight RGBA. Set once the field has read the party's faces (in a party), and kept over a mod's restart. The byte count, `-2` none for that seat, `-3` `cap` too small, `-1` a bad seat |
 
 `enemies_state`'s bytes are parts one after another, each its length first (u16, not
@@ -2678,7 +2695,7 @@ the debug menu's Invincible is turned off.
 | Function | Does |
 | --- | --- |
 | `duel_set(mask, damage, magic, hit_cap, flags) -> i32` | starts a duel against the slots in `mask` (bit 1 slot 1 ... bit 3 slot 3, so 2, 4 and 8; 0 ends it), with `damage` and `magic` in hundredths (50 to 1000; KH Connected's are 300 and 150), `hit_cap` 1 to 100 (100: no cap; KH Connected's 40), `flags` bit 0 *defender wins* (a blow the striker's game saw land misses if the struck Sora cannot be hit by the time it arrives). Starting one clears the tallies. 0, `-1` a bad number |
-| `duel_hits(slot, out, cap) -> i32` | the blows this Sora landed on slot `slot`'s lately (each is in the bytes for 12 ticks, in case one message is lost: the struck game takes each once), for the mod to send to that player's game. The byte count (at most 2048), **`-2`** (not `-4`) when there are none, `-3` `cap` too small, `-1` a bad slot |
+| `duel_hits(slot, out, cap) -> i32` | the blows this Sora landed on slot `slot`'s lately (each is in the bytes for half a second, in case messages are lost: the struck game takes each once), for the mod to send to that player's game. The byte count (at most 2048), **`-2`** (not `-4`) when there are none, `-3` `cap` too small, `-1` a bad slot |
 | `duel_take(slot, ptr, len) -> i32` | slot `slot`'s blows on this Sora (`duel_hits`'s bytes from that player's game, about this game); they land on the next tick. 0, `-1` a bad slot or length |
 | `duel_tally(slot, out) -> i32` | 3 u32 in `out`: blows this Sora landed on slot `slot`'s, slot `slot`'s blows taken here and the HP they took, since the duel began. 1 while a duel is on, 0 not, `-1` a bad slot |
 | `duel_refill() -> i32` | this Sora back to full for a new round on the next tick: HP, MP, the Drive gauge, out of any form, up from a knock-out. 0 |
@@ -2916,7 +2933,7 @@ two ask for the same thing:
 | `bind`'s Controls page (1.20) | Each mod's own page, in its own settings file. Two mods (or a mod and the game) can be given the same key: both read it |
 | `action_state`, `action_sticks`, `clock_now` (1.20) | Reads: every mod gets the same |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
-| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
+| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `players_fall_waits` (1.21), `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
 A mod that stops (a trap, an overrun, a reload) gives back everything of its own at the
 next tick: its locks, hidden parts, camera, pose, row and draws go.
@@ -3025,9 +3042,10 @@ What the host API does not offer. Each would come as new functions in a later mi
 version (the marks on this page say what has come so far):
 
 - **The network beyond the player's own.** `net` (1.6) is UDP over IPv4 to local-network
-  addresses only (the private ranges, link-local, loopback and broadcast; 4 sockets, 8192
-  bytes a packet, 64 sends a tick). No TCP, no names, no IPv6, no internet and no VPN or
-  carrier ranges: by design, so a mod cannot reach a server or report on the player.
+  addresses only (the private ranges, link-local, loopback and broadcast, and from 1.21 the
+  addresses of a VPN this PC is on; 4 sockets, 8192 bytes a packet, 64 sends a tick). No TCP,
+  no names, no IPv6 and no internet: by design, so a mod cannot reach a server or report on
+  the player.
 - **Talk between mods.** A mod reaches no other mod, by design. (They do share the game:
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written

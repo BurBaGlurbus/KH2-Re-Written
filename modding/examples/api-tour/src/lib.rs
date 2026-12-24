@@ -471,6 +471,13 @@ const NAMES: &[&str] = &[
     "camp_page_close",
     "event 46 camp page",
     "other_body",
+    // Host API 1.21.
+    "players_fall_waits",
+    "net_vpn_ip",
+    "area_programs",
+    "travel_program",
+    "travel_cancel",
+    "story_on",
 ];
 
 impl Tour {
@@ -2190,6 +2197,35 @@ impl Tour {
             body.iter().all(Result::is_ok) && far == Err(Argument),
             format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
         );
+        let waits = [
+            players::set_fall_waits(true),
+            players::set_fall_waits(false),
+        ];
+        self.judge(
+            "players_fall_waits",
+            waits.iter().all(Result::is_ok),
+            format!("on and off {waits:?}"),
+        );
+        // This PC on a VPN or not: both are right.
+        let vpn = kh2mod::net::vpn_ip();
+        self.note("net_vpn_ip", Verdict::Seen, format!("{vpn:?}"));
+        let programs = session::programs();
+        self.judge(
+            "area_programs",
+            programs.is_some(),
+            format!("map, battle and event {programs:?}"),
+        );
+        // (Only a refusal: a travel would end the tour's room.)
+        let bad = session::travel_program(2, 20, 0, [-2, 0, 0]);
+        self.judge(
+            "travel_program",
+            bad == Err(Argument),
+            format!("a program of -2 {bad:?}"),
+        );
+        session::travel_cancel();
+        self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
+        let story = session::story_on();
+        self.note("story_on", Verdict::Seen, format!("{story}"));
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

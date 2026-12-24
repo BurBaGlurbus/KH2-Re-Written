@@ -837,6 +837,34 @@ pub fn answer(game: &mut Game, actor: u64, object: u32, ask: Ask, requested: &mu
     }
 }
 
+/// Ticks a captured motion blends out over when its captor is gone.
+const LET_GO_BLEND: f32 = 4.;
+
+/// [Rewrite design] The enemy whose script asked things of this Sora can take
+/// them back no more (`LeftOn`): his menu, his screen and he himself are his
+/// own again.
+pub fn release(game: &mut Game, actor: u64, object: u32, left: shared_commands::LeftOn) {
+    use visual::fade::State;
+    let mut none = [0.; 3];
+    for ask in left.undo() {
+        // (A fade in begins opaque: only over a screen that is out.)
+        let out = matches!(
+            game.screen_state.screen_fade.state,
+            State::Out | State::Held
+        );
+        if out || !matches!(ask, Ask::Show(2 | 4, ..)) {
+            answer(game, actor, object, ask, &mut none);
+        }
+    }
+    let Some(captor) = left.caught else { return };
+    let motion = game.sora.player.motion_id(&game.clips);
+    if capture_object(motion) == Some(captor) {
+        super::sora_capture::set_land(captor, 5);
+        answer(game, actor, object, Ask::Motion(0, LET_GO_BLEND), &mut none);
+    }
+    game.reaction.captor = None;
+}
+
 /// Each script actor's requests of this tick, in the order the engine
 /// carries them out after the objects: Sora's captures and queued motions,
 /// then the presentation calls (`camera_watch` is camera mode 3,
@@ -979,7 +1007,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         }
         // FUN_1403aabe0's signals go to the mission's trigger 10.
         for &(code, arg) in &a.signals {
-            super::shared_enemies::note_signal(game.tick, code, arg);
+            super::shared_enemies::note_signal(game.tick, 0, code, arg);
         }
         game.world_signals.mission_signals.append(&mut a.signals);
         // A made object's capture plays a slot of its own set (FUN_1403c65e0
@@ -1067,6 +1095,25 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             && (after.is_some() || super::other_players::here(game))
         {
             shared_commands::pin(actor, after, tick);
+        }
+        // It turned to another player: what it left on for the one before is
+        // taken back, for his script never will.
+        if let Some((who, left)) = actor.asked.take_if(|(who, _)| *who != after) {
+            // (Not while it holds him: `shared_commands::engaged`.)
+            match who {
+                Some(seat) => {
+                    for ask in left.undo() {
+                        shared_commands::send(tick, seat, (id, object), ask);
+                    }
+                }
+                None => release(game, id, object, left),
+            }
+        }
+        if !asks.is_empty() {
+            let (_, left) = actor
+                .asked
+                .get_or_insert_with(|| (after, Default::default()));
+            asks.iter().for_each(|a| left.note(a));
         }
         for ask in asks {
             match after {
@@ -1193,6 +1240,10 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 tint[k] = (tint[k] * u32::from(t[k])) >> 7;
             }
         }
+    }
+    // Those of the enemies another player's game runs.
+    for (c, t) in tint.iter_mut().zip(super::shared_enemies::room_tint()) {
+        *c = (*c * u32::from(t)) >> 7;
     }
     // The summon's lights are of the same pool.
     if let Some(t) = summon::scene_tint(game) {
@@ -1446,6 +1497,8 @@ pub fn spawner(source: &Arc<data::probe_source::ProbeSource>) -> Option<summon::
 /// others, AL03_MS103 counting two Lords) and the overlay events it names, run
 /// by the mission manager's per-frame task FUN_1403a35c0.
 pub struct Mission {
+    /// [Rewrite design] Its share in the party's (`shared_mission`).
+    pub share: super::shared_mission::Share,
     script: Option<Box<enemy_script::ScriptBrain>>,
     /// +0x04: flag bits (bit 0 forces battle style 2, FUN_1403ab690).
     pub flags: u16,
@@ -2194,6 +2247,7 @@ impl Mission {
         let clear_event = own_clear().or_else(|| battle_event(2));
         let complete_event = own_clear().or_else(|| battle_event(1));
         Some(Mission {
+            share: super::shared_mission::Share::of(name),
             script,
             flags: u16_at(4)?,
             message: u16_at(6).unwrap_or(0),
@@ -2525,6 +2579,10 @@ pub fn mission_tick(
     }
     medal_tick(&mut game, &mut gallery);
     reserved_signals(&mut game, &mut gallery);
+    // [Rewrite design] In a party: the mission of the game that runs the
+    // room's enemies.
+    let place = area.as_ref().map(|a| (a.current.world, a.current.area));
+    let theirs = super::shared_mission::theirs(place);
     // The gauges' and counts' ends (FUN_1403fa310, FUN_1403fa230) are
     // signals like any other. The combo counter's hold runs down first
     // (FUN_1403a35c0 -> FUN_1403fa820).
@@ -2578,6 +2636,16 @@ pub fn mission_tick(
             let tick = game.tick;
             game.event(serde_json::json!({"event":"mission_counts","tick":tick,
                 "counts":counts,"combo":combo,"best_combo":best,"world_work":work}));
+        }
+        // [Rewrite design] In a party they go off for the whole room, in the
+        // game that runs it (`shared_mission`).
+        let (tick, key) = (game.tick, game.mission.as_ref().map_or(0, |m| m.share.key));
+        let fired = match game.mission.as_mut() {
+            Some(m) => m.share.signals(fired, theirs.as_ref()),
+            None => fired,
+        };
+        for &(code, arg) in &fired {
+            super::shared_enemies::note_signal(tick, key, code, arg);
         }
         game.world_signals.mission_signals.extend(fired);
     }
@@ -2849,6 +2917,30 @@ pub fn mission_tick(
         {
             game.event(serde_json::json!({"event":"tour_mission_end","tick":tick,"code":code}));
             end_mission(&mut game, area.as_deref(), code, -1);
+        }
+        // [Rewrite design] In a party the mission ends as it does in the game
+        // that runs the room, with what the ending does to the counts.
+        let mut over = false;
+        let calls = match game.mission.as_mut() {
+            Some(m) => {
+                let own = calls.clone();
+                let now;
+                (now, over) = super::shared_mission::settle(&mut m.share, calls, theirs.as_ref());
+                if now.iter().any(|c| !own.contains(c))
+                    && let Ok(mut t) = enemy_script::fighters_teamwork().lock()
+                {
+                    t.end_mission();
+                }
+                now
+            }
+            None => calls,
+        };
+        if over {
+            game.mission_state.mission_cleared = true;
+            if let Some(m) = game.mission.as_mut() {
+                m.script = None;
+            }
+            game.event(serde_json::json!({"event":"mission_over_there","tick":tick}));
         }
         for call in calls {
             game.event(serde_json::json!({"event":"mission_call","tick":tick,
@@ -3188,6 +3280,11 @@ fn reserved_signals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) 
                 .is_some_and(|b| b.hp_at_floor())
         };
         if down {
+            // [Rewrite design] An enemy's is the whole party's, a player's
+            // his own (TT14_MS110 heals him on it).
+            if r.object != enemy::world::PLAYER_OBJECT {
+                super::shared_enemies::note_signal(game.tick, 0, r.code, r.argument);
+            }
             fired.push((r.code, r.argument));
         }
     }
