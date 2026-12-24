@@ -77,6 +77,7 @@ Everyone else whose work helped is in [CREDITS.md](CREDITS.md).
 ## Disclaimer
 
 Kingdom Hearts II Re:Written is an unofficial, non-commercial fan project.
+It is not affiliated with or endorsed by Square Enix or Disney.
 Kingdom Hearts and all of its content, including characters, models, textures, animations, audio and trademarks, belong to Square Enix and Disney.
 No game data is included in or distributed with this repository.
 
