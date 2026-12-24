@@ -1,3 +1,10 @@
+> [!WARNING]
+> **This project is entirely written with AI.**
+> The code is written with Claude Code under the owner's direction, and playtested by the owner.
+>
+> - **Making something with AI?** Always open source it.
+> - **Downloading something made with AI?** Always check the source of what you're downloading first. All of this project's code is in this repository.
+
 <p align="center">
   <img src="docs/images/readme-banner.webp" alt="Kingdom Hearts II Re:Written" width="100%">
 </p>
@@ -53,8 +60,6 @@
 ## Status
 
 **Very early.** The worlds can be explored and it works as a sandbox, but most of the game is not finished yet.
-
-This is an AI-written project: the code is written with Claude Code under the owner's direction, and playtested by the owner.
 
 ## Getting started
 
@@ -123,7 +128,6 @@ No game data is included in or distributed with this repository.
 - You need your own legitimately purchased copy of the game.
 - Do not commit, upload or share anything taken from your game files.
 - No warranty is given; use it at your own risk.
-- Entirely coded with AI. (Claude Code)
 
 If you are a rights holder and have a concern about this project, please open an issue.
 
