@@ -1224,4 +1224,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1570](T1570-a-party-s-holes-closed.md) | A party's fights, falls and losses, the same in every player's game | PASS at unit level; no run of the game. |
 | [T1571](T1571-a-party-goes-further.md) | A party goes further: by programs, over a VPN, and safe on getting up | PASS at unit level; no run of the game. |
 | [T1572](T1572-guests-keep-the-enemies-new-rules.md) | A party's guests keep the enemies' new rules (T1549 to T1565 joined with T1570 and T1571) | Unfinished: the review's fixes were never compiled; no run of the game. |
-| [T1574](T1574-a-text-box-has-the-keyboard.md) | A mod's text box has the keyboard, and no letter opens a menu (host API 1.22) | PASS at unit level; no run of the game yet. |
+| [T1574](T1574-a-text-box-has-the-keyboard.md) | A mod's text box has the keyboard, and no letter opens a menu (host API 1.22) | PASS at unit level and in the game |

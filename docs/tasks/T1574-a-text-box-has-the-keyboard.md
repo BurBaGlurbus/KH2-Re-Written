@@ -44,7 +44,7 @@ on main. Whichever comes second takes the next number or joins them: the two sha
 | `api-tour`, which names every function of the API, checked for wasm with `-D warnings` | PASS |
 | `cargo clippy` on `main` and `code_mods` with their tests, on Linux | No finding in this task's files. With `-D warnings` it FAILS on main already |
 | `cargo fmt --all --check` | FAIL: `cutscene.rs` and `mods.rs`, on main already. The files of this task are formatted |
-| The game: a text typed in the field | NOT RUN yet |
+| The game, 2026-12-25, with KH2 Connected 0.20 (its MP-020), real keys and a virtual pad: letters, M, N, Shift+R, Enter tapped and held, Esc, the D-pad, A and B in the box do nothing in the game, nor while a room loads behind it; N, M, Enter, the D-pad, A, B and Start work as before after it | PASS |
 
 ## Uncertainty
 
@@ -55,4 +55,4 @@ on main. Whichever comes second takes the next number or joins them: the two sha
 
 ## Verdict
 
-PASS at unit level. Not yet run in the game.
+PASS at unit level and in the game. The debug menu's window (F3) and a mission's slow motion were not run.
