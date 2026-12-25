@@ -39,7 +39,7 @@ on main. Whichever comes second takes the next number or joins them: the two sha
 | `cargo test -p code_mods`: a mod's call reaches the game and holds from tick to tick, a mod of an older API has no such function, and the SDK and the C header match the host | PASS (59) |
 | Unit test of the keyboard (`main`, `what_a_text_box_takes_never_reaches_the_game`): what is typed never reaches the game, the mods read all of it, a key held over the close is not pressed | PASS |
 | `api-tour`, which names every function of the API, checked for wasm with `-D warnings` | PASS |
-| `cargo clippy` on `main` and `code_mods` with their tests, on Linux | CLIPPY |
+| `cargo clippy` on `main` and `code_mods` with their tests, on Linux | No finding in this task's files. With `-D warnings` it FAILS on main already |
 | `cargo fmt --all --check` | FAIL: `cutscene.rs` and `mods.rs`, on main already. The files of this task are formatted |
 | The game: a text typed in the field | NOT RUN yet |
 

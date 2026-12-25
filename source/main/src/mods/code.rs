@@ -428,7 +428,7 @@ pub fn set_takes_text(on: bool) {
 
 /// Whether a mod takes text this frame (called once a frame).
 pub fn takes_text() -> bool {
-    TEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+    TEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
         .is_ok()
 }
 
