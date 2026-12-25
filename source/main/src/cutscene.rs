@@ -318,11 +318,7 @@ pub fn old_pose_ahead(then: Option<Mat4>, now: Mat4, old: Vec3, new: Vec3) -> Ve
     match then {
         // (A quarter: a script move goes on across the switch.)
         Some(then)
-            if then
-                .transform_point3(old)
-                .distance(now.transform_point3(old))
-                * 4.
-                < gap =>
+            if then.transform_point3(old).distance(now.transform_point3(old)) * 4. < gap =>
         {
             Vec3::ZERO
         }
@@ -444,7 +440,8 @@ fn show_actor(
     };
     // The object carries its motion's travel (`root_motion`): it stands at
     // the motion's root, which can be far from the script's place.
-    let carries = actor.root_motion && !event::map_collision::attached(timeline, actor.id, frame);
+    let carries =
+        actor.root_motion && !event::map_collision::attached(timeline, actor.id, frame);
     let travel = if carries {
         Vec3::from_array(evaluated.root_translation)
     } else {
@@ -492,11 +489,15 @@ fn show_actor(
                 }
             }
             let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
-            let mut matrices: Vec<_> =
-                data::motion_eval::blend_poses(&parents, &old, &evaluated.joints[..n], weight)
-                    .iter()
-                    .map(|w| w.matrix())
-                    .collect();
+            let mut matrices: Vec<_> = data::motion_eval::blend_poses(
+                &parents,
+                &old,
+                &evaluated.joints[..n],
+                weight,
+            )
+            .iter()
+            .map(|w| w.matrix())
+            .collect();
             if let Some((bone, (dir, w))) = look {
                 data::model_pose::apply_look_direction(&mut matrices, &parents, bone, dir, w);
             }
