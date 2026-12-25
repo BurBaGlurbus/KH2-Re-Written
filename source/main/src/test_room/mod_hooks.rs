@@ -716,8 +716,9 @@ pub struct Devices<'w, 's> {
     touches: Option<Res<'w, Touches>>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     keys: Res<'w, ButtonInput<KeyCode>>,
-    /// The keyboard while a mod's text box takes it (`text_capture`).
-    taken: Option<Res<'w, crate::mods::keyboard::Keyboard>>,
+    /// The keyboard and the pads while a mod's text box takes them
+    /// (`text_capture`).
+    text_box: Option<Res<'w, crate::mods::text_box::TextBox>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
@@ -847,13 +848,14 @@ fn key_codes() -> [(KeyCode, u8); 90] {
 }
 
 /// The keys and mouse buttons down. `kept`: the keys the debug menu's
-/// window has for itself, which are no mod's shortcut.
+/// window has for its search line, which are no mod's shortcut. (Not while a
+/// mod's text box has the keyboard: that window reads none of it then.)
 fn read_keys(d: &Devices, kept: impl Fn(KeyCode) -> bool) -> u128 {
     let mut down = 0u128;
-    let taken = d.taken.as_deref().and_then(|k| k.for_mods());
+    let taken = d.text_box.as_deref().and_then(|t| t.keyboard());
     let keys = taken.unwrap_or(&d.keys);
     for (k, i) in key_codes() {
-        if keys.pressed(k) && !kept(k) {
+        if keys.pressed(k) && (taken.is_some() || !kept(k)) {
             down |= 1 << i;
         }
     }
@@ -870,16 +872,17 @@ fn read_keys(d: &Devices, kept: impl Fn(KeyCode) -> bool) -> u128 {
 }
 
 fn read_pad(d: &Devices) -> f::Pad {
-    d.pads
-        .iter()
-        .next()
-        .map_or_else(f::Pad::default, |(_, pad)| pad_state(pad))
+    read_pads(d).into_iter().next().unwrap_or_default()
 }
 
 /// Every pad connected, in the order `pad_state` numbers them (0 is the
 /// one the `pad_*` functions read).
 fn read_pads(d: &Devices) -> Vec<f::Pad> {
-    d.pads.iter().map(|(_, pad)| pad_state(pad)).collect()
+    let taken = |e| d.text_box.as_deref().and_then(|t| t.pad(e));
+    d.pads
+        .iter()
+        .map(|(e, pad)| pad_state(taken(e).unwrap_or(pad)))
+        .collect()
 }
 
 /// The fingers on the screen (`touch_state`, host API 1.14), on the HUD's

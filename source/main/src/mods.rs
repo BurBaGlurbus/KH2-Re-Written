@@ -40,12 +40,12 @@ pub mod code;
 pub mod creator;
 pub mod dependencies;
 pub mod hot_reload;
-pub mod keyboard;
 pub mod openkh;
 pub mod pcpatch;
 pub mod preload_panel;
 pub mod scenes;
 pub mod screen;
+pub mod text_box;
 pub mod video;
 
 /// The folder mods go in, beside the game's executable.

@@ -10,6 +10,7 @@ use data::mod_files::Source;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// A mod's program and what its `mod.json` says of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,21 +416,24 @@ pub fn blocked(bit: u32) -> bool {
     lock || block & bit != 0
 }
 
-/// Host API 1.22 (`text_capture`): a mod's text box takes the keyboard
-/// (`super::keyboard`). Asked again on every tick, and over when none came
-/// for this many frames, so a mod or a field that stands still never keeps
-/// the player's keys.
-const TEXT_FRAMES: u32 = 30;
-static TEXT: AtomicU32 = AtomicU32::new(0);
+/// Host API 1.22 (`text_capture`): a mod's text box takes the keyboard and
+/// the pads' buttons (`super::text_box`). Asked again on every tick, and over
+/// when none came for this long, so a mod or a field that stands still never
+/// keeps the player's keys. (At the debug menu's slowest a tick is a sixth of
+/// a second.)
+const TEXT_HOLD: Duration = Duration::from_millis(500);
+static TEXT: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn set_takes_text(on: bool) {
-    TEXT.store(if on { TEXT_FRAMES } else { 0 }, Ordering::Relaxed);
+    if let Ok(mut asked) = TEXT.lock() {
+        *asked = on.then(Instant::now);
+    }
 }
 
-/// Whether a mod takes text this frame (called once a frame).
+/// Whether a mod takes text now.
 pub fn takes_text() -> bool {
-    TEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-        .is_ok()
+    let asked = TEXT.lock().ok().and_then(|t| *t);
+    asked.is_some_and(|t| t.elapsed() < TEXT_HOLD)
 }
 
 /// The parts of the game's HUD code mods have hidden

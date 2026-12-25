@@ -928,14 +928,16 @@ take the keyboard with it (`text_capture`, below; before 1.22 a held title was t
 place where no letter did anything else). SDK: `input::typed() -> String`.
 
 #### `text_capture(on: i32)` — 1.22
-While on, the keyboard is the mods' alone, on every screen, until `text_capture(0)`: the
-game reads no key, so a letter typed opens no menu, moves nobody and does not read the mods
-again (Shift+R). `key_down`, `key_pressed`, `bind`ed keys and `text_typed` go on as ever;
-`action_state` is the game's own reading and holds nothing from the keyboard. A key still
-down when the box closes stays hidden from the game until it is let go, so the Enter that
-sent a text does not attack. The mouse and the pad stay the game's: hold Sora with
-`control_lock` as well. Turn it on as the box opens and off as it closes; a mod that stops,
-or a field that stands still for half a second, gives the keyboard back.
+While on, the keyboard and the pads' buttons are the mods' alone, on every screen, until
+`text_capture(0)`: the game reads none of them, so a letter typed opens no menu, moves nobody
+and does not read the mods again (Shift+R), and a mod may pick letters with the D-pad while
+the command menu stands still. `key_down`, `key_pressed`, `bind`ed keys, `text_typed` and the
+`pad_*` functions go on as ever; `action_state` is the game's own reading and holds nothing
+from them. A key or a button still down when the box closes stays hidden from the game until
+it is let go, so the Enter that sent a text does not attack. The mouse and the pads' sticks
+stay the game's: hold Sora with `control_lock` as well. Turn it on as the box opens and off
+as it closes; a mod that stops, or a field that stands still for half a second, gives all of
+it back.
 SDK: `input::capture_text(on)`.
 
 #### `touch_count() -> i32`, `touch_state(index, out) -> i32` — 1.14
@@ -5852,7 +5854,7 @@ own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 the others in another room (`players_fall_waits`), a room entered by its programs
 (`travel_program`, `area_programs`), a travel taken back (`travel_cancel`), whether the
 field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`); 1.22
-added a mod's text box that takes the keyboard from the game (`text_capture`)).
+added a mod's text box that takes the keyboard and the pads' buttons from the game (`text_capture`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -8002,12 +8004,13 @@ pub mod input {
         String::from_utf8_lossy(&b[..n]).into_owned()
     }
 
-    /// The mod's text box takes the keyboard until `capture_text(false)`:
-    /// the game reads no key meanwhile, so a letter opens no menu and moves
-    /// nobody, on every screen. The mods still read them all ([`typed`],
-    /// [`key_pressed`]). A key still down when the box closes is not the
-    /// game's until it is let go. The mouse and the pad stay the game's:
-    /// hold Sora with `control::lock` as well. Host API 1.22.
+    /// The mod's text box takes the keyboard and the pads' buttons until
+    /// `capture_text(false)`: the game reads none of them meanwhile, so a
+    /// letter opens no menu and moves nobody, on every screen. The mods still
+    /// read them all ([`typed`], [`key_pressed`], [`button_pressed`]). What is
+    /// still down when the box closes is not the game's until it is let go.
+    /// The mouse and the pads' sticks stay the game's: hold Sora with
+    /// `control::lock` as well. Host API 1.22.
     pub fn capture_text(on: bool) {
         crate::sys::text_capture(on as i32)
     }

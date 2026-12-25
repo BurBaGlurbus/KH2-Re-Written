@@ -1086,12 +1086,13 @@ pub mod input {
         String::from_utf8_lossy(&b[..n]).into_owned()
     }
 
-    /// The mod's text box takes the keyboard until `capture_text(false)`:
-    /// the game reads no key meanwhile, so a letter opens no menu and moves
-    /// nobody, on every screen. The mods still read them all ([`typed`],
-    /// [`key_pressed`]). A key still down when the box closes is not the
-    /// game's until it is let go. The mouse and the pad stay the game's:
-    /// hold Sora with `control::lock` as well. Host API 1.22.
+    /// The mod's text box takes the keyboard and the pads' buttons until
+    /// `capture_text(false)`: the game reads none of them meanwhile, so a
+    /// letter opens no menu and moves nobody, on every screen. The mods still
+    /// read them all ([`typed`], [`key_pressed`], [`button_pressed`]). What is
+    /// still down when the box closes is not the game's until it is let go.
+    /// The mouse and the pads' sticks stay the game's: hold Sora with
+    /// `control::lock` as well. Host API 1.22.
     pub fn capture_text(on: bool) {
         crate::sys::text_capture(on as i32)
     }

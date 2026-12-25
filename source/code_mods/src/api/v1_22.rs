@@ -1,4 +1,5 @@
-//! Host API 1.22: a mod's own text box takes the keyboard from the game.
+//! Host API 1.22: a mod's own text box takes the keyboard and the pads'
+//! buttons from the game.
 
 use super::*;
 

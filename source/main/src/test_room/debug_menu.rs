@@ -1698,10 +1698,11 @@ impl DebugMenu {
             )
     }
 
-    /// `key` is the open window's own now, so no code mod reads it either
-    /// (a letter of the search line is no mod's shortcut).
+    /// `key` goes to the open window's search line (or its number, or its
+    /// text) now, so no code mod reads it either: a letter there is no mod's
+    /// shortcut.
     pub fn types(&self, key: KeyCode) -> bool {
-        self.open && self.focused && self.takes_key(key)
+        self.open && self.focused && self.search_open() && self.takes_key(key)
     }
 
     /// The free camera flies: Sora takes no press (the keys move it).
@@ -3334,6 +3335,7 @@ pub struct TickParams<'w, 's> {
     windows: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
     commands: Commands<'w, 's>,
     key_events: MessageReader<'w, 's, KeyboardInput>,
+    text_box: Option<Res<'w, crate::mods::text_box::TextBox>>,
     time: Res<'w, Time>,
     real: Res<'w, Time<Real>>,
     clock: Res<'w, TickClock>,
@@ -3382,6 +3384,7 @@ pub fn tick(params: TickParams) {
         windows,
         mut commands,
         mut key_events,
+        text_box,
         time,
         real,
         clock,
@@ -3401,9 +3404,11 @@ pub fn tick(params: TickParams) {
         mut paused_by_menu,
         preview: mut preview_params,
     } = params;
+    // (What is typed into a mod's text box is not this window's.)
+    let taken = text_box.is_some_and(|t| t.keyboard().is_some());
     let typed: Vec<char> = key_events
         .read()
-        .filter(|event| event.state == ButtonState::Pressed)
+        .filter(|event| event.state == ButtonState::Pressed && !taken)
         .filter_map(|event| match &event.logical_key {
             Key::Character(characters) => Some(characters.chars().collect::<Vec<_>>()),
             Key::Space => Some(vec![' ']),

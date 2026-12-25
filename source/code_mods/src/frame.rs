@@ -1905,8 +1905,8 @@ pub struct Requests {
     /// The mouse is held in the window and its pointer hidden (while the
     /// field runs).
     pub capture_mouse: bool,
-    /// Host API 1.22 (`text_capture`): the keyboard is the mods' alone, on
-    /// every screen.
+    /// Host API 1.22 (`text_capture`): the keyboard and the pads' buttons are
+    /// the mods' alone, on every screen.
     pub capture_text: bool,
     pub camera: Option<CameraOverride>,
     pub pose: Option<Arc<Vec<[f32; 16]>>>,

@@ -558,14 +558,16 @@ take the keyboard with it (`text_capture`, below; before 1.22 a held title was t
 place where no letter did anything else). SDK: `input::typed() -> String`.
 
 ### `text_capture(on: i32)` — 1.22
-While on, the keyboard is the mods' alone, on every screen, until `text_capture(0)`: the
-game reads no key, so a letter typed opens no menu, moves nobody and does not read the mods
-again (Shift+R). `key_down`, `key_pressed`, `bind`ed keys and `text_typed` go on as ever;
-`action_state` is the game's own reading and holds nothing from the keyboard. A key still
-down when the box closes stays hidden from the game until it is let go, so the Enter that
-sent a text does not attack. The mouse and the pad stay the game's: hold Sora with
-`control_lock` as well. Turn it on as the box opens and off as it closes; a mod that stops,
-or a field that stands still for half a second, gives the keyboard back.
+While on, the keyboard and the pads' buttons are the mods' alone, on every screen, until
+`text_capture(0)`: the game reads none of them, so a letter typed opens no menu, moves nobody
+and does not read the mods again (Shift+R), and a mod may pick letters with the D-pad while
+the command menu stands still. `key_down`, `key_pressed`, `bind`ed keys, `text_typed` and the
+`pad_*` functions go on as ever; `action_state` is the game's own reading and holds nothing
+from them. A key or a button still down when the box closes stays hidden from the game until
+it is let go, so the Enter that sent a text does not attack. The mouse and the pads' sticks
+stay the game's: hold Sora with `control_lock` as well. Turn it on as the box opens and off
+as it closes; a mod that stops, or a field that stands still for half a second, gives all of
+it back.
 SDK: `input::capture_text(on)`.
 
 ### `touch_count() -> i32`, `touch_state(index, out) -> i32` — 1.14
