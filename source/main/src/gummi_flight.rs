@@ -2158,7 +2158,8 @@ pub fn prepare(options: GummiOptions) -> Result<crate::host::Part, Box<dyn std::
                 )
                     .chain(),
             )
-            .add_systems(PreUpdate, read_input)
+            // (After a mod's text box took what is its own.)
+            .add_systems(PreUpdate, read_input.after(crate::mods::text_box::take))
             .add_systems(
                 Update,
                 (

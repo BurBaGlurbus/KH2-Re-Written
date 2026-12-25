@@ -27,6 +27,7 @@ no text box in the field.
 | `mods/text_box.rs` | Right after the engine reads the keyboard and the pads, each frame: while a mod takes text the game's keys and buttons are emptied, and the mods read what they were. What is still down when the box closes stays hidden from the game until it is let go, or the Enter (which repeats) or the South that sent a text would be an attack |
 | `mods/code.rs` | The hold is renewed on every tick and ends by itself half a second after the last, so a mod or a field that stands still never keeps the player's keys |
 | The debug menu's window (F3) | The letters typed into its search line are no mod's shortcuts any more (`types`): the T of a word opened a mod's text box behind it. And what is typed into a mod's box is not the window's |
+| `field_state`'s menu bit | A mission's slow motion (a boss's last blow) skips field steps, and each skipped one counted as a menu: the mods' HUD flickered and a line being written closed. It counts no more, like a mod's own slow motion |
 
 The mouse and the pads' sticks are not held: a mod holds Sora with `control_lock` beside it.
 

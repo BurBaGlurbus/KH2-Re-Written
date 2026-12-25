@@ -422,18 +422,25 @@ pub fn blocked(bit: u32) -> bool {
 /// keeps the player's keys. (At the debug menu's slowest a tick is a sixth of
 /// a second.)
 const TEXT_HOLD: Duration = Duration::from_millis(500);
-static TEXT: Mutex<Option<Instant>> = Mutex::new(None);
+/// When a tick last asked, and the frames begun since.
+static TEXT: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
 
 pub fn set_takes_text(on: bool) {
     if let Ok(mut asked) = TEXT.lock() {
-        *asked = on.then(Instant::now);
+        *asked = on.then(|| (Instant::now(), 0));
     }
 }
 
-/// Whether a mod takes text now.
+/// Whether a mod takes text this frame (asked once a frame, before its ticks:
+/// one long frame alone does not end it).
 pub fn takes_text() -> bool {
-    let asked = TEXT.lock().ok().and_then(|t| *t);
-    asked.is_some_and(|t| t.elapsed() < TEXT_HOLD)
+    let Ok(mut asked) = TEXT.lock() else {
+        return false;
+    };
+    asked.as_mut().is_some_and(|(at, frames)| {
+        *frames = frames.saturating_add(1);
+        *frames == 1 || at.elapsed() < TEXT_HOLD
+    })
 }
 
 /// The parts of the game's HUD code mods have hidden

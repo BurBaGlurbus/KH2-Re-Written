@@ -699,8 +699,11 @@ impl FieldMenus<'_> {
 
     fn up(&self, game: &Game) -> bool {
         // A duel's slowed field (host API 1.11) skips steps: no menu is up.
-        // Nor under a mod's own slow motion or stop (`field_speed`, 1.16).
-        !((game.battle_rules.field_step || game.versus || game.mod_ui.acts.speed() < 1.)
+        // Nor under a mod's own slow motion or stop (`field_speed`, 1.16) or a
+        // mission's (a boss's last blow).
+        let rules = &game.battle_rules;
+        let slowed = rules.game_speed * game.mod_ui.acts.speed() < 1.;
+        !((rules.field_step || game.versus || slowed)
             && (game.versus
                 || self.camp.as_ref().is_none_or(|c| !c.menu_up())
                     && self.tutorial.as_ref().is_none_or(|p| !p.up())
