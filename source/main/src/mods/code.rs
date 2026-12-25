@@ -415,6 +415,23 @@ pub fn blocked(bit: u32) -> bool {
     lock || block & bit != 0
 }
 
+/// Host API 1.22 (`text_capture`): a mod's text box takes the keyboard
+/// (`super::keyboard`). Asked again on every tick, and over when none came
+/// for this many frames, so a mod or a field that stands still never keeps
+/// the player's keys.
+const TEXT_FRAMES: u32 = 30;
+static TEXT: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_takes_text(on: bool) {
+    TEXT.store(if on { TEXT_FRAMES } else { 0 }, Ordering::Relaxed);
+}
+
+/// Whether a mod takes text this frame (called once a frame).
+pub fn takes_text() -> bool {
+    TEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+}
+
 /// The parts of the game's HUD code mods have hidden
 /// (`code_mods::frame::hud` bits), and whether Sora's Keyblade is hidden.
 static HIDE_HUD: AtomicU32 = AtomicU32::new(0);

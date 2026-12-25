@@ -489,6 +489,12 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
             .add_systems(FixedUpdate, mods::outside_tick.run_if(mods::off_field))
             .add_systems(Update, mods::outside_mouse.run_if(mods::off_field))
             .add_systems(Update, mods::present_outside);
+        // A mod's text box takes the keyboard from the game (1.22).
+        app.init_resource::<crate::mods::keyboard::Keyboard>()
+            .add_systems(
+                PreUpdate,
+                crate::mods::keyboard::take.after(bevy::input::InputSystems),
+            );
     }
     // [Rewrite] Shift+R reads the mods folder again and applies what can
     // change live, with a notice over everything (`mods::hot_reload`).

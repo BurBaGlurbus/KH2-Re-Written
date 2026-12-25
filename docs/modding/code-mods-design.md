@@ -147,7 +147,7 @@ which can also be written by hand.
 | Group | Functions |
 | --- | --- |
 | (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13); the wall clock (`clock_now`, 1.20) |
-| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20); a text box that takes the keyboard from the game (`text_capture`, 1.22) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera; shake it (1.19) |

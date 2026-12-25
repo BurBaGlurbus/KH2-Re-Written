@@ -40,6 +40,7 @@ pub mod code;
 pub mod creator;
 pub mod dependencies;
 pub mod hot_reload;
+pub mod keyboard;
 pub mod openkh;
 pub mod pcpatch;
 pub mod preload_panel;
@@ -1385,7 +1386,11 @@ pub fn created_items() -> Vec<u16> {
 /// stays its own record's. Every other item is itself. [rewrite design]
 pub fn works_as(item: u16) -> u16 {
     let base = CREATED.get().map_or(item, |set| set.works_as(item));
-    if matches!(base, 1..=7 | 0x83) { base } else { item }
+    if matches!(base, 1..=7 | 0x83) {
+        base
+    } else {
+        item
+    }
 }
 
 /// A spell the enabled mods created, as the game's spell code needs it.

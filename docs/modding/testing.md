@@ -126,7 +126,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.21, listens for every event that came
+every function that came with host API 1.13 to 1.22, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -180,7 +180,7 @@ The 1.20 checks are mostly for the player's hands. At the start the tour reads t
 Press any of the game's buttons and the `action_state` line shows the bits. Open the camp menu and choose API Tour: its page opens over the menu, counts its ticks and shows the move stick, and Cancel (or a second and a half, for a run nobody plays) closes it; the lines for `camp_page_state`, `camp_page_close` and event 46 pass then.
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.21 functions and of `assets/`.
+1.13 to 1.22 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

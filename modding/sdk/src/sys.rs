@@ -812,4 +812,6 @@ unsafe extern "C" {
     pub safe fn travel_cancel() -> i32;
     /// 1.21
     pub safe fn story_on() -> i32;
+    /// 1.22
+    pub safe fn text_capture(on: i32);
 }

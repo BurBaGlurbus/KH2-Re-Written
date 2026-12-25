@@ -478,6 +478,8 @@ const NAMES: &[&str] = &[
     "travel_program",
     "travel_cancel",
     "story_on",
+    // Host API 1.22.
+    "text_capture",
 ];
 
 impl Tour {
@@ -2226,6 +2228,10 @@ impl Tour {
         self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
         let story = session::story_on();
         self.note("story_on", Verdict::Seen, format!("{story}"));
+        // (Taken and given back at once: the player's keys go on.)
+        input::capture_text(true);
+        input::capture_text(false);
+        self.note("text_capture", Verdict::Seen, "on and off again".into());
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

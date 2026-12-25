@@ -60,7 +60,7 @@ you publish one.
 The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.21 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.22 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
 mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 

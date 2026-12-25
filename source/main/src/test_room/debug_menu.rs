@@ -1698,6 +1698,12 @@ impl DebugMenu {
             )
     }
 
+    /// `key` is the open window's own now, so no code mod reads it either
+    /// (a letter of the search line is no mod's shortcut).
+    pub fn types(&self, key: KeyCode) -> bool {
+        self.open && self.focused && self.takes_key(key)
+    }
+
     /// The free camera flies: Sora takes no press (the keys move it).
     pub fn holds_sora(&self) -> bool {
         self.takes_input() || self.free_camera.on
