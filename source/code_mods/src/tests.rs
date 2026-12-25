@@ -1722,6 +1722,27 @@ fn travel_takes_a_made_world_past_31() {
     );
 }
 
+/// Host API 1.22 `text_capture`: asked once it holds from tick to tick,
+/// until it is given back.
+#[test]
+fn a_mod_s_text_box_takes_the_keyboard() {
+    let wat = r#"(module
+      (import "kh2" "text_capture" (func $text (param i32)))
+      (global $n (mut i32) (i32.const 0))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (i32.eqz (global.get $n)) (then (call $text (i32.const 1))))
+        (if (i32.eq (global.get $n) (i32.const 2)) (then (call $text (i32.const 0))))
+        (global.set $n (i32.add (global.get $n) (i32.const 1)))))"#;
+    let mut rt = Runtime::start(vec![start("text", wat, spec(&[Group::Input], 16, 16))]);
+    started(&mut rt);
+    for held in [true, true, false, false] {
+        rt.tick(&Arc::new(Snapshot::default()));
+        let (_, r) = rt.requests().next().expect("running");
+        assert_eq!(r.capture_text, held);
+    }
+}
+
 /// Host API 1.21 `travel_program`: a room by its map, battle and event
 /// programs; -1 keeps the story's own.
 #[test]

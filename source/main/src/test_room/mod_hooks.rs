@@ -699,8 +699,11 @@ impl FieldMenus<'_> {
 
     fn up(&self, game: &Game) -> bool {
         // A duel's slowed field (host API 1.11) skips steps: no menu is up.
-        // Nor under a mod's own slow motion or stop (`field_speed`, 1.16).
-        !((game.battle_rules.field_step || game.versus || game.mod_ui.acts.speed() < 1.)
+        // Nor under a mod's own slow motion or stop (`field_speed`, 1.16) or a
+        // mission's (a boss's last blow).
+        let rules = &game.battle_rules;
+        let slowed = rules.game_speed * game.mod_ui.acts.speed() < 1.;
+        !((rules.field_step || game.versus || slowed)
             && (game.versus
                 || self.camp.as_ref().is_none_or(|c| !c.menu_up())
                     && self.tutorial.as_ref().is_none_or(|p| !p.up())
@@ -716,6 +719,9 @@ pub struct Devices<'w, 's> {
     touches: Option<Res<'w, Touches>>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     keys: Res<'w, ButtonInput<KeyCode>>,
+    /// The keyboard and the pads while a mod's text box takes them
+    /// (`text_capture`).
+    text_box: Option<Res<'w, crate::mods::text_box::TextBox>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
@@ -844,10 +850,15 @@ fn key_codes() -> [(KeyCode, u8); 90] {
     out
 }
 
-fn read_keys(d: &Devices) -> u128 {
+/// The keys and mouse buttons down. `kept`: the keys the debug menu's
+/// window has for its search line, which are no mod's shortcut. (Not while a
+/// mod's text box has the keyboard: that window reads none of it then.)
+fn read_keys(d: &Devices, kept: impl Fn(KeyCode) -> bool) -> u128 {
     let mut down = 0u128;
+    let taken = d.text_box.as_deref().and_then(|t| t.keyboard());
+    let keys = taken.unwrap_or(&d.keys);
     for (k, i) in key_codes() {
-        if d.keys.pressed(k) {
+        if keys.pressed(k) && (taken.is_some() || !kept(k)) {
             down |= 1 << i;
         }
     }
@@ -864,16 +875,17 @@ fn read_keys(d: &Devices) -> u128 {
 }
 
 fn read_pad(d: &Devices) -> f::Pad {
-    d.pads
-        .iter()
-        .next()
-        .map_or_else(f::Pad::default, |(_, pad)| pad_state(pad))
+    read_pads(d).into_iter().next().unwrap_or_default()
 }
 
 /// Every pad connected, in the order `pad_state` numbers them (0 is the
 /// one the `pad_*` functions read).
 fn read_pads(d: &Devices) -> Vec<f::Pad> {
-    d.pads.iter().map(|(_, pad)| pad_state(pad)).collect()
+    let taken = |e| d.text_box.as_deref().and_then(|t| t.pad(e));
+    d.pads
+        .iter()
+        .map(|(e, pad)| pad_state(taken(e).unwrap_or(pad)))
+        .collect()
 }
 
 /// The fingers on the screen (`touch_state`, host API 1.14), on the HUD's
@@ -1023,6 +1035,7 @@ pub fn tick(
     if code::with(|_| ()).is_none() {
         // (No mod to tell: what the field noted for them is let go.)
         game.party_state.mod_events.clear();
+        code::set_takes_text(false);
         if std::mem::take(&mut hooks.ran) {
             // The mods stopped: the field's music is given back and their
             // own sound ends.
@@ -1051,7 +1064,7 @@ pub fn tick(
     let h = &mut *hooks;
     let mut events = Vec::new();
     // Input, with presses and releases from tick to tick.
-    let down = read_keys(&devices);
+    let down = read_keys(&devices, |k| menus.debug.types(k));
     let keys = f::Keys {
         down,
         pressed: down & !h.keys,
@@ -1628,6 +1641,7 @@ pub fn tick(
             merged.hide_hud |= r.hide_hud;
             merged.hide_weapon |= r.hide_weapon;
             merged.capture_mouse |= r.capture_mouse;
+            merged.capture_text |= r.capture_text;
             merged.party_manage |= r.party_manage;
             if merged.deck_party.is_none() {
                 merged.deck_party = r.deck_party.clone();
@@ -1836,6 +1850,7 @@ pub fn tick(
     h.move_to = merged.position.filter(|_| running);
     h.yaw = merged.yaw.filter(|_| running);
     code::set_gate(merged.lock, merged.block);
+    code::set_takes_text(merged.capture_text);
     code::set_hidden(merged.hide_hud, merged.hide_weapon);
     code::set_party_managed(merged.party_manage);
     code::set_deck_party(merged.deck_party.filter(|_| running));
@@ -2244,11 +2259,13 @@ pub fn outside_tick(
 ) {
     let mut devices = devices;
     if code::with(|_| ()).is_none() {
-        // No mods running: nothing of theirs stays drawn.
+        // No mods running: nothing of theirs stays drawn, and none takes
+        // the keyboard.
         st.hud.clear();
+        code::set_takes_text(false);
         return;
     }
-    let down = read_keys(&devices);
+    let down = read_keys(&devices, |_| false);
     let keys = f::Keys {
         down,
         pressed: down & !st.keys,
@@ -2300,9 +2317,11 @@ pub fn outside_tick(
     let mut talks_lost = Vec::new();
     let mut video_ops = Vec::new();
     let mut screens = HashMap::new();
+    let mut takes_text = false;
     let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
         for (slot, r) in rt.requests() {
+            takes_text |= r.capture_text;
             video_ops.extend(r.videos.drain(..).map(|v| (slot, v)));
             if r.hud_screens != 0 {
                 screens.insert(slot, r.hud_screens);
@@ -2328,6 +2347,7 @@ pub fn outside_tick(
         rt.slots.len()
     })
     .unwrap_or(0);
+    code::set_takes_text(takes_text);
     code::title_after_tick(&released);
     send_rumble(&mut devices, &rumble);
     crate::mods::video::ops(None, video_ops);

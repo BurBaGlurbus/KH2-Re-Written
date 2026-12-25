@@ -106,7 +106,7 @@ you publish one.
 The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.21 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.22 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
 mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 
@@ -440,7 +440,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. The player's real time is `clock_now` (1.20): it differs from one player to the next, so nothing of a shared game is decided by it. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), whether a fallen Sora waits for the others (`players_fall_waits`, 1.21), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`), and from 1.22 the keyboard its text box takes (`text_capture`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), whether a fallen Sora waits for the others (`players_fall_waits`, 1.21), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
 | One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. From 1.20: `camp_page_close`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
@@ -923,8 +923,22 @@ What the player typed since the last tick as UTF-8 text, with the keyboard's lay
 Shift applied: for a mod's own text box. Writes up to `cap` bytes (to the end of a whole
 character) and returns the full length in bytes. No control characters: Enter, Backspace,
 arrows and the rest are keys (`key_pressed`). At most 64 characters a tick. The game's
-own screens still get the same keys, so take text only while the mod's box is open (and
-hold the game with `control_lock` or a held title). SDK: `input::typed() -> String`.
+own screens still get the same keys, so take text only while the mod's box is open, and
+take the keyboard with it (`text_capture`, below; before 1.22 a held title was the only
+place where no letter did anything else). SDK: `input::typed() -> String`.
+
+#### `text_capture(on: i32)` — 1.22
+While on, the keyboard and the pads' buttons are the mods' alone, on every screen, until
+`text_capture(0)`: the game reads none of them, so a letter typed opens no menu, moves nobody
+and does not read the mods again (Shift+R), and a mod may pick letters with the D-pad while
+the command menu stands still. `key_down`, `key_pressed`, `bind`ed keys, `text_typed` and the
+`pad_*` functions go on as ever; `action_state` is the game's own reading and holds nothing
+from them. A key or a button still down when the box closes stays hidden from the game until
+it is let go, so the Enter that sent a text does not attack. The mouse and the pads' sticks
+stay the game's: hold Sora with `control_lock` as well. Turn it on as the box opens and off
+as it closes; a mod that stops, or a field that stands still for half a second, gives all of
+it back.
+SDK: `input::capture_text(on)`.
 
 #### `touch_count() -> i32`, `touch_state(index, out) -> i32` — 1.14
 The fingers on a touch screen this tick (a phone or a tablet; a PC with a touch screen
@@ -3217,7 +3231,7 @@ two ask for the same thing:
 
 | What | Rule |
 | --- | --- |
-| `control_lock`, `control_block`, `hud_hide` / `hud_hide_game`, `player_hide_weapon`, `mouse_capture`, `party_manage` | They add up: locked while any mod locks, each blocked button and hidden HUD part of every mod together. A mod cannot free what another holds |
+| `control_lock`, `control_block`, `hud_hide` / `hud_hide_game`, `player_hide_weapon`, `mouse_capture`, `text_capture`, `party_manage` | They add up: locked while any mod locks, each blocked button and hidden HUD part of every mod together. A mod cannot free what another holds |
 | `camera_set_look` / `camera_set_matrix`, `player_set_pose`, `player_set_position`, `player_set_yaw`, `player_set_hp`, `player_set_mp` | The **last** mod in the order that asked has it; each of them on its own (one mod's camera, another's pose) |
 | `deck_party`, the title row (`"title_entry"`) | The **first** mod in the order that asks has it; the others' are not shown |
 | HUD draws, textures, clips and voices, the stream, meshes, models, attack volumes, spawns, `save` and `party` changes, bindings, settings, the cache, needs, sockets | Each mod's own: all are carried out, in the mods' order (a later mod's HUD lies over an earlier one's; `save` changes of a later mod are applied after an earlier one's). Ids, handles and attack keys are the mod's own and never clash. The caps are per mod, but for enemies alive (24 together), model names and motions (64 each together) |
@@ -5156,7 +5170,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.21, listens for every event that came
+every function that came with host API 1.13 to 1.22, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -5210,7 +5224,7 @@ The 1.20 checks are mostly for the player's hands. At the start the tour reads t
 Press any of the game's buttons and the `action_state` line shows the bits. Open the camp menu and choose API Tour: its page opens over the menu, counts its ticks and shows the move stick, and Cancel (or a second and a half, for a run nobody plays) closes it; the lines for `camp_page_state`, `camp_page_close` and event 46 pass then.
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.21 functions and of `assets/`.
+1.13 to 1.22 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -5435,7 +5449,7 @@ which can also be written by hand.
 | Group | Functions |
 | --- | --- |
 | (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13); the wall clock (`clock_now`, 1.20) |
-| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20); a text box that takes the keyboard from the game (`text_capture`, 1.22) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera; shake it (1.19) |
@@ -5658,7 +5672,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.21** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.22** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -5839,7 +5853,8 @@ own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
 (`other_body`); 1.21 added, for a party that goes on together, a fallen Sora who waits for
 the others in another room (`players_fall_waits`), a room entered by its programs
 (`travel_program`, `area_programs`), a travel taken back (`travel_cancel`), whether the
-field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`)).
+field plays the story (`story_on`), and `net` between PCs on one VPN (`net_vpn_ip`); 1.22
+added a mod's text box that takes the keyboard and the pads' buttons from the game (`text_capture`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -5852,7 +5867,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.21"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.22"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -5877,7 +5892,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.21. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.22. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -5887,7 +5902,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.21 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.22 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -7022,9 +7037,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 21;
+pub const API_MINOR: u32 = 22;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.21";
+pub const API: &str = "1.22";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -7987,6 +8002,17 @@ pub mod input {
         let n = unsafe { crate::sys::text_typed(b.as_mut_ptr(), b.len() as i32) };
         let n = n.clamp(0, b.len() as i32) as usize;
         String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+
+    /// The mod's text box takes the keyboard and the pads' buttons until
+    /// `capture_text(false)`: the game reads none of them meanwhile, so a
+    /// letter opens no menu and moves nobody, on every screen. The mods still
+    /// read them all ([`typed`], [`key_pressed`], [`button_pressed`]). What is
+    /// still down when the box closes is not the game's until it is let go.
+    /// The mouse and the pads' sticks stay the game's: hold Sora with
+    /// `control::lock` as well. Host API 1.22.
+    pub fn capture_text(on: bool) {
+        crate::sys::text_capture(on as i32)
     }
 
     /// A finger on the screen ([`touches`], host API 1.14).
@@ -14484,6 +14510,8 @@ unsafe extern "C" {
     pub safe fn travel_cancel() -> i32;
     /// 1.21
     pub safe fn story_on() -> i32;
+    /// 1.22
+    pub safe fn text_capture(on: i32);
 }
 ```
 
@@ -14828,9 +14856,9 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.21 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs and this PC's address on a VPN; it sends nothing. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.22 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. With 1.21 it reads the room's programs and this PC's address on a VPN; it sends nothing. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.21",
+  "api": "1.22",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
@@ -15335,6 +15363,8 @@ const NAMES: &[&str] = &[
     "travel_program",
     "travel_cancel",
     "story_on",
+    // Host API 1.22.
+    "text_capture",
 ];
 
 impl Tour {
@@ -17083,6 +17113,10 @@ impl Tour {
         self.note("travel_cancel", Verdict::Seen, "nothing was asked".into());
         let story = session::story_on();
         self.note("story_on", Verdict::Seen, format!("{story}"));
+        // (Taken and given back at once: the player's keys go on.)
+        input::capture_text(true);
+        input::capture_text(false);
+        self.note("text_capture", Verdict::Seen, "on and off again".into());
         let closed = hud::camp::close();
         self.judge(
             "camp_page_state",

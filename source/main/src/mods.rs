@@ -45,6 +45,7 @@ pub mod pcpatch;
 pub mod preload_panel;
 pub mod scenes;
 pub mod screen;
+pub mod text_box;
 pub mod video;
 
 /// The folder mods go in, beside the game's executable.

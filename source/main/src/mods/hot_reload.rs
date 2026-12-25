@@ -646,9 +646,7 @@ pub fn hotkey(
     if !(shift && keys.just_pressed(KeyCode::KeyR)) && !scripted {
         return;
     }
-    let typing = menu
-        .as_ref()
-        .is_some_and(|m| m.open && m.focused && m.takes_key(KeyCode::KeyR));
+    let typing = menu.as_ref().is_some_and(|m| m.types(KeyCode::KeyR));
     let binding = settings.as_ref().is_some_and(|s| s.up()) || super::code::key_capture().is_some();
     if typing || binding {
         return;

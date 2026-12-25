@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 21;
+pub const API_MINOR: u32 = 22;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.21";
+pub const API: &str = "1.22";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -1084,6 +1084,17 @@ pub mod input {
         let n = unsafe { crate::sys::text_typed(b.as_mut_ptr(), b.len() as i32) };
         let n = n.clamp(0, b.len() as i32) as usize;
         String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+
+    /// The mod's text box takes the keyboard and the pads' buttons until
+    /// `capture_text(false)`: the game reads none of them meanwhile, so a
+    /// letter opens no menu and moves nobody, on every screen. The mods still
+    /// read them all ([`typed`], [`key_pressed`], [`button_pressed`]). What is
+    /// still down when the box closes is not the game's until it is let go.
+    /// The mouse and the pads' sticks stay the game's: hold Sora with
+    /// `control::lock` as well. Host API 1.22.
+    pub fn capture_text(on: bool) {
+        crate::sys::text_capture(on as i32)
     }
 
     /// A finger on the screen ([`touches`], host API 1.14).
